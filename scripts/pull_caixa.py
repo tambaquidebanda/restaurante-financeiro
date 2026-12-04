@@ -33,7 +33,8 @@ DAYS_BACK = int(env('ICOMANDA_DAYS_BACK', '4'))
 SB_URL    = env('SUPABASE_URL', obrigatorio=True).rstrip('/')
 SB_KEY    = env('SUPABASE_SERVICE_KEY', obrigatorio=True)
 BASE      = f'{SB_URL}/rest/v1'
-HDR       = {'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY}
+# Chave nova (sb_secret_...) vai SO no apikey: como Bearer o Supabase recusa ("Invalid JWT").
+HDR       = {'apikey': SB_KEY, **({'Authorization': 'Bearer ' + SB_KEY} if SB_KEY.startswith('eyJ') else {})}
 
 # Loja no PDV → unidade_id no financeiro (confirmado com o usuário)
 UNIDADES = {

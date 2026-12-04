@@ -9147,6 +9147,29 @@ async function importarTransacoes() {
 // =========================================================
 // USUÁRIOS
 // =========================================================
+// A gestão de usuários passa pela Edge Function "admin-usuarios"
+// (mesma função usada pelo sistema de Compras): a chave de serviço fica só no
+// servidor e a função só atende quem tem app_metadata.admin = true
+// (ver SQL_ADMIN_USUARIOS.sql). Devolve { data, error } com mensagem legível.
+async function _adminUsuarios(acao, dados = {}) {
+  try {
+    const db = obterSupabase();
+    const { data, error } = await db.functions.invoke('admin-usuarios', { body: { acao, ...dados } });
+    if (error) {
+      let message = error.message;
+      try {
+        const corpo = await error.context?.json();
+        if (corpo?.error) message = corpo.error;
+      } catch (_) { /* resposta sem JSON */ }
+      return { data: null, error: { message } };
+    }
+    if (data?.error) return { data: null, error: { message: data.error } };
+    return { data, error: null };
+  } catch (e) {
+    return { data: null, error: { message: 'Erro de conexão: ' + (e.message || e) } };
+  }
+}
+
 async function carregarUsuarios() {
   if (!(await garantirSessao())) return;
   const usuario = await obterUsuarioAtual();
@@ -9173,12 +9196,14 @@ async function carregarUsuarios() {
     return;
   }
 
-  // Busca sistemas via admin API
-  const sbAdmin = window.supabase.createClient(SB_URL, SB_SERVICE_KEY, {
-    auth: { persistSession: false, autoRefreshToken: false }
-  });
-  const { data: authData } = await sbAdmin.auth.admin.listUsers();
-  const authUsers = authData?.users || [];
+  // Busca os sistemas de cada login pela Edge Function. Só administrador pode:
+  // quem não for vê a coluna Sistemas em branco, em vez de um erro.
+  let authUsers = [];
+  if (isAdmin) {
+    const { data: authData, error: errAuth } = await _adminUsuarios('listar');
+    if (errAuth) mostrarToast('Não foi possível ler as permissões: ' + errAuth.message, 'erro');
+    authUsers = authData?.users || [];
+  }
 
   container.innerHTML = `
     <table class="tabela">
@@ -9187,12 +9212,15 @@ async function carregarUsuarios() {
         ${perfis.map(p => {
           const au = authUsers.find(u => u.email === p.email);
           const sistemas = au?.user_metadata?.sistemas;
-          const sisBadges = sistemas
-            ? sistemas.map(s => s === 'financeiro'
-                ? '<span style="background:#27ae60;color:white;padding:2px 8px;border-radius:10px;font-size:.75rem;margin-right:3px;">Financeiro</span>'
-                : '<span style="background:#2980b9;color:white;padding:2px 8px;border-radius:10px;font-size:.75rem;margin-right:3px;">Compras</span>'
-              ).join('')
-            : '<span style="background:#95a5a6;color:white;padding:2px 8px;border-radius:10px;font-size:.75rem;">Todos</span>';
+          const CORES_SIS = { financeiro: ['#27ae60', 'Financeiro'], estoque: ['#2980b9', 'Compras'], escala: ['#8e44ad', 'Escala'] };
+          const sisBadges = !isAdmin
+            ? '<span style="color:#aaa;">—</span>'
+            : sistemas
+              ? sistemas.map(s => {
+                  const [cor, rotulo] = CORES_SIS[s] || ['#95a5a6', s];
+                  return `<span style="background:${cor};color:white;padding:2px 8px;border-radius:10px;font-size:.75rem;margin-right:3px;">${rotulo}</span>`;
+                }).join('')
+              : '<span style="background:#95a5a6;color:white;padding:2px 8px;border-radius:10px;font-size:.75rem;">Todos</span>';
           const canEdit = isAdmin && p.id !== usuario.id && !p.is_admin;
           const metaNome = encodeURIComponent(p.nome);
           return `
@@ -9235,6 +9263,7 @@ function abrirPermissoesFinanceiro(id, email, metaNome, sistemas) {
   document.getElementById('perm-fin-nome').textContent = `${decodeURIComponent(metaNome)} (${email})`;
   document.getElementById('perm-fin-financeiro').checked = !sistemas || sistemas.includes('financeiro');
   document.getElementById('perm-fin-estoque').checked    = !sistemas || sistemas.includes('estoque');
+  document.getElementById('perm-fin-escala').checked     = Array.isArray(sistemas) && sistemas.includes('escala');
   document.getElementById('perm-fin-msg').textContent    = '';
   document.getElementById('modal-permissoes').classList.remove('hidden');
 }
@@ -9247,6 +9276,7 @@ async function salvarPermissoesFinanceiro() {
   const sistemas = [];
   if (document.getElementById('perm-fin-financeiro').checked) sistemas.push('financeiro');
   if (document.getElementById('perm-fin-estoque').checked)    sistemas.push('estoque');
+  if (document.getElementById('perm-fin-escala').checked)     sistemas.push('escala');
 
   if (!sistemas.length) {
     msg.textContent = 'Selecione ao menos um sistema.';
@@ -9254,13 +9284,7 @@ async function salvarPermissoesFinanceiro() {
     return;
   }
 
-  const sbAdmin = window.supabase.createClient(SB_URL, SB_SERVICE_KEY, {
-    auth: { persistSession: false, autoRefreshToken: false }
-  });
-
-  const { error } = await sbAdmin.auth.admin.updateUserById(id, {
-    user_metadata: { nome, sistemas }
-  });
+  const { error } = await _adminUsuarios('atualizar', { id, nome, sistemas });
 
   if (error) { msg.textContent = error.message; msg.style.color = '#c0392b'; return; }
 
@@ -9294,18 +9318,10 @@ async function convidarFuncionario() {
   const sistemas = [];
   if (document.getElementById('convidar-sys-financeiro').checked) sistemas.push('financeiro');
   if (document.getElementById('convidar-sys-estoque').checked)    sistemas.push('estoque');
+  if (document.getElementById('convidar-sys-escala').checked)     sistemas.push('escala');
   if (!sistemas.length) { mostrarToast('Selecione ao menos um sistema.', 'erro'); return; }
 
-  const sbAdmin = window.supabase.createClient(SB_URL, SB_SERVICE_KEY, {
-    auth: { persistSession: false, autoRefreshToken: false }
-  });
-
-  const { error } = await sbAdmin.auth.admin.createUser({
-    email,
-    password: senha,
-    user_metadata: { nome, sistemas },
-    email_confirm: true,
-  });
+  const { error } = await _adminUsuarios('criar', { email, senha, nome, sistemas });
 
   if (error) {
     if (error.message.includes('already registered') || error.message.includes('User already registered')) {

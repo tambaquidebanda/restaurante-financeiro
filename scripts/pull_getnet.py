@@ -20,7 +20,8 @@ SB_URL = os.environ['SUPABASE_URL'].rstrip('/')
 SB_KEY = os.environ['SUPABASE_SERVICE_KEY']
 REMOTE_DIR = os.environ.get('GETNET_SFTP_DIR', '/publico')
 BASE = f'{SB_URL}/rest/v1'
-HDR = {'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY}
+# Chave nova (sb_secret_...) vai SO no apikey: como Bearer o Supabase recusa ("Invalid JWT").
+HDR = {'apikey': SB_KEY, **({'Authorization': 'Bearer ' + SB_KEY} if SB_KEY.startswith('eyJ') else {})}
 
 # ---------- parser EDI (mesmos offsets validados no app) ----------
 def money(s):
