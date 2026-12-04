@@ -11188,6 +11188,26 @@ let _integRateioMap = {};
 // Rascunho orfao: a aprovacao criou a conta e nao conseguiu apagar o rascunho.
 // Ver _removerRascunhoAprovado.
 let _integJaLancado = {};
+// Transferencias ja registradas para o pedido (comprador externo), por pedido_num.
+let _integTransfExistente = {};
+
+function _rascunhoEhCompExt(r) {
+  return (r.fornecedores?.nome || '').toLowerCase().trim() === 'comprador externo'
+      || (r.descricao || '').toLowerCase().includes('comprador externo');
+}
+
+// A descricao cita ESTE pedido? "#02518" casa com "Pedido #02518 — ..." mas nao
+// com "#025180" nem com "#02518/1" (nota dividida e outro pedido).
+function _descTemPedido(desc, pedidoNum) {
+  const d = desc || '';
+  let i = d.indexOf(pedidoNum);
+  while (i >= 0) {
+    const prox = d.charAt(i + pedidoNum.length);
+    if (!/[0-9/]/.test(prox)) return true;
+    i = d.indexOf(pedidoNum, i + 1);
+  }
+  return false;
+}
 
 async function carregarIntegracoes() {
   if (!(await garantirSessao())) return;
@@ -11257,6 +11277,29 @@ async function carregarIntegracoes() {
         .in('numero_pedido', pedidoNums));
       (lancs || []).forEach(l => { _integJaLancado[(l.descricao || '').trim()] = l; });
     } catch (e) { /* sem aviso no card; a trava do Aprovar ainda confere */ }
+  }
+
+  // Comprador externo que JA TEM transferencia registrada: o pedido foi aprovado,
+  // o PIX saiu, depois o pedido voltou ao estoque (Devolver apaga o lancamento do
+  // adiantamento mas nao a transferencia), foi editado e reenviado. O card nao pode
+  // oferecer "Registrar Transferencia" de novo — o Santander sairia em dobro.
+  // Caso real: #02518 (04/12/2026).
+  _integTransfExistente = {};
+  const pedCompExt = [...new Set(rascunhos
+    .filter(r => r.pedido_num && _rascunhoEhCompExt(r))
+    .map(r => r.pedido_num))];
+  if (pedCompExt.length) {
+    try {
+      const res = await Promise.all(pedCompExt.map(p => q(db
+        .from('transferencias')
+        .select('id,data,valor,descricao,banco_origem_id,banco_destino_id')
+        .ilike('descricao', `%${p}%`))));
+      res.forEach(({ data }, i) => {
+        const p = pedCompExt[i];
+        const doPedido = (data || []).filter(t => _descTemPedido(t.descricao, p));
+        if (doPedido.length) _integTransfExistente[p] = doPedido;
+      });
+    } catch (e) { /* sem aviso no card; a Trava 2 do Registrar Transferencia ainda confere */ }
   }
 
   _integRascunhos = rascunhos;
@@ -11358,6 +11401,9 @@ function renderIntegracoes(rascunhos) {
     const jaLanc  = _integJaLancado[(r.descricao || '').trim()];
     const jaVenc  = jaLanc ? (jaLanc.vencimento || '').split('-').reverse().join('/') : '';
     const jaPagEm = jaLanc ? (jaLanc.data_pagamento || '').split('-').reverse().join('/') : '';
+    // Comprador externo com transferencia ja registrada (pedido reenviado depois de editado).
+    const transfJa   = isCompExt && !isDinheiro ? (_integTransfExistente[r.pedido_num] || []) : [];
+    const transfSoma = transfJa.reduce((t, x) => t + (Number(x.valor) || 0), 0);
 
     const linhasTabela = itens.length
       ? itens.map(it => `
@@ -11466,6 +11512,52 @@ function renderIntegracoes(rascunhos) {
             <i class="fas fa-times"></i> Rejeitar
           </button>
         </div>
+      </div>` : transfJa.length ? `
+      <div style="padding:.6rem .8rem;background:#f0fdf4;border-top:2px solid #16a34a">
+        <div style="font-size:.74rem;font-weight:700;color:#166534;margin-bottom:.25rem">
+          ✅ Este pedido JÁ TEM transferência registrada
+        </div>
+        <div style="font-size:.7rem;color:#14532d;line-height:1.4;margin-bottom:.3rem">
+          ${transfJa.map(t => `${(t.data || '').split('-').reverse().join('/')} — <strong>${formatarMoeda(t.valor)}</strong> · ${_nomeBancoInteg(t.banco_origem_id)} → ${_nomeBancoInteg(t.banco_destino_id)}`).join('<br>')}
+        </div>
+        <div style="font-size:.7rem;color:#14532d;line-height:1.35;margin-bottom:.45rem">
+          O PIX deste pedido já está lançado. <strong>Aprovar usando essa transferência</strong>
+          cria só o lançamento do pedido, sem tirar o dinheiro de novo do banco.
+          ${Math.abs(transfSoma - total) >= 0.01 ? `<br>O pedido agora soma <strong>${formatarMoeda(total)}</strong> e a transferência foi de <strong>${formatarMoeda(transfSoma)}</strong> — a despesa sai pelo valor recebido no estoque.` : ''}
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:.4rem">
+          <button onclick="visualizarIntegracao('${r.pedido_num||''}','${r.id}')"
+            style="padding:.4rem;background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;border-radius:5px;font-size:.75rem;cursor:pointer;font-weight:600">
+            <i class="fas fa-eye"></i> Visualizar
+          </button>
+          <button id="btnTransfJa-${r.id}" onclick="aprovarComTransferenciaExistente('${r.id}','${r.conta_id||''}')"
+            style="padding:.4rem;background:#16a34a;color:#fff;border:none;border-radius:5px;font-size:.75rem;cursor:pointer;font-weight:600">
+            <i class="fas fa-check"></i> Aprovar usando essa transferência
+          </button>
+          <button onclick="rejeitarIntegracao('${r.id}','${r.pedido_num||''}')"
+            style="padding:.4rem;background:#fff5f5;color:#dc2626;border:1px solid #fecaca;border-radius:5px;font-size:.75rem;cursor:pointer;font-weight:600">
+            <i class="fas fa-times"></i> Rejeitar
+          </button>
+        </div>
+        <details style="margin-top:.45rem;font-size:.7rem;color:#475569">
+          <summary style="cursor:pointer">Saiu OUTRO PIX para este pedido?</summary>
+          <div style="margin-top:.35rem">Só use se o comprador recebeu um segundo PIX. O valor vai inteiro (${formatarMoeda(total)}) — ajuste depois na tela de Transferências se o PIX foi só da diferença.</div>
+          <div style="display:flex;gap:.4rem;align-items:center;margin:.35rem 0">
+            <select id="transfOrigem-${r.id}" style="flex:1;font-size:.73rem;padding:.25rem .3rem;border:1px solid #93c5fd;border-radius:4px;background:#fff">
+              <option value="">Origem</option>
+              ${bancosCadastrados.map(b => { const n = b.nome.toLowerCase(); return `<option value="${b.id}" ${n.includes('santander') && !n.includes('smoke') && !n.includes('test') ? 'selected' : ''}>${b.nome}</option>`; }).join('')}
+            </select>
+            <span style="color:#93c5fd;font-weight:700">→</span>
+            <select id="transfDestino-${r.id}" style="flex:1;font-size:.73rem;padding:.25rem .3rem;border:1px solid #93c5fd;border-radius:4px;background:#fff">
+              <option value="">Destino</option>
+              ${bancosCadastrados.map(b => `<option value="${b.id}" ${b.nome.toLowerCase().includes('nubank') ? 'selected' : ''}>${b.nome}</option>`).join('')}
+            </select>
+          </div>
+          <button id="btnTransf-${r.id}" onclick="aprovarComoTransferencia('${r.id}','${r.conta_id||''}',${total},'${r.vencimento||''}')"
+            style="padding:.35rem .6rem;background:#fff;color:#1d4ed8;border:1px solid #93c5fd;border-radius:5px;font-size:.72rem;cursor:pointer;font-weight:600">
+            <i class="fas fa-exchange-alt"></i> Registrar transferência nova
+          </button>
+        </details>
       </div>` : `
       <div style="padding:.6rem .8rem;background:#eff6ff;border-top:1px solid #dbeafe">
         <div style="font-size:.72rem;font-weight:700;color:#1d4ed8;margin-bottom:.4rem">🔄 Transferência Interna — selecione os bancos:</div>
@@ -11766,6 +11858,89 @@ async function aprovarIntegracao(rascunhoId, contaId) {
 
 // Pedidos cuja transferência está sendo gravada agora (trava contra clique duplo).
 const _transfEmAndamento = new Set();
+
+function _nomeBancoInteg(id) {
+  return bancosCadastrados.find(b => b.id === id)?.nome || '—';
+}
+
+// Comprador externo cujo PIX JA FOI registrado como transferencia: cria so o
+// lancamento do pedido (o mesmo que o Registrar Transferencia cria no passo 2) e o
+// vinculo em cmp_contas_pagar, sem gravar outra transferencia. Acontece quando o
+// pedido volta ao estoque depois de aprovado (o Devolver apaga o lancamento do
+// adiantamento, a transferencia fica), e editado e reenviado. Caso real: #02518.
+async function aprovarComTransferenciaExistente(rascunhoId, contaId) {
+  if (_transfEmAndamento.has(rascunhoId)) return;
+  if (!(await garantirSessao())) return;
+  const db = obterSupabase();
+
+  const { data: r } = await q(db.from('lancamentos_rascunho').select('*').eq('id', rascunhoId).single());
+  if (!r) { mostrarToast('Rascunho não encontrado.', 'erro'); return; }
+  if (!r.pedido_num) { mostrarToast('Rascunho sem número de pedido.', 'erro'); return; }
+
+  if (await _travaPedidoJaLancado(db, r)) return;
+
+  // Confere de novo no banco: alguem pode ter apagado a transferencia depois que a
+  // tela carregou. Sem transferencia, o caminho e o Registrar Transferencia comum.
+  const { data: transfs, error: errT } = await q(db.from('transferencias')
+    .select('id,data,valor,descricao,banco_origem_id,banco_destino_id')
+    .ilike('descricao', `%${r.pedido_num}%`));
+  if (errT) { mostrarToast('Não consegui conferir a transferência: ' + errT.message + '. Nada foi gravado.', 'erro'); return; }
+  const doPedido = (transfs || []).filter(t => _descTemPedido(t.descricao, r.pedido_num));
+  if (!doPedido.length) {
+    alert(`Não achei mais transferência registrada para o pedido ${r.pedido_num}.\n\n` +
+      `Nada foi gravado. A tela vai recarregar — se o PIX saiu, use "Registrar Transferência".`);
+    carregarIntegracoes();
+    return;
+  }
+
+  const valorLanc = (Number(r.valor) || 0) + (Number(r.acrescimo) || 0) - (Number(r.desconto) || 0);
+  const lista = doPedido.map(t => `• ${formatarData(t.data)} — ${formatarMoeda(t.valor)} (${_nomeBancoInteg(t.banco_origem_id)} → ${_nomeBancoInteg(t.banco_destino_id)})`).join('\n');
+  if (!confirm(
+    `Aprovar o pedido ${r.pedido_num} usando a transferência que já está registrada?\n\n${lista}\n\n` +
+    `Nenhuma transferência nova será criada. Só entra o lançamento do pedido (${formatarMoeda(valorLanc)}), pendente.`
+  )) { mostrarToast('Operação cancelada. Nada foi gravado.'); return; }
+
+  _transfEmAndamento.add(rascunhoId);
+  const btn     = document.getElementById(`btnTransfJa-${rascunhoId}`);
+  const btnHtml = btn?.innerHTML;
+  if (btn) { btn.disabled = true; btn.style.opacity = '.6'; btn.style.cursor = 'wait'; btn.innerHTML = 'Aprovando…'; }
+  try {
+    const { data: lanc, error: errLanc } = await q(db.from('lancamentos').insert([{
+      descricao:      r.descricao,
+      valor:          valorLanc,
+      acrescimo:      r.acrescimo || 0,
+      desconto:       r.desconto  || 0,
+      vencimento:     r.vencimento,
+      tipo:           'pagar',
+      status:         'pendente',
+      data_pagamento: null,
+      banco_id:       null,
+      fornecedor_id:  r.fornecedor_id  || null,
+      plano_conta_id: r.tem_rateio ? null : (r.plano_conta_id || null),
+      numero_pedido:  r.numero_pedido,
+      observacoes:    r.observacoes,
+      tem_rateio:     r.tem_rateio || false,
+      unidade_id:     r.unidade_id || null,
+    }]).select('id').single());
+    if (errLanc) { mostrarToast('Erro ao registrar lançamento: ' + errLanc.message + '. Nada foi gravado.', 'erro'); return; }
+
+    if (r.tem_rateio) await _copiarRateioDoRascunho(db, rascunhoId, lanc?.id);
+
+    let _contaId = contaId;
+    if (!_contaId) {
+      const { data: _cp } = await q(db.from('cmp_contas_pagar').select('id').eq('pedido_num', r.pedido_num).maybeSingle());
+      _contaId = _cp?.id || null;
+    }
+    if (_contaId && lanc?.id) {
+      await q(db.from('cmp_contas_pagar').update({ adiantamento_lancamento_id: lanc.id }).eq('id', _contaId));
+    }
+
+    await _removerRascunhoAprovado(db, rascunhoId, 'Pedido aprovado com a transferência que já existia — nenhuma transferência nova.');
+  } finally {
+    _transfEmAndamento.delete(rascunhoId);
+    if (btn) { btn.disabled = false; btn.style.opacity = ''; btn.style.cursor = 'pointer'; btn.innerHTML = btnHtml; }
+  }
+}
 
 async function aprovarComoTransferencia(rascunhoId, contaId, valor, vencimento) {
   // Trava 1: clique duplo / dois cliques rápidos no mesmo card.
