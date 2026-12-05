@@ -9151,6 +9151,11 @@ async function importarTransacoes() {
 // (mesma função usada pelo sistema de Compras): a chave de serviço fica só no
 // servidor e a função só atende quem tem app_metadata.admin = true
 // (ver SQL_ADMIN_USUARIOS.sql). Devolve { data, error } com mensagem legível.
+// Sistemas de cada perfil, por id. Guardado aqui em vez de ir dentro do HTML do
+// botao: JSON.stringify usa aspas duplas, que cortavam o onclick="..." ao meio e
+// deixavam o botao Permissoes sem efeito para quem tinha sistemas definidos.
+let _sistemasPorPerfil = {};
+
 // Le um checkbox que pode nao existir (index.html antigo em cache no navegador).
 function _marcado(id) {
   const el = document.getElementById(id);
@@ -9204,6 +9209,7 @@ async function carregarUsuarios() {
 
   // Busca os sistemas de cada login pela Edge Function. Só administrador pode:
   // quem não for vê a coluna Sistemas em branco, em vez de um erro.
+  _sistemasPorPerfil = {};
   let authUsers = [];
   if (isAdmin) {
     const { data: authData, error: errAuth } = await _adminUsuarios('listar');
@@ -9218,6 +9224,7 @@ async function carregarUsuarios() {
         ${perfis.map(p => {
           const au = authUsers.find(u => u.email === p.email);
           const sistemas = au?.user_metadata?.sistemas;
+          _sistemasPorPerfil[p.id] = sistemas || null;
           const CORES_SIS = { financeiro: ['#27ae60', 'Financeiro'], estoque: ['#2980b9', 'Compras'], escala: ['#8e44ad', 'Escala'] };
           const sisBadges = !isAdmin
             ? '<span style="color:#aaa;">—</span>'
@@ -9237,7 +9244,7 @@ async function carregarUsuarios() {
             <td>${sisBadges}</td>
             <td>${formatarData(p.criado_em?.split('T')[0])}</td>
             ${isAdmin ? `<td style="white-space:nowrap">
-              ${canEdit ? `<button class="btn btn-sm" style="background:#8e44ad;color:white;margin-right:4px;" title="Permissões" onclick="abrirPermissoesFinanceiro('${p.id}','${p.email}','${metaNome}',${JSON.stringify(sistemas||null)})"><i class="fas fa-shield-alt"></i></button>` : ''}
+              ${canEdit ? `<button class="btn btn-sm" style="background:#8e44ad;color:white;margin-right:4px;" title="Permissões" onclick="abrirPermissoesFinanceiro('${p.id}','${p.email}','${metaNome}')"><i class="fas fa-shield-alt"></i></button>` : ''}
               ${canEdit ? `<button class="btn btn-danger btn-sm" onclick="abrirExcluirUsuario('${p.id}','${p.nome.replace(/'/g, "\\'")}')"><i class="fas fa-trash"></i></button>` : ''}
             </td>` : ''}
           </tr>`;
@@ -9263,7 +9270,8 @@ function abrirExcluirUsuario(id, nome) {
   document.getElementById('modal-excluir').classList.remove('hidden');
 }
 
-function abrirPermissoesFinanceiro(id, email, metaNome, sistemas) {
+function abrirPermissoesFinanceiro(id, email, metaNome) {
+  const sistemas = _sistemasPorPerfil[id] || null;
   document.getElementById('perm-fin-id').value        = id;
   document.getElementById('perm-fin-meta-nome').value = decodeURIComponent(metaNome);
   document.getElementById('perm-fin-nome').textContent = `${decodeURIComponent(metaNome)} (${email})`;
