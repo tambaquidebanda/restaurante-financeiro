@@ -16,6 +16,7 @@ let GRADE = {};                           // 'pessoaId|AAAA-MM-DD' -> codigo
 let PREFIXO = {};                         // dias do mes anterior, so leitura
 let gradeDiag = null;                     // resultado do validador
 let pincel = null;                        // codigo que o clique pinta
+let IMPORTADOS = {};                      // dias fixos da escala anterior, so leitura
 let gradeCarregando = false;
 let gradeErro = null;
 let painel = 'problemas';                 // problemas | diarias
@@ -59,12 +60,15 @@ async function carregarGrade(ano, mes) {
     if (e1) throw e1;
     gradeVersao = (vs && vs[0]) || null;
 
-    GRADE = {};
+    GRADE = {}; IMPORTADOS = {};
     if (gradeVersao) {
       const { data: ds, error: e2 } = await sb.from('escala_dias')
-        .select('funcionario_id,data,codigo').eq('versao_id', gradeVersao.id);
+        .select('funcionario_id,data,codigo,origem').eq('versao_id', gradeVersao.id);
       if (e2) throw e2;
-      (ds || []).forEach(d => { GRADE[d.funcionario_id + '|' + d.data] = d.codigo; });
+      (ds || []).forEach(d => {
+        const k = d.funcionario_id + '|' + d.data;
+        if (d.origem === 'importado') IMPORTADOS[k] = d.codigo; else GRADE[k] = d.codigo;
+      });
     }
 
     // Os 7 dias antes do mes, para as regras 4, 6 e 7 valerem na virada.
@@ -80,12 +84,33 @@ async function carregarGrade(ano, mes) {
         .gte('data', antes).lt('data', primeiroDia());
       (ds || []).forEach(d => { PREFIXO[d.funcionario_id + '|' + d.data] = d.codigo; });
     }
+    Object.assign(PREFIXO, IMPORTADOS);
   } catch (e) {
     gradeErro = e.message || String(e);
   }
   gradeCarregando = false;
   revalidar();
   pintar();
+}
+
+// O mes pode comecar no meio: a escala nova arranca no domingo 13/12 e a
+// semana de 06 a 12 veio importada. Os dias importados sao fixos - valem
+// para dias seguidos e descanso, mas nao entram na conta de folgas da
+// semana nem podem ser editados.
+function inicioDaEscala() {
+  const doMes = Object.keys(IMPORTADOS)
+    .map(k => k.split('|')[1])
+    .filter(iso => iso >= primeiroDia() && iso <= ultimoDia());
+  if (!doMes.length) return primeiroDia();
+  return Regras.maisDias(doMes.sort().pop(), 1);
+}
+function ehFixo(iso) { return iso < inicioDaEscala(); }
+
+// primeiro e ultimo dia deste mes que vieram da escala anterior
+function faixaImportada() {
+  const d = Object.keys(IMPORTADOS).map(k => k.split('|')[1])
+    .filter(iso => iso >= primeiroDia() && iso <= ultimoDia()).sort();
+  return d.length ? { de: d[0], ate: d[d.length - 1] } : null;
 }
 
 function revalidar() {
@@ -97,7 +122,7 @@ function revalidar() {
     cobertura: COBERTURA.filter(c => cargosDaUnidade().some(g => g.id === c.cargo_id)),
     feriados: FERIADOS.filter(f => f.unidade_id === unidadeAtual),
     dias: GRADE, prefixo: PREFIXO,
-    inicio: primeiroDia(), fim: ultimoDia(),
+    inicio: inicioDaEscala(), fim: ultimoDia(),
   });
 }
 
@@ -211,6 +236,7 @@ function telaGrade() {
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <button class="btn-mini" onclick="irMes(-1)">&lsaquo; mes anterior</button>
         <button class="btn-mini" onclick="irMes(1)">proximo mes &rsaquo;</button>
+        ${ehAdmin && gradeVersao ? '<button class="btn-sec" onclick="abrirImportar()">Importar semana anterior</button>' : ''}
       </div>
     </div>`;
 
@@ -232,13 +258,16 @@ function telaGrade() {
   if (!pessoas.length) return cabecalho + '<div class="vazio">Nenhuma pessoa nesta unidade.</div>';
 
   const d = gradeDiag || { porPessoa: {}, porDia: {}, erros: [], avisos: [], diarias: [], feriados: {} };
+  // em branco conta so a janela que esta sendo montada, nao o mes civil
+  const aPreencher = datas.filter(iso => !ehFixo(iso)).length;
+  const emBranco = Math.max(0, pessoas.length * aPreencher - Object.keys(GRADE).length);
   const feriado = (iso) => d.feriados[iso];
 
   // ---- cabecalho dos dias ----
   const thDias = datas.map(iso => {
     const ds = Regras.diaSemana(iso);
     const fe = feriado(iso);
-    return `<th class="dia ${ds === 0 ? 'domingo' : ''} ${fe ? 'feriado' : ''}"
+    return `<th class="dia ${ds === 0 ? 'domingo' : ''} ${fe ? 'feriado' : ''} ${ehFixo(iso) ? 'fixo' : ''}"
                 title="${DIAS[ds]} ${dataBR(iso)}${fe ? ' - ' + esc(fe.nome || 'feriado') : ''}">
       <div class="ds">${DIAS[ds]}</div><div class="nd">${iso.slice(8)}</div></th>`;
   }).join('');
@@ -248,12 +277,14 @@ function telaGrade() {
     const probs = d.porPessoa[p.id] || [];
     const diasRuins = new Set(probs.filter(x => x.nivel === 'erro').map(x => x.data));
     const cels = datas.map(iso => {
-      const cod = GRADE[p.id + '|' + iso];
+      const fixo = ehFixo(iso);
+      const cod = (fixo ? IMPORTADOS : GRADE)[p.id + '|' + iso];
       const t = cod ? turnoDe(cod) : null;
       const cor = t ? (t.cor || CORES_AUSENCIA[cod] || '#78857f') : null;
       const ds = Regras.diaSemana(iso);
-      return `<td class="cel ${ds === 0 ? 'domingo' : ''} ${diasRuins.has(iso) ? 'ruim' : ''} ${feriado(iso) ? 'feriado' : ''}"
-                  ${ehAdmin ? `onclick="clicarCelula('${p.id}','${iso}')"` : ''}>
+      return `<td class="cel ${ds === 0 ? 'domingo' : ''} ${diasRuins.has(iso) ? 'ruim' : ''} ${feriado(iso) ? 'feriado' : ''} ${fixo ? 'fixo' : ''}"
+                  title="${fixo ? 'semana anterior, nao se edita aqui' : ''}"
+                  ${ehAdmin && !fixo ? `onclick="clicarCelula('${p.id}','${iso}')"` : ''}>
         ${cod ? `<span class="cod" style="background:${esc(cor)}">${esc(cod)}</span>`
               : '<span class="vazia">&middot;</span>'}</td>`;
     }).join('');
@@ -314,7 +345,7 @@ function telaGrade() {
       <div class="bloco"><div class="n">${d.avisos.length}</div><div class="r">avisos</div></div>
       <div class="bloco ${d.diarias.length ? 'alerta' : ''}"><div class="n">${d.diarias.reduce((a, x) => a + x.faltam, 0)}</div><div class="r">diarias no mes</div></div>
       <div class="bloco"><div class="n">${Object.keys(GRADE).length}</div><div class="r">dias preenchidos</div></div>
-      <div class="bloco"><div class="n">${pessoas.length * datas.length - Object.keys(GRADE).length}</div><div class="r">dias em branco</div></div>
+      <div class="bloco ${emBranco ? 'alerta' : ''}"><div class="n">${emBranco}</div><div class="r">dias em branco</div></div>
     </div>
 
     ${ehAdmin ? `<div class="filtros">
@@ -327,6 +358,13 @@ function telaGrade() {
         : `clicando, a celula vira <strong>${esc(pincel)}</strong>`}</span>
     </div>` : ''}
 
+    ${(() => {
+      const fx = faixaImportada();
+      if (!fx) return '';
+      return `<div class="sub">A escala deste mes comeca em <strong>${dataBR(inicioDaEscala())}</strong>.
+        Os dias de ${dataBR(fx.de)} a ${dataBR(fx.ate)} vieram da escala anterior: ficam em cinza,
+        nao se editam e servem so para as regras de dias seguidos e de descanso valerem na virada.</div>`;
+    })()}
     <div class="tbox grade"><table>
       <thead><tr><th class="nome-fixo">&nbsp;</th>${thDias}</tr></thead>
       <tbody>${corpo}</tbody>
@@ -394,4 +432,180 @@ function irMes(n) {
   if (m < 1) { m = 12; a--; }
   if (m > 12) { m = 1; a++; }
   carregarGrade(a, m);
+}
+
+/* ===================================================================
+   IMPORTAR A SEMANA ANTERIOR
+
+   A escala nova comeca no domingo 13/12/2026, mas as regras de 6 dias
+   seguidos e de 11h/35h de descanso precisam saber o que a pessoa fez
+   na semana de antes. Entao esses dias entram como IMPORTADOS: ficam
+   na grade em cinza, nao se editam e nao contam na conta de folgas da
+   semana - so seguram a virada.
+
+   Entrada: uma linha por pessoa, o nome e depois os 7 codigos de
+   domingo a sabado, separados por espaco, tab, virgula ou ponto e
+   virgula. Copiar e colar da planilha funciona.
+   =================================================================== */
+
+function semAcento(t) {
+  return String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function lerColagem(texto, domingo) {
+  const pessoas = equipeDaUnidade()
+    .filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista');
+  const porNome = {};
+  pessoas.forEach(p => { porNome[semAcento(p.nome)] = p; });
+
+  const codigos = new Set(TURNOS.filter(t => t.unidade_id === unidadeAtual).map(t => t.codigo));
+  const linhas = [];
+  const usados = new Set();
+
+  String(texto || '').split(/\r?\n/).forEach(bruta => {
+    const linha = bruta.trim();
+    if (!linha) return;
+    const partes = linha.split(/[\t;,]|\s{2,}|\s/).map(x => x.trim()).filter(Boolean);
+    // os codigos ficam no fim: pega os ultimos 7 pedacos que sao codigo
+    const cods = [], resto = partes.slice();
+    while (resto.length && cods.length < 7) {
+      const ult = resto[resto.length - 1].toUpperCase();
+      if (!codigos.has(ult)) break;
+      cods.unshift(resto.pop());
+    }
+    const achar = (txt) => {
+      const chave = semAcento(txt);
+      if (!chave) return null;
+      if (porNome[chave]) return porNome[chave];
+      const cand = pessoas.filter(p => semAcento(p.nome).startsWith(chave) && chave.length >= 4);
+      return cand.length === 1 ? cand[0] : null;
+    };
+
+    let nome = resto.join(' ');
+    let pessoa = achar(nome);
+    let sobra = [];
+    // Se nao achou, pode ser um codigo errado no meio ("M M XX M"): o
+    // parser parou ali e jogou o resto para dentro do nome. Vai cortando
+    // do fim ate achar a pessoa, e o que sobrou e o codigo que nao existe.
+    if (!pessoa) {
+      for (let k = resto.length - 1; k >= 1; k--) {
+        const p2 = achar(resto.slice(0, k).join(' '));
+        if (p2) { pessoa = p2; sobra = resto.slice(k); nome = resto.slice(0, k).join(' '); break; }
+      }
+    }
+
+    linhas.push({
+      bruta: linha, nome, pessoa,
+      codigos: cods.map(c => c.toUpperCase()),
+      erro: !nome ? 'linha sem nome'
+          : !pessoa ? 'nao achei essa pessoa no cadastro'
+          : sobra.length ? `nao reconheci o codigo "${sobra.filter(x => !codigos.has(x.toUpperCase())).join('", "') || sobra.join('", "')}"`
+          : cods.length !== 7 ? `achei ${cods.length} codigo(s), precisa de 7 (domingo a sabado)`
+          : usados.has(pessoa.id) ? 'essa pessoa aparece duas vezes'
+          : null,
+    });
+    if (pessoa && !sobra.length && cods.length === 7) usados.add(pessoa.id);
+  });
+
+  const faltando = pessoas.filter(p => !usados.has(p.id));
+  return { linhas, faltando, domingo };
+}
+
+function abrirImportar() {
+  if (!ehAdmin) return;
+  if (!gradeVersao) { toast('Crie o rascunho do mes primeiro.', 'erro'); return; }
+  // domingo sugerido: o da semana anterior ao inicio da escala
+  const ini = inicioDaEscala();
+  let dom = ini;
+  while (Regras.diaSemana(dom) !== 0) dom = Regras.maisDias(dom, 1);
+  dom = Regras.maisDias(dom, -7);
+
+  const cods = TURNOS.filter(t => t.unidade_id === unidadeAtual)
+    .map(t => t.codigo).join(' ');
+
+  modal('Importar a semana anterior', `
+    <div class="campos">
+      <div class="campo">
+        <label>Domingo em que a semana comeca</label>
+        <input type="date" id="imp-domingo" value="${dom}" onchange="verImportacao()">
+      </div>
+      <div class="campo largo">
+        <label>Cole aqui, uma pessoa por linha</label>
+        <textarea id="imp-texto" style="min-height:150px;font-family:ui-monospace,Menlo,monospace;font-size:14px"
+                  oninput="verImportacao()"
+                  placeholder="Adriana      F  F  A  A  F  A  A&#10;Breno Moreira   A  A  F  F  B  B  F"></textarea>
+        <div class="sub">Nome e depois os 7 codigos, de domingo a sabado. Pode separar por
+          espaco, tab ou ponto e virgula - colar direto da planilha funciona.
+          Codigos desta unidade: <strong>${esc(cods)}</strong>.</div>
+      </div>
+      <div class="campo largo" id="imp-previa"></div>
+    </div>
+  `, `
+    <button class="btn-sec" onclick="fecharModal()">Cancelar</button>
+    <button class="btn-pri" id="imp-ok" onclick="gravarImportacao()" disabled>Importar</button>
+  `);
+}
+
+function verImportacao() {
+  const texto = document.getElementById('imp-texto').value;
+  const dom = document.getElementById('imp-domingo').value;
+  const alvo = document.getElementById('imp-previa');
+  const btn = document.getElementById('imp-ok');
+  if (!texto.trim()) { alvo.innerHTML = ''; btn.disabled = true; return; }
+
+  if (Regras.diaSemana(dom) !== 0) {
+    alvo.innerHTML = `<div class="vazio aviso"><strong>${dataBR(dom)} nao e domingo.</strong>
+      A semana do acordo vai de domingo a sabado.</div>`;
+    btn.disabled = true; return;
+  }
+
+  const r = lerColagem(texto, dom);
+  const bons = r.linhas.filter(l => !l.erro);
+  const ruins = r.linhas.filter(l => l.erro);
+  btn.disabled = !bons.length;
+
+  const datas = []; for (let i = 0; i < 7; i++) datas.push(Regras.maisDias(dom, i));
+
+  alvo.innerHTML = `
+    <label>Conferencia</label>
+    <div class="sub">${bons.length} pessoa(s) prontas${ruins.length ? `, <strong style="color:var(--erro)">${ruins.length} com problema</strong>` : ''}${
+      r.faltando.length ? `, ${r.faltando.length} sem linha nenhuma` : ''}.</div>
+    ${ruins.length ? `<div class="vazio aviso" style="margin-top:8px">
+      ${ruins.map(l => `<div><strong>${esc(l.bruta.slice(0, 40))}</strong> — ${esc(l.erro)}</div>`).join('')}</div>` : ''}
+    ${bons.length ? `<div class="tbox" style="margin-top:8px;max-height:240px">
+      <table><thead><tr><th>Pessoa</th>${datas.map(d =>
+        `<th class="num">${DIAS[Regras.diaSemana(d)]}<br>${d.slice(8)}</th>`).join('')}</tr></thead>
+      <tbody>${bons.map(l => `<tr><td>${esc(nomeExibido(l.pessoa.nome))}</td>${
+        l.codigos.map(c => { const t = turnoDe(c);
+          return `<td class="num"><span class="cod" style="background:${esc((t && t.cor) || CORES_AUSENCIA[c] || '#78857f')}">${esc(c)}</span></td>`;
+        }).join('')}</tr>`).join('')}</tbody></table></div>` : ''}
+    ${r.faltando.length ? `<div class="sub" style="margin-top:8px">Sem linha:
+      ${r.faltando.map(p => esc(nomeExibido(p.nome))).join(', ')}. Elas ficam sem a semana
+      anterior, e as regras de virada nao valem para elas.</div>` : ''}
+  `;
+}
+
+async function gravarImportacao() {
+  if (!(await garantirSessao())) return;
+  const texto = document.getElementById('imp-texto').value;
+  const dom = document.getElementById('imp-domingo').value;
+  const r = lerColagem(texto, dom);
+  const bons = r.linhas.filter(l => !l.erro);
+  if (!bons.length) return;
+
+  const linhas = [];
+  bons.forEach(l => l.codigos.forEach((c, i) => linhas.push({
+    versao_id: gradeVersao.id, funcionario_id: l.pessoa.id,
+    data: Regras.maisDias(dom, i), codigo: c, origem: 'importado',
+    atualizado_em: new Date().toISOString(),
+  })));
+
+  const { error } = await sb.from('escala_dias')
+    .upsert(linhas, { onConflict: 'versao_id,funcionario_id,data' });
+  if (error) { toast('Nao importou: ' + error.message, 'erro'); return; }
+
+  fecharModal();
+  toast(`${bons.length} pessoa(s) importadas.`, 'ok');
+  carregarGrade();
 }

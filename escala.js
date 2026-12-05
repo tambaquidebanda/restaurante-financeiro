@@ -423,10 +423,6 @@ function abrirPessoa(id) {
         </select>
       </div>
       <div class="campo">
-        <label>Cargo</label>
-        <input id="p-cargo" value="${esc(f?.cargo || '')}">
-      </div>
-      <div class="campo">
         <label>Tipo de contrato</label>
         <select id="p-contrato" onchange="mudouContrato()">
           ${[['efetivo', 'Efetivo'], ['experiencia', 'Experiencia'], ['diarista', 'Diarista']]
@@ -480,6 +476,21 @@ function abrirPessoa(id) {
       <div class="campo">
         <label>Nao pode sair depois de</label>
         <input type="time" id="p-limite" value="${hhmm(f?.hora_limite)}">
+      </div>
+      <div class="campo largo">
+        <label>Turnos que ela pode receber</label>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;padding-top:4px">
+          ${turnosTrab.map(t => `<label class="check" style="font-size:15px">
+            <input type="checkbox" class="p-turno-ok" value="${esc(t.codigo)}"
+                   ${(f?.turnos_permitidos || []).includes(t.codigo) ? 'checked' : ''}>
+            <span><span class="cod" style="background:${esc(t.cor || '#78857f')}">${esc(t.codigo)}</span>
+              ${esc(t.nome)}${t.especial ? ' <strong>(de pessoa nomeada)</strong>' : ''}</span>
+          </label>`).join('')}
+        </div>
+        <div class="sub" style="margin-top:4px">Nenhum marcado = todos os turnos normais da escala dela.
+          Os turnos <strong>de pessoa nomeada</strong> (C, D, L) so saem para quem estiver marcado
+          aqui: marque a aux. de cozinha que cobre a chefe (C), a cozinheira folguista do
+          delivery (D) e os despachantes do delivery que cobrem a loja (L).</div>
       </div>
       <div class="campo largo">
         <label>Pode folgar em</label>
@@ -541,7 +552,6 @@ async function salvarPessoa(id) {
     nome,
     unidade_id: unidadeAtual,
     cargo_id: v('p-cargo') || null,
-    cargo: v('p-cargo') || null,
     tipo_contrato: contrato,
     status: v('p-status'),
     tipo_escala: diar ? '5x2' : v('p-escala'),
@@ -551,6 +561,10 @@ async function salvarPessoa(id) {
     data_admissao: v('p-admissao') || null,
     turno_fixo: v('p-fixo') || null,
     hora_limite: v('p-limite') || null,
+    turnos_permitidos: (() => {
+      const t = [...document.querySelectorAll('.p-turno-ok')].filter(i => i.checked).map(i => i.value);
+      return t.length ? t : null;
+    })(),
     dias_folga_permitidos: (() => {
       const d = [...document.querySelectorAll('.p-folga')].filter(i => i.checked).map(i => Number(i.value));
       return d.length ? d : null;
