@@ -777,6 +777,12 @@ async function excluirSetor(id) {
 }
 
 
+// Cargo sem nenhuma exigencia de cobertura e um buraco silencioso: o gerador
+// nao tem alvo, nao escala ninguem para ele e nao reclama. Por isso o aviso.
+function semCobertura(cargoId) {
+  return !COBERTURA.some(c => c.cargo_id === cargoId);
+}
+
 function telaCargos() {
   const cargos = cargosDaUnidade();
   const setores = setoresDaUnidade();
@@ -794,8 +800,10 @@ function telaCargos() {
   const linha = (c) => {
     const n = conta(c.id);
     const d = Math.max(0, (c.pessoas_previstas || 0) - n);
+    const sc = semCobertura(c.id)
+      ? ' <span class="tag t-av" title="o gerador nao escala ninguem para este cargo enquanto nao houver exigencia">sem cobertura</span>' : '';
     return `<tr class="${ehAdmin ? 'clicavel' : ''}" ${ehAdmin ? `onclick="abrirCargo('${c.id}')"` : ''}>
-      <td><strong>${esc(c.nome)}</strong>${c.ativo ? '' : ' <span class="tag t-off">inativo</span>'}</td>
+      <td><strong>${esc(c.nome)}</strong>${c.ativo ? '' : ' <span class="tag t-off">inativo</span>'}${sc}</td>
       <td>${esc(c.tipo_escala)}</td>
       <td class="num">${c.pessoas_previstas ?? '—'}</td>
       <td class="num">${n}</td>
@@ -804,11 +812,19 @@ function telaCargos() {
     </tr>`;
   };
 
+  const sem = cargos.filter(c => c.ativo !== false && semCobertura(c.id));
+
   return `
     <div class="linha-tit">
       <h2 class="disp">Cargos</h2>
       ${ehAdmin ? '<button class="btn-pri" onclick="abrirCargo(null)">+ Novo cargo</button>' : ''}
     </div>
+    ${sem.length ? `<div class="vazio aviso">
+      <strong>${sem.length} cargo(s) sem cobertura:</strong> ${sem.map(c => esc(c.nome)).join(', ')}.
+      Sem nenhuma exigencia, o gerador nao tem alvo: nao escala ninguem para esse cargo
+      e <strong>nao aponta falta</strong>. Sao ${sem.reduce((a, c) => a + (c.pessoas_previstas || 0), 0)}
+      posto(s) que ficariam de fora da escala.
+      ${ehAdmin ? 'Va na aba <strong>Cobertura</strong> e crie a exigencia.' : ''}</div>` : ''}
     <div class="sub">A cobertura minima e sempre por cargo: "1 churrasqueiro de manha" e exigencia
       de cargo, uma cozinheira nao substitui. O setor so agrupa. O quadro previsto e o numero do
       acordo; a diferenca para o contratado e o que a escala cobre com diaria.</div>
@@ -1116,7 +1132,11 @@ function telaCobertura() {
             }).join('')}
           </tbody>
         </table>
-      </div>` : '<div class="vazio">Sem cobertura definida.</div>'}`;
+      </div>` : `<div class="vazio aviso" style="text-align:left">
+        <strong>Sem cobertura definida.</strong> Enquanto estiver assim, o gerador nao escala
+        ninguem para este cargo e nao aponta falta${s.pessoas_previstas
+          ? ` — os ${s.pessoas_previstas} posto(s) do quadro ficam de fora` : ''}.
+        ${ehAdmin ? 'Use o <strong>+ Nova exigencia</strong> aqui em cima.' : ''}</div>`}`;
   }).join('');
 
   return `
