@@ -1095,8 +1095,10 @@ function telaCobertura() {
           <tbody>
             ${rotulos.map(rot => {
               const ex = pega(rot, 0) || linhas.find(c => c.rotulo === rot);
+              const extras = (ex.cargos_extra || []).map(id => cargoDe(id)?.nome).filter(Boolean);
               return `<tr>
-                <td><strong>${esc(rot)}</strong></td>
+                <td><strong>${esc(rot)}</strong>${extras.length
+                  ? `<div class="sub" style="font-size:13px">ou ${esc(extras.join(', '))}</div>` : ''}</td>
                 <td>${selosTurnos(ex.turnos)}</td>
                 ${DIAS.map((_, d) => {
                   const c = pega(rot, d);
@@ -1122,7 +1124,7 @@ function telaCobertura() {
       exigencia — e o caso do caixa, onde o diurno e coberto pela pessoa das 08:00 nos dias dela
       e pelo intermediario nas folgas dela. Sem turno nenhum marcado, qualquer turno de trabalho conta
       (e o "Total do dia" do garcom e do cumim).
-      ${ehAdmin ? 'Mude o numero e ele salva sozinho.' : 'So administrador altera.'}</div>
+      ${ehAdmin ? 'Quando outro cargo resolve a mesma exigencia (o auxiliar de bar cobrindo a folga do chefe), marque ele em "Quem mais pode cobrir". Mude o numero e ele salva sozinho.' : 'So administrador altera.'}</div>
     ${blocos}
   `;
 }
@@ -1142,6 +1144,10 @@ function abrirExigencia(cargoId, rotulo) {
   const base = linhas[0];
   const trab = TURNOS.filter(t => t.unidade_id === unidadeAtual && t.trabalha);
   const marcados = new Set(base?.turnos || []);
+  // Quem mais pode cobrir: os outros cargos do mesmo setor.
+  const dono = cargoDe(cargoId);
+  const irmaos = cargosDaUnidade().filter(c => c.id !== cargoId && c.setor_id === dono?.setor_id);
+  const cobrem = new Set(base?.cargos_extra || []);
 
   modal(rotulo ? `Exigencia: ${esc(rotulo)}` : 'Nova exigencia', `
     <div class="campos">
@@ -1157,6 +1163,18 @@ function abrirExigencia(cargoId, rotulo) {
         </div>
         <div class="sub" style="margin-top:6px">Nenhum marcado = qualquer turno de trabalho conta.</div>
       </div>
+      ${irmaos.length ? `<div class="campo largo">
+        <label>Quem mais pode cobrir</label>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;padding-top:4px">
+          ${irmaos.map(c => `<label class="check" style="font-size:15px">
+            <input type="checkbox" class="x-cobre" value="${c.id}" ${cobrem.has(c.id) ? 'checked' : ''}>
+            <span>${esc(c.nome)}</span>
+          </label>`).join('')}
+        </div>
+        <div class="sub" style="margin-top:6px">A exigencia e do <strong>${esc(dono?.nome || 'cargo')}</strong>.
+          Marque quem tambem resolve, para o sistema nao acusar falta.
+          No Bar: o intermediario e do chefe, mas na folga dele um auxiliar cobre.</div>
+      </div>` : ''}
       <div class="campo largo">
         <label>Minimo por dia</label>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -1185,11 +1203,13 @@ async function salvarExigencia(cargoId, rotuloAntigo) {
   const rotulo = document.getElementById('x-rotulo').value.trim();
   if (!rotulo) { toast('De um nome a exigencia.', 'erro'); return; }
   const turnos = [...document.querySelectorAll('.x-turno')].filter(i => i.checked).map(i => i.value);
+  const extras = [...document.querySelectorAll('.x-cobre')].filter(i => i.checked).map(i => i.value);
   const linhas = [...document.querySelectorAll('.x-min')].map(i => ({
     cargo_id: cargoId,
     dia_semana: Number(i.dataset.dia),
     rotulo,
     turnos: turnos.length ? turnos : null,
+    cargos_extra: extras,
     minimo: Math.max(0, Number(i.value) || 0),
   }));
 
