@@ -5,13 +5,13 @@
 // (producao.html / contagem.html): login proprio, Supabase direto do
 // navegador, nada de framework.
 //
-// ETAPA 1: cadastro. Equipe, setores, turnos, cobertura minima e feriados.
+// ETAPA 1: cadastro. Equipe, cargos, setores, turnos, cobertura e feriados.
 // A grade da escala e o gerador vem nas etapas seguintes.
 //
 // Tabelas (todas criadas pelos SQL_ESCALA_ETAPA0 e ETAPA1):
-//   rh_funcionarios, escala_setores, escala_turnos, escala_cobertura,
+//   rh_funcionarios, escala_cargos, escala_turnos, escala_cobertura,
 //   escala_feriados, escala_versoes, escala_dias, escala_diarias, escala_log,
-//   escala_diarista_setores
+//   escala_diarista_cargos
 // Nao le nem escreve NENHUMA tabela do financeiro ou do estoque, fora
 // "unidades" e "perfis", so leitura.
 // ════════════════════════════════════════════════════════════════
@@ -28,18 +28,26 @@ const APELIDO_UNIDADE = {
   '6696a0dc-71f9-4a98-bdb4-42d9dd989cb1': 'Parque 10',
 };
 
-const ABAS = [
-  { id: 'equipe',    rotulo: 'Equipe' },
-  { id: 'setores',   rotulo: 'Setores' },
-  { id: 'turnos',    rotulo: 'Turnos' },
-  { id: 'cobertura', rotulo: 'Cobertura' },
-  { id: 'feriados',  rotulo: 'Feriados' },
+// Menu em dois niveis: em cima o assunto, em baixo a tela.
+const MENUS = [
+  { id: 'escala', rotulo: 'Escala', abas: [
+      { id: 'grade', rotulo: 'Grade do mes' },
+  ]},
+  { id: 'cadastro', rotulo: 'Cadastro', abas: [
+      { id: 'equipe',    rotulo: 'Equipe' },
+      { id: 'setores',   rotulo: 'Setores' },
+      { id: 'cargos',    rotulo: 'Cargos' },
+      { id: 'turnos',    rotulo: 'Turnos' },
+      { id: 'cobertura', rotulo: 'Cobertura' },
+      { id: 'feriados',  rotulo: 'Feriados' },
+  ]},
 ];
 
+let menuAtual = 'cadastro';
 let abaAtual = 'equipe';
 let unidadeAtual = UNIDADES_ESCALA[0];
-let UNIDADES = [], SETORES = [], TURNOS = [], COBERTURA = [], FERIADOS = [], EQUIPE = [];
-let filtro = { texto: '', setor: '', status: 'ativos' };
+let UNIDADES = [], SETORES = [], CARGOS = [], TURNOS = [], COBERTURA = [], FERIADOS = [], EQUIPE = [];
+let filtro = { texto: '', cargo: '', setor: '', status: 'ativos' };
 
 // ── util ────────────────────────────────────────────────────────
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, c =>
@@ -61,7 +69,7 @@ function dataBR(iso) {
 }
 function hhmm(t) { return t ? String(t).slice(0, 5) : ''; }
 
-function setorDe(id) { return SETORES.find(s => s.id === id); }
+function cargoDe(id) { return CARGOS.find(s => s.id === id); }
 function turnoDe(cod) { return TURNOS.find(t => t.codigo === cod); }
 
 // Le uma tabela inteira, em paginas de 1000 (o PostgREST corta em 1000).
@@ -140,9 +148,10 @@ async function carregar() {
     const { data: perfil } = await sb.from('perfis').select('is_admin').eq('id', user.id).maybeSingle();
     ehAdmin = perfil?.is_admin === true;
 
-    [UNIDADES, SETORES, TURNOS, COBERTURA, FERIADOS, EQUIPE] = await Promise.all([
+    [UNIDADES, SETORES, CARGOS, TURNOS, COBERTURA, FERIADOS, EQUIPE] = await Promise.all([
       sel('unidades', 'id,nome', q => q.in('id', UNIDADES_ESCALA)),
       sel('escala_setores', '*', q => q.order('ordem')),
+      sel('escala_cargos', '*', q => q.order('ordem')),
       sel('escala_turnos', '*', q => q.order('ordem')),
       sel('escala_cobertura', '*'),
       sel('escala_feriados', '*', q => q.order('data')),
@@ -164,48 +173,75 @@ async function carregar() {
 
 function trocarUnidade() {
   unidadeAtual = document.getElementById('sel-unidade').value;
-  filtro.setor = '';
+  filtro.cargo = '';
   pintar();
 }
 
 function pintarAbas() {
-  document.getElementById('abas').innerHTML = ABAS.map(a =>
+  const m = MENUS.find(x => x.id === menuAtual);
+  document.getElementById('menus').innerHTML = MENUS.map(x =>
+    `<button class="menu ${x.id === menuAtual ? 'ativo' : ''}" onclick="irParaMenu('${x.id}')">${x.rotulo}</button>`
+  ).join('');
+  document.getElementById('abas').innerHTML = m.abas.map(a =>
     `<button class="aba ${a.id === abaAtual ? 'ativa' : ''}" onclick="irPara('${a.id}')">${a.rotulo}</button>`
   ).join('');
+}
+
+function irParaMenu(id) {
+  menuAtual = id;
+  abaAtual = MENUS.find(x => x.id === id).abas[0].id;
+  pintarAbas(); pintar();
 }
 
 function irPara(id) { abaAtual = id; pintarAbas(); pintar(); }
 
 function pintar() {
-  const f = { equipe: telaEquipe, setores: telaSetores, turnos: telaTurnos,
-              cobertura: telaCobertura, feriados: telaFeriados }[abaAtual];
+  const f = { equipe: telaEquipe, setores: telaSetores, cargos: telaCargos, turnos: telaTurnos,
+              cobertura: telaCobertura, feriados: telaFeriados, grade: telaGrade }[abaAtual];
   document.getElementById('corpo').innerHTML = f();
+}
+
+// A grade e o assunto da proxima etapa.
+function telaGrade() {
+  return `<div class="vazio" style="text-align:left;max-width:700px">
+    <strong>A grade do mes entra aqui.</strong><br><br>
+    Linhas = pessoas, colunas = dias. Clicar num dia troca o codigo, e o sistema
+    confere na hora se alguma regra quebrou: 7 dias seguidos, folga da 4x3
+    atravessando a semana, saida as 00:00 com entrada as 08:00, mes sem domingo de
+    folga, cobertura em falta. Em baixo de cada cargo, os contadores do dia.<br><br>
+    Antes disso, feche o cadastro: Equipe com todo mundo conferido, Cobertura com
+    os numeros do acordo e Turnos com os horarios certos.
+  </div>`;
 }
 
 // ════════════════════════════════════════════════════════════════
 // EQUIPE
 // ════════════════════════════════════════════════════════════════
-function setoresDaUnidade() { return SETORES.filter(s => s.unidade_id === unidadeAtual); }
+function cargosDaUnidade() { return CARGOS.filter(s => s.unidade_id === unidadeAtual); }
 
 function equipeDaUnidade() {
   return EQUIPE.filter(f => f.unidade_id === unidadeAtual);
 }
 
 function telaEquipe() {
-  const setores = setoresDaUnidade();
+  const cargos = cargosDaUnidade();
   const todos = equipeDaUnidade();
 
   // placar: quadro previsto x contratados x postos cobertos por diaria
   const efetivos = todos.filter(f => f.tipo_contrato !== 'diarista' && f.status !== 'desligado');
   const diaristas = todos.filter(f => f.tipo_contrato === 'diarista' && f.status !== 'desligado');
-  const previsto = setores.reduce((s, x) => s + (x.pessoas_previstas || 0), 0);
+  const previsto = cargos.reduce((s, x) => s + (x.pessoas_previstas || 0), 0);
   const emDiaria = Math.max(0, previsto - efetivos.length);
   const aConferir = efetivos.filter(f => !f.cadastro_conferido).length;
 
   let lista = todos;
   if (filtro.status === 'ativos') lista = lista.filter(f => f.status !== 'desligado');
   else if (filtro.status !== 'todos') lista = lista.filter(f => f.status === filtro.status);
-  if (filtro.setor) lista = lista.filter(f => f.setor_id === filtro.setor);
+  if (filtro.setor) {
+    const ids = cargos.filter(c => c.setor_id === filtro.setor).map(c => c.id);
+    lista = lista.filter(f => ids.includes(f.cargo_id));
+  }
+  if (filtro.cargo) lista = lista.filter(f => f.cargo_id === filtro.cargo);
   if (filtro.texto) {
     const t = filtro.texto.toLowerCase();
     lista = lista.filter(f => (f.nome || '').toLowerCase().includes(t) || (f.cargo || '').toLowerCase().includes(t));
@@ -228,9 +264,13 @@ function telaEquipe() {
     <div class="filtros">
       <input type="search" id="f-texto" placeholder="Buscar nome ou cargo..." value="${esc(filtro.texto)}"
              oninput="filtro.texto=this.value; pintar(); document.getElementById('f-texto').focus();">
-      <select onchange="filtro.setor=this.value; pintar();">
+      <select onchange="filtro.setor=this.value; filtro.cargo=''; pintar();">
         <option value="">Todos os setores</option>
-        ${setores.map(s => `<option value="${s.id}" ${filtro.setor === s.id ? 'selected' : ''}>${esc(s.nome)}</option>`).join('')}
+        ${setoresDaUnidade().map(st => `<option value="${st.id}" ${filtro.setor === st.id ? 'selected' : ''}>${esc(st.nome)}</option>`).join('')}
+      </select>
+      <select onchange="filtro.cargo=this.value; pintar();">
+        <option value="">Todos os cargos</option>
+        ${cargos.map(c => `<option value="${c.id}" ${filtro.cargo === c.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}
       </select>
       <select onchange="filtro.status=this.value; pintar();">
         ${[['ativos', 'Ativos e de ferias'], ['ativo', 'So ativos'], ['ferias', 'So de ferias'],
@@ -259,7 +299,8 @@ function telaEquipe() {
 }
 
 function linhaPessoa(f) {
-  const s = setorDe(f.setor_id);
+  const c = cargoDe(f.cargo_id);
+  const st = c ? setorDe(c.setor_id) : null;
   const turma = f.turma ? ` ${f.turma}` : '';
   const cod = turnoDe(f.turno_fixo || f.turno_padrao);
   const sit = {
@@ -275,8 +316,8 @@ function linhaPessoa(f) {
   const lim = f.hora_limite ? ` <span class="tag t-off" title="nao pode sair depois das ${hhmm(f.hora_limite)}">ate ${hhmm(f.hora_limite)}</span>` : '';
   return `<tr class="clicavel" onclick="abrirPessoa('${f.id}')">
     <td><strong>${esc(f.nome)}</strong>${dia}${exp}${fixo}${lim}${falta}</td>
-    <td>${esc(s?.nome || '—')}</td>
-    <td>${esc(f.cargo || '')}</td>
+    <td>${esc(st?.nome || '—')}</td>
+    <td>${esc(c?.nome || f.cargo || '—')}</td>
     <td>${esc(f.tipo_escala)}${esc(turma)}</td>
     <td>${cod ? `<span class="cod" style="background:${esc(cod.cor)}">${esc(cod.codigo)}</span>` : '—'}</td>
     <td>${esc(f.telefone || '—')}</td>
@@ -288,7 +329,7 @@ function linhaPessoa(f) {
 
 function abrirPessoa(id) {
   const f = id ? EQUIPE.find(x => x.id === id) : null;
-  const setores = setoresDaUnidade();
+  const cargos = cargosDaUnidade();
   const turnosTrab = TURNOS.filter(t => t.unidade_id === unidadeAtual && t.trabalha);
 
   modal(f ? esc(f.nome) : 'Nova pessoa', `
@@ -298,10 +339,10 @@ function abrirPessoa(id) {
         <input id="p-nome" value="${esc(f?.nome || '')}" placeholder="como esta na carteira">
       </div>
       <div class="campo">
-        <label>Setor</label>
-        <select id="p-setor">
-          <option value="">— sem setor —</option>
-          ${setores.map(s => `<option value="${s.id}" ${f?.setor_id === s.id ? 'selected' : ''}>${esc(s.nome)}</option>`).join('')}
+        <label>Cargo</label>
+        <select id="p-cargo">
+          <option value="">— sem cargo —</option>
+          ${cargos.map(c => `<option value="${c.id}" ${f?.cargo_id === c.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}
         </select>
       </div>
       <div class="campo">
@@ -422,7 +463,7 @@ async function salvarPessoa(id) {
   const dados = {
     nome,
     unidade_id: unidadeAtual,
-    setor_id: v('p-setor') || null,
+    cargo_id: v('p-cargo') || null,
     cargo: v('p-cargo') || null,
     tipo_contrato: contrato,
     status: v('p-status'),
@@ -474,112 +515,283 @@ async function excluirPessoa(id) {
 }
 
 // ════════════════════════════════════════════════════════════════
-// SETORES
+// CARGOS
+// ════════════════════════════════════════════════════════════════
+function setoresDaUnidade() { return SETORES.filter(s => s.unidade_id === unidadeAtual); }
+function setorDe(id) { return SETORES.find(s => s.id === id); }
+
+// ════════════════════════════════════════════════════════════════
+// SETORES (o agrupamento: Cozinha, Bar, Salao...)
 // ════════════════════════════════════════════════════════════════
 function telaSetores() {
   const setores = setoresDaUnidade();
-  const conta = (sid) => equipeDaUnidade()
-    .filter(f => f.setor_id === sid && f.status !== 'desligado' && f.tipo_contrato !== 'diarista').length;
+  const cargos = cargosDaUnidade();
+  const equipe = equipeDaUnidade().filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista');
+
+  const linha = (st) => {
+    const cs = cargos.filter(c => c.setor_id === st.id);
+    const prev = cs.reduce((a, c) => a + (c.pessoas_previstas || 0), 0);
+    const tem = equipe.filter(f => cs.some(c => c.id === f.cargo_id)).length;
+    const d = Math.max(0, prev - tem);
+    return `<tr class="${ehAdmin ? 'clicavel' : ''}" ${ehAdmin ? `onclick="abrirSetor('${st.id}')"` : ''}>
+      <td><strong>${esc(st.nome)}</strong>${st.ativo ? '' : ' <span class="tag t-off">inativo</span>'}</td>
+      <td>${cs.length ? cs.map(c => esc(c.nome)).join(', ') : '<span class="sub">nenhum cargo ainda</span>'}</td>
+      <td class="num">${prev}</td>
+      <td class="num">${tem}</td>
+      <td class="num ${d ? 'falta' : ''}">${d || '—'}</td>
+      <td style="text-align:right">${ehAdmin ? '&rsaquo;' : ''}</td>
+    </tr>`;
+  };
+
+  const soltos = cargos.filter(c => !c.setor_id || !setorDe(c.setor_id));
 
   return `
     <div class="linha-tit">
       <h2 class="disp">Setores</h2>
       ${ehAdmin ? '<button class="btn-pri" onclick="abrirSetor(null)">+ Novo setor</button>' : ''}
     </div>
-    <div class="sub">O quadro previsto e o numero do acordo. A diferenca para o contratado
-      e o que a escala cobre com diaria.</div>
+    <div class="sub">O setor agrupa cargos: Cozinha junta a chefe, as cozinheiras, os auxiliares,
+      o churrasqueiro e a louca. Serve para organizar a tela, sair uma folha de mural por setor e
+      somar os relatorios. <strong>A cobertura minima continua no cargo</strong> — trocar um cargo
+      de setor nao mexe em cobertura, escala nem historico.</div>
+    ${setores.length ? `
     <div class="tbox">
       <table>
         <thead><tr>
-          <th>Setor</th><th>Escala</th><th class="num">Previsto</th>
+          <th>Setor</th><th>Cargos</th><th class="num">Previsto</th>
           <th class="num">Contratado</th><th class="num">Em diaria</th><th></th>
         </tr></thead>
-        <tbody>
-          ${setores.map(s => {
-            const c = conta(s.id);
-            const d = Math.max(0, (s.pessoas_previstas || 0) - c);
-            return `<tr class="${ehAdmin ? 'clicavel' : ''}" ${ehAdmin ? `onclick="abrirSetor('${s.id}')"` : ''}>
-              <td><strong>${esc(s.nome)}</strong>${s.ativo ? '' : ' <span class="tag t-off">inativo</span>'}</td>
-              <td>${esc(s.tipo_escala)}</td>
-              <td class="num">${s.pessoas_previstas ?? '—'}</td>
-              <td class="num">${c}</td>
-              <td class="num ${d ? 'falta' : ''}">${d || '—'}</td>
-              <td style="text-align:right">${ehAdmin ? '&rsaquo;' : ''}</td>
-            </tr>`;
-          }).join('')}
-        </tbody>
+        <tbody>${setores.map(linha).join('')}</tbody>
       </table>
-    </div>
-    ${ehAdmin ? '' : '<div class="sub">So administrador altera os setores.</div>'}
+    </div>` : '<div class="vazio">Nenhum setor nesta unidade ainda.</div>'}
+    ${soltos.length ? `<div class="vazio" style="border-color:var(--av);background:var(--av-bg);text-align:left">
+      <strong>${soltos.length} cargo(s) sem setor:</strong> ${soltos.map(c => esc(c.nome)).join(', ')}.
+      Eles funcionam normalmente, mas ficam fora do agrupamento do mural. Abra cada um na aba Cargos
+      e escolha o setor.</div>` : ''}
   `;
 }
 
 function abrirSetor(id) {
   if (!ehAdmin) return;
-  const s = id ? setorDe(id) : null;
-  modal(s ? esc(s.nome) : 'Novo setor', `
+  const st = id ? setorDe(id) : null;
+  const cargos = cargosDaUnidade();
+  const meus = new Set(cargos.filter(c => c.setor_id === id).map(c => c.id));
+  modal(st ? esc(st.nome) : 'Novo setor', `
     <div class="campos">
-      <div class="campo largo"><label>Nome</label><input id="s-nome" value="${esc(s?.nome || '')}"></div>
-      <div class="campo"><label>Escala</label>
-        <select id="s-escala">
-          <option value="5x2" ${(s?.tipo_escala || '5x2') === '5x2' ? 'selected' : ''}>5x2</option>
-          <option value="4x3" ${s?.tipo_escala === '4x3' ? 'selected' : ''}>4x3</option>
-        </select>
-      </div>
-      <div class="campo"><label>Quadro previsto</label>
-        <input type="number" min="0" id="s-previsto" value="${s?.pessoas_previstas ?? ''}"></div>
+      <div class="campo largo"><label>Nome</label>
+        <input id="st-nome" value="${esc(st?.nome || '')}" placeholder="ex.: Cozinha, Bar, Salao"></div>
       <div class="campo"><label>Ordem na tela</label>
-        <input type="number" min="0" id="s-ordem" value="${s?.ordem ?? 99}"></div>
+        <input type="number" min="0" id="st-ordem" value="${st?.ordem ?? 99}"></div>
+      <div class="campo"><label>Cor</label>
+        <input type="color" id="st-cor" value="${esc(st?.cor || '#0e6b68')}"></div>
+      <div class="campo largo">
+        <label>Cargos deste setor</label>
+        <div style="display:flex;flex-direction:column;gap:7px;padding-top:4px">
+          ${cargos.map(c => {
+            const outro = c.setor_id && c.setor_id !== id ? setorDe(c.setor_id) : null;
+            return `<label class="check" style="font-size:15px">
+              <input type="checkbox" class="st-cargo" value="${c.id}" ${meus.has(c.id) ? 'checked' : ''}>
+              <span>${esc(c.nome)}${outro ? ` <span class="tag t-off">hoje em ${esc(outro.nome)}</span>` : ''}</span>
+            </label>`;
+          }).join('')}
+        </div>
+      </div>
       <div class="campo largo"><label class="check">
-        <input type="checkbox" id="s-ativo" ${s?.ativo !== false ? 'checked' : ''}><span>Setor ativo</span></label></div>
+        <input type="checkbox" id="st-ativo" ${st?.ativo !== false ? 'checked' : ''}><span>Setor ativo</span></label></div>
     </div>
   `, `
-    ${s ? `<button class="btn-mini btn-perigo" onclick="excluirSetor('${s.id}')">Excluir</button>` : '<span></span>'}
+    ${st ? `<button class="btn-mini btn-perigo" onclick="excluirSetor('${st.id}')">Excluir</button>` : '<span></span>'}
     <div style="display:flex;gap:10px">
       <button class="btn-sec" onclick="fecharModal()">Cancelar</button>
-      <button class="btn-pri" onclick="salvarSetor(${s ? `'${s.id}'` : 'null'})">Salvar</button>
+      <button class="btn-pri" onclick="salvarSetor(${st ? `'${st.id}'` : 'null'})">Salvar</button>
     </div>
   `);
 }
 
-async function excluirSetor(id) {
-  const s = setorDe(id);
-  if (!s) return;
-  const gente = EQUIPE.filter(f => f.setor_id === id);
-  if (gente.length) {
-    toast(`Nao da para excluir ${s.nome}: ${gente.length} pessoa(s) ainda estao nele. `
-        + 'Mude essas pessoas de setor antes, ou desmarque "Setor ativo" para tirar da escala sem apagar.', 'erro');
+async function salvarSetor(id) {
+  if (!(await garantirSessao())) return;
+  const nome = document.getElementById('st-nome').value.trim();
+  if (!nome) { toast('Informe o nome do setor.', 'erro'); return; }
+  const dados = {
+    unidade_id: unidadeAtual,
+    nome,
+    ordem: Number(document.getElementById('st-ordem').value || 99),
+    cor: document.getElementById('st-cor').value,
+    ativo: document.getElementById('st-ativo').checked,
+  };
+  const r = id
+    ? await sb.from('escala_setores').update(dados).eq('id', id).select().single()
+    : await sb.from('escala_setores').insert(dados).select().single();
+  if (r.error) {
+    toast(/duplicate key/i.test(r.error.message) ? 'Ja existe um setor com esse nome.' : 'Nao salvou: ' + r.error.message, 'erro');
     return;
   }
-  if (!confirm(`Excluir o setor ${s.nome}?\n\nA cobertura minima dele tambem vai embora.`)) return;
+  const novoId = r.data.id;
+  if (id) SETORES = SETORES.map(x => x.id === id ? r.data : x);
+  else SETORES.push(r.data);
+  SETORES.sort((a, b) => (a.ordem || 0) - (b.ordem || 0));
+
+  // Liga e desliga os cargos marcados
+  const marcados = new Set([...document.querySelectorAll('.st-cargo')].filter(i => i.checked).map(i => i.value));
+  const entra = cargosDaUnidade().filter(c => marcados.has(c.id) && c.setor_id !== novoId).map(c => c.id);
+  const sai = cargosDaUnidade().filter(c => !marcados.has(c.id) && c.setor_id === novoId).map(c => c.id);
+  for (const [ids, valor] of [[entra, novoId], [sai, null]]) {
+    if (!ids.length) continue;
+    const { error } = await sb.from('escala_cargos').update({ setor_id: valor }).in('id', ids);
+    if (error) { toast('Setor salvo, mas os cargos nao: ' + error.message, 'erro'); return; }
+    CARGOS = CARGOS.map(c => ids.includes(c.id) ? { ...c, setor_id: valor } : c);
+  }
+  fecharModal(); pintar(); toast('Salvo.', 'ok');
+}
+
+async function excluirSetor(id) {
+  const st = setorDe(id);
+  if (!st) return;
+  const cs = cargosDaUnidade().filter(c => c.setor_id === id);
+  const aviso = cs.length
+    ? `\n\nOs ${cs.length} cargo(s) dele (${cs.map(c => c.nome).join(', ')}) ficam sem setor. Nada se perde: continuam na escala, so saem do agrupamento.`
+    : '';
+  if (!confirm(`Excluir o setor ${st.nome}?${aviso}`)) return;
   if (!(await garantirSessao())) return;
+  if (cs.length) {
+    const { error } = await sb.from('escala_cargos').update({ setor_id: null }).in('id', cs.map(c => c.id));
+    if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
+    CARGOS = CARGOS.map(c => c.setor_id === id ? { ...c, setor_id: null } : c);
+  }
   const { error } = await sb.from('escala_setores').delete().eq('id', id);
   if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
   SETORES = SETORES.filter(x => x.id !== id);
-  COBERTURA = COBERTURA.filter(c => c.setor_id !== id);
   fecharModal(); pintar(); toast('Excluido.', 'ok');
 }
 
-async function salvarSetor(id) {
+
+function telaCargos() {
+  const cargos = cargosDaUnidade();
+  const setores = setoresDaUnidade();
+  const conta = (cid) => equipeDaUnidade()
+    .filter(f => f.cargo_id === cid && f.status !== 'desligado' && f.tipo_contrato !== 'diarista').length;
+
+  // Agrupa por setor, com os sem setor no fim.
+  const grupos = setores.map(st => ({ setor: st, cargos: cargos.filter(c => c.setor_id === st.id) }))
+    .filter(g => g.cargos.length)
+    .concat((() => {
+      const soltos = cargos.filter(c => !c.setor_id || !setorDe(c.setor_id));
+      return soltos.length ? [{ setor: null, cargos: soltos }] : [];
+    })());
+
+  const linha = (c) => {
+    const n = conta(c.id);
+    const d = Math.max(0, (c.pessoas_previstas || 0) - n);
+    return `<tr class="${ehAdmin ? 'clicavel' : ''}" ${ehAdmin ? `onclick="abrirCargo('${c.id}')"` : ''}>
+      <td><strong>${esc(c.nome)}</strong>${c.ativo ? '' : ' <span class="tag t-off">inativo</span>'}</td>
+      <td>${esc(c.tipo_escala)}</td>
+      <td class="num">${c.pessoas_previstas ?? '—'}</td>
+      <td class="num">${n}</td>
+      <td class="num ${d ? 'falta' : ''}">${d || '—'}</td>
+      <td style="text-align:right">${ehAdmin ? '&rsaquo;' : ''}</td>
+    </tr>`;
+  };
+
+  return `
+    <div class="linha-tit">
+      <h2 class="disp">Cargos</h2>
+      ${ehAdmin ? '<button class="btn-pri" onclick="abrirCargo(null)">+ Novo cargo</button>' : ''}
+    </div>
+    <div class="sub">A cobertura minima e sempre por cargo: "1 churrasqueiro de manha" e exigencia
+      de cargo, uma cozinheira nao substitui. O setor so agrupa. O quadro previsto e o numero do
+      acordo; a diferenca para o contratado e o que a escala cobre com diaria.</div>
+    ${grupos.map(g => `
+      <div class="linha-tit" style="margin-top:4px">
+        <h2 class="disp" style="font-size:18px">${g.setor ? esc(g.setor.nome) : 'Sem setor'}</h2>
+        <span class="sub">${g.cargos.reduce((a, c) => a + (c.pessoas_previstas || 0), 0)} pessoas previstas</span>
+      </div>
+      <div class="tbox">
+        <table>
+          <thead><tr>
+            <th>Cargo</th><th>Escala</th><th class="num">Previsto</th>
+            <th class="num">Contratado</th><th class="num">Em diaria</th><th></th>
+          </tr></thead>
+          <tbody>${g.cargos.map(linha).join('')}</tbody>
+        </table>
+      </div>`).join('')}
+    ${ehAdmin ? '' : '<div class="sub">So administrador altera os cargos.</div>'}
+  `;
+}
+
+function abrirCargo(id) {
+  if (!ehAdmin) return;
+  const c = id ? cargoDe(id) : null;
+  const setores = setoresDaUnidade();
+  modal(c ? esc(c.nome) : 'Novo cargo', `
+    <div class="campos">
+      <div class="campo largo"><label>Nome</label><input id="s-nome" value="${esc(c?.nome || '')}"></div>
+      <div class="campo"><label>Setor</label>
+        <select id="s-setor">
+          <option value="">— sem setor —</option>
+          ${setores.map(st => `<option value="${st.id}" ${c?.setor_id === st.id ? 'selected' : ''}>${esc(st.nome)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="campo"><label>Escala</label>
+        <select id="s-escala">
+          <option value="5x2" ${(c?.tipo_escala || '5x2') === '5x2' ? 'selected' : ''}>5x2</option>
+          <option value="4x3" ${c?.tipo_escala === '4x3' ? 'selected' : ''}>4x3</option>
+        </select>
+      </div>
+      <div class="campo"><label>Quadro previsto</label>
+        <input type="number" min="0" id="s-previsto" value="${c?.pessoas_previstas ?? ''}"></div>
+      <div class="campo"><label>Ordem na tela</label>
+        <input type="number" min="0" id="s-ordem" value="${c?.ordem ?? 99}"></div>
+      <div class="campo largo"><label class="check">
+        <input type="checkbox" id="s-ativo" ${c?.ativo !== false ? 'checked' : ''}><span>Cargo ativo</span></label></div>
+    </div>
+  `, `
+    ${c ? `<button class="btn-mini btn-perigo" onclick="excluirCargo('${c.id}')">Excluir</button>` : '<span></span>'}
+    <div style="display:flex;gap:10px">
+      <button class="btn-sec" onclick="fecharModal()">Cancelar</button>
+      <button class="btn-pri" onclick="salvarCargo(${c ? `'${c.id}'` : 'null'})">Salvar</button>
+    </div>
+  `);
+}
+
+async function excluirCargo(id) {
+  const c = cargoDe(id);
+  if (!c) return;
+  const gente = EQUIPE.filter(f => f.cargo_id === id);
+  if (gente.length) {
+    toast(`Nao da para excluir ${c.nome}: ${gente.length} pessoa(s) ainda estao nele. `
+        + 'Mude essas pessoas de cargo antes, ou desmarque "Cargo ativo" para tirar da escala sem apagar.', 'erro');
+    return;
+  }
+  if (!confirm(`Excluir o cargo ${c.nome}?\n\nA cobertura minima dele tambem vai embora.`)) return;
+  if (!(await garantirSessao())) return;
+  const { error } = await sb.from('escala_cargos').delete().eq('id', id);
+  if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
+  CARGOS = CARGOS.filter(x => x.id !== id);
+  COBERTURA = COBERTURA.filter(c => c.cargo_id !== id);
+  fecharModal(); pintar(); toast('Excluido.', 'ok');
+}
+
+async function salvarCargo(id) {
   if (!(await garantirSessao())) return;
   const nome = document.getElementById('s-nome').value.trim();
-  if (!nome) { toast('Informe o nome do setor.', 'erro'); return; }
+  if (!nome) { toast('Informe o nome do cargo.', 'erro'); return; }
   const prev = document.getElementById('s-previsto').value;
   const dados = {
     unidade_id: unidadeAtual,
     nome,
+    setor_id: document.getElementById('s-setor').value || null,
     tipo_escala: document.getElementById('s-escala').value,
     pessoas_previstas: prev === '' ? null : Number(prev),
     ordem: Number(document.getElementById('s-ordem').value || 99),
     ativo: document.getElementById('s-ativo').checked,
   };
   const r = id
-    ? await sb.from('escala_setores').update(dados).eq('id', id).select().single()
-    : await sb.from('escala_setores').insert(dados).select().single();
+    ? await sb.from('escala_cargos').update(dados).eq('id', id).select().single()
+    : await sb.from('escala_cargos').insert(dados).select().single();
   if (r.error) { toast('Nao salvou: ' + r.error.message, 'erro'); return; }
-  if (id) SETORES = SETORES.map(s => s.id === id ? r.data : s);
-  else SETORES.push(r.data);
-  SETORES.sort((a, b) => (a.ordem || 0) - (b.ordem || 0));
+  if (id) CARGOS = CARGOS.map(s => s.id === id ? r.data : s);
+  else CARGOS.push(r.data);
+  CARGOS.sort((a, b) => (a.ordem || 0) - (b.ordem || 0));
   fecharModal(); pintar(); toast('Salvo.', 'ok');
 }
 
@@ -695,8 +907,8 @@ async function excluirTurno(id) {
     const partes = [];
     if (pessoas.length) partes.push(`${pessoas.length} pessoa(s): ${pessoas.slice(0, 5).map(p => p.nome).join(', ')}${pessoas.length > 5 ? '...' : ''}`);
     if (cobs.length) {
-      const setores = [...new Set(cobs.map(c => setorDe(c.setor_id)?.nome))].filter(Boolean);
-      partes.push(`a cobertura de ${setores.join(', ')}`);
+      const cs = [...new Set(cobs.map(c => cargoDe(c.cargo_id)?.nome))].filter(Boolean);
+      partes.push(`a cobertura de ${cs.join(', ')}`);
     }
     toast(`Nao da para excluir ${t.codigo}: ainda esta em uso por ${partes.join(' e ')}.`, 'erro');
     return;
@@ -749,11 +961,11 @@ async function salvarTurno(id) {
 // COBERTURA MINIMA
 // ════════════════════════════════════════════════════════════════
 function telaCobertura() {
-  const setores = setoresDaUnidade();
-  if (!setores.length) return '<div class="vazio">Esta unidade nao tem setores.</div>';
+  const cargos = cargosDaUnidade();
+  if (!cargos.length) return '<div class="vazio">Esta unidade nao tem cargos.</div>';
 
-  const blocos = setores.map(s => {
-    const linhas = COBERTURA.filter(c => c.setor_id === s.id);
+  const blocos = cargos.map(s => {
+    const linhas = COBERTURA.filter(c => c.cargo_id === s.id);
     const rotulos = [...new Set(linhas.map(c => c.rotulo))]
       .sort((a, b) => (a === 'Total do dia') - (b === 'Total do dia') || a.localeCompare(b, 'pt-BR'));
     const pega = (rot, d) => linhas.find(c => c.rotulo === rot && c.dia_semana === d);
@@ -793,7 +1005,7 @@ function telaCobertura() {
   }).join('');
 
   return `
-    <div class="sub">Cada linha e uma <strong>exigencia</strong>: quantas pessoas o setor precisa
+    <div class="sub">Cada linha e uma <strong>exigencia</strong>: quantas pessoas o cargo precisa
       naquele dia, e quais turnos contam para atender. Mais de um turno pode atender a mesma
       exigencia — e o caso do caixa, onde o diurno e coberto pela pessoa das 08:00 nos dias dela
       e pelo intermediario nas folgas dela. Sem turno nenhum marcado, qualquer turno de trabalho conta
@@ -812,9 +1024,9 @@ function selosTurnos(turnos) {
 }
 
 // Cria ou edita uma exigencia inteira (as 7 linhas de uma vez).
-function abrirExigencia(setorId, rotulo) {
+function abrirExigencia(cargoId, rotulo) {
   if (!ehAdmin) return;
-  const linhas = COBERTURA.filter(c => c.setor_id === setorId && c.rotulo === rotulo);
+  const linhas = COBERTURA.filter(c => c.cargo_id === cargoId && c.rotulo === rotulo);
   const base = linhas[0];
   const trab = TURNOS.filter(t => t.unidade_id === unidadeAtual && t.trabalha);
   const marcados = new Set(base?.turnos || []);
@@ -848,21 +1060,21 @@ function abrirExigencia(setorId, rotulo) {
       </div>
     </div>
   `, `
-    ${rotulo ? `<button class="btn-mini btn-perigo" onclick="excluirExigencia('${setorId}', ${JSON.stringify(rotulo).replace(/"/g, '&quot;')})">Excluir exigencia</button>` : '<span></span>'}
+    ${rotulo ? `<button class="btn-mini btn-perigo" onclick="excluirExigencia('${cargoId}', ${JSON.stringify(rotulo).replace(/"/g, '&quot;')})">Excluir exigencia</button>` : '<span></span>'}
     <div style="display:flex;gap:10px">
       <button class="btn-sec" onclick="fecharModal()">Cancelar</button>
-      <button class="btn-pri" onclick="salvarExigencia('${setorId}', ${rotulo ? JSON.stringify(rotulo).replace(/"/g, '&quot;') : 'null'})">Salvar</button>
+      <button class="btn-pri" onclick="salvarExigencia('${cargoId}', ${rotulo ? JSON.stringify(rotulo).replace(/"/g, '&quot;') : 'null'})">Salvar</button>
     </div>
   `);
 }
 
-async function salvarExigencia(setorId, rotuloAntigo) {
+async function salvarExigencia(cargoId, rotuloAntigo) {
   if (!(await garantirSessao())) return;
   const rotulo = document.getElementById('x-rotulo').value.trim();
   if (!rotulo) { toast('De um nome a exigencia.', 'erro'); return; }
   const turnos = [...document.querySelectorAll('.x-turno')].filter(i => i.checked).map(i => i.value);
   const linhas = [...document.querySelectorAll('.x-min')].map(i => ({
-    setor_id: setorId,
+    cargo_id: cargoId,
     dia_semana: Number(i.dataset.dia),
     rotulo,
     turnos: turnos.length ? turnos : null,
@@ -870,23 +1082,23 @@ async function salvarExigencia(setorId, rotuloAntigo) {
   }));
 
   if (rotuloAntigo && rotuloAntigo !== rotulo) {
-    const { error } = await sb.from('escala_cobertura').delete().eq('setor_id', setorId).eq('rotulo', rotuloAntigo);
+    const { error } = await sb.from('escala_cobertura').delete().eq('cargo_id', cargoId).eq('rotulo', rotuloAntigo);
     if (error) { toast('Nao salvou: ' + error.message, 'erro'); return; }
-    COBERTURA = COBERTURA.filter(c => !(c.setor_id === setorId && c.rotulo === rotuloAntigo));
+    COBERTURA = COBERTURA.filter(c => !(c.cargo_id === cargoId && c.rotulo === rotuloAntigo));
   }
   const { data, error } = await sb.from('escala_cobertura')
-    .upsert(linhas, { onConflict: 'setor_id,dia_semana,rotulo' }).select();
+    .upsert(linhas, { onConflict: 'cargo_id,dia_semana,rotulo' }).select();
   if (error) { toast('Nao salvou: ' + error.message, 'erro'); return; }
-  COBERTURA = COBERTURA.filter(c => !(c.setor_id === setorId && c.rotulo === rotulo)).concat(data);
+  COBERTURA = COBERTURA.filter(c => !(c.cargo_id === cargoId && c.rotulo === rotulo)).concat(data);
   fecharModal(); pintar(); toast('Salvo.', 'ok');
 }
 
-async function excluirExigencia(setorId, rotulo) {
-  if (!confirm(`Excluir a exigencia "${rotulo}" deste setor?`)) return;
+async function excluirExigencia(cargoId, rotulo) {
+  if (!confirm(`Excluir a exigencia "${rotulo}" deste cargo?`)) return;
   if (!(await garantirSessao())) return;
-  const { error } = await sb.from('escala_cobertura').delete().eq('setor_id', setorId).eq('rotulo', rotulo);
+  const { error } = await sb.from('escala_cobertura').delete().eq('cargo_id', cargoId).eq('rotulo', rotulo);
   if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
-  COBERTURA = COBERTURA.filter(c => !(c.setor_id === setorId && c.rotulo === rotulo));
+  COBERTURA = COBERTURA.filter(c => !(c.cargo_id === cargoId && c.rotulo === rotulo));
   fecharModal(); pintar(); toast('Excluida.', 'ok');
 }
 

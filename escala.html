@@ -43,9 +43,12 @@
     .topo-dir { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     .sel-uni { min-height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid #44524e; background: #202b27; color: #fff; font-size: 16px; }
     .btn-sair { min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid #44524e; background: transparent; color: #fff; font-size: 15px; }
-    .abas { background: #202b27; display: flex; gap: 4px; padding: 0 20px; overflow-x: auto; }
-    .aba { min-height: 50px; padding: 0 18px; border: 0; background: transparent; color: #c9d4d0; font-size: 16px; font-weight: 600; white-space: nowrap; border-bottom: 3px solid transparent; }
-    .aba.ativa { color: #fff; border-bottom-color: #f2b45a; }
+    .menus { background: #202b27; display: flex; gap: 4px; padding: 0 20px; overflow-x: auto; }
+    .menu { min-height: 48px; padding: 0 20px; border: 0; background: transparent; color: #c9d4d0; font: 600 17px Archivo, 'Source Sans 3', sans-serif; white-space: nowrap; border-bottom: 3px solid transparent; }
+    .menu.ativo { color: #fff; border-bottom-color: #f2b45a; }
+    .abas { background: #2b3a35; display: flex; gap: 2px; padding: 0 20px; overflow-x: auto; }
+    .aba { min-height: 44px; padding: 0 16px; border: 0; background: transparent; color: #b4c2bd; font-size: 15px; font-weight: 600; white-space: nowrap; border-bottom: 3px solid transparent; }
+    .aba.ativa { color: #fff; border-bottom-color: #9fd3cf; }
     .corpo { padding: 20px; display: flex; flex-direction: column; gap: 16px; flex: 1; }
     .linha-tit { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
     .linha-tit h2 { font: 600 20px Archivo, sans-serif; }
@@ -117,7 +120,7 @@
     @media (max-width: 640px) {
       .corpo { padding: 14px; }
       .topo { padding: 12px 14px; }
-      .abas { padding: 0 10px; }
+      .menus, .abas { padding: 0 10px; }
       th, td { padding: 8px 9px; font-size: 14px; }
       /* placar em duas colunas, para a lista nao ficar longe do topo */
       .placar { grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -153,6 +156,7 @@
       <button class="btn-sair" onclick="sair()">Sair</button>
     </div>
   </div>
+  <div class="menus" id="menus"></div>
   <div class="abas" id="abas"></div>
   <div class="corpo" id="corpo"></div>
 </div>
