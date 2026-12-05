@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Escala — Tambaqui de Banda</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;800&family=Source+Sans+3:wght@400;600;700&display=swap">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase.js"></script>
+  <style>
+    /* Tela da Escala. Mesmo padrao visual da producao.html do estoque:
+       fundo claro, topo escuro, Archivo nos titulos, Source Sans 3 no texto. */
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #f3f5f2; --card: #fff; --tinta: #18201d; --tinta2: #4f5c58; --tinta3: #78857f;
+      --borda: #dde3e0; --borda2: #b9c4c0; --topo: #18201d;
+      --teal: #0e6b68; --teal-bg: #e3efee; --teal-txt: #0e5754;
+      --p10: #8a4513; --p10-bg: #f3e6da;
+      --ok: #3f9a63; --ok-bg: #e3f3e8; --ok-txt: #1f6b3d;
+      --av: #b45309; --av-bg: #fdf0d9; --av-txt: #8a5300;
+      --erro: #b42318; --erro-bg: #fdecea;
+    }
+    html, body { height: 100%; }
+    body { background: var(--bg); color: var(--tinta); font-family: 'Source Sans 3', -apple-system, 'Segoe UI', sans-serif; font-size: 16px; }
+    button, input, select { font-family: inherit; }
+    button { cursor: pointer; }
+    button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #f2b45a; outline-offset: 2px; }
+    .disp { font-family: Archivo, 'Source Sans 3', sans-serif; }
+
+    /* login */
+    #tela-login { min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+    .login { background: var(--card); border: 1px solid var(--borda); border-radius: 16px; padding: 32px; width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 12px; }
+    .login h1 { font: 800 26px Archivo, sans-serif; }
+    .login input { padding: 14px 16px; border: 1px solid var(--borda2); border-radius: 10px; font-size: 18px; width: 100%; }
+    .msg-erro { color: var(--erro); font-size: 15px; min-height: 1.2em; }
+
+    /* estrutura */
+    #tela-app { display: none; flex-direction: column; min-height: 100dvh; }
+    .topo { background: var(--topo); color: #fff; padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+    .topo .eyebrow { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #9fd3cf; }
+    .topo .titulo { font: 800 24px Archivo, sans-serif; }
+    .topo-dir { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .sel-uni { min-height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid #44524e; background: #202b27; color: #fff; font-size: 16px; }
+    .btn-sair { min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid #44524e; background: transparent; color: #fff; font-size: 15px; }
+    .abas { background: #202b27; display: flex; gap: 4px; padding: 0 20px; overflow-x: auto; }
+    .aba { min-height: 50px; padding: 0 18px; border: 0; background: transparent; color: #c9d4d0; font-size: 16px; font-weight: 600; white-space: nowrap; border-bottom: 3px solid transparent; }
+    .aba.ativa { color: #fff; border-bottom-color: #f2b45a; }
+    .corpo { padding: 20px; display: flex; flex-direction: column; gap: 16px; flex: 1; }
+    .linha-tit { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .linha-tit h2 { font: 600 20px Archivo, sans-serif; }
+    .sub { color: var(--tinta2); font-size: 15px; }
+    .vazio { background: var(--card); border: 2px dashed var(--borda); border-radius: 14px; padding: 28px; text-align: center; color: var(--tinta2); }
+
+    /* botoes */
+    .btn-pri { min-height: 46px; padding: 0 20px; border-radius: 10px; border: 0; background: var(--teal); color: #fff; font-size: 16px; font-weight: 700; }
+    .btn-pri:disabled { background: #9db5b3; cursor: not-allowed; }
+    .btn-sec { min-height: 42px; padding: 0 16px; border-radius: 10px; border: 2px solid var(--teal); background: #fff; color: var(--teal); font-size: 15px; font-weight: 700; }
+    .btn-mini { min-height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--borda2); background: #fff; font-size: 14px; }
+    .btn-perigo { border-color: #e6a9a4; color: var(--erro); }
+
+    /* placar */
+    .placar { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+    .placar .bloco { background: var(--card); border: 1px solid var(--borda); border-radius: 12px; padding: 14px 16px; }
+    .placar .n { font: 800 30px Archivo, sans-serif; line-height: 1; }
+    .placar .r { color: var(--tinta2); font-size: 14px; margin-top: 4px; }
+    .placar .bloco.alerta { border-color: var(--av); background: var(--av-bg); }
+    .placar .bloco.alerta .n { color: var(--av-txt); }
+
+    /* filtros */
+    .filtros { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .filtros input, .filtros select { min-height: 42px; padding: 0 12px; border: 1px solid var(--borda2); border-radius: 10px; font-size: 15px; background: #fff; }
+    .filtros input[type=search] { min-width: 220px; }
+
+    /* tabela */
+    .tbox { background: var(--card); border: 1px solid var(--borda); border-radius: 12px; overflow: auto; }
+    table { border-collapse: collapse; width: 100%; font-size: 15px; }
+    th { text-align: left; font: 700 13px 'Source Sans 3', sans-serif; text-transform: uppercase; letter-spacing: .04em; color: var(--tinta3); padding: 10px 12px; border-bottom: 2px solid var(--borda); white-space: nowrap; position: sticky; top: 0; background: var(--card); }
+    td { padding: 9px 12px; border-bottom: 1px solid var(--borda); vertical-align: middle; }
+    tbody tr:last-child td { border-bottom: 0; }
+    tbody tr.clicavel:hover { background: #f7faf9; cursor: pointer; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    td.falta { color: var(--av-txt); font-weight: 700; }
+
+    /* etiquetas */
+    .tag { display: inline-block; font-size: 13px; font-weight: 700; padding: 3px 9px; border-radius: 7px; white-space: nowrap; }
+    .t-centro { background: var(--teal-bg); color: var(--teal-txt); }
+    .t-p10 { background: var(--p10-bg); color: var(--p10); }
+    .t-ok { background: var(--ok-bg); color: var(--ok-txt); }
+    .t-av { background: var(--av-bg); color: var(--av-txt); }
+    .t-off { background: #eceeed; color: var(--tinta3); }
+    .t-dia { background: #ece4f5; color: #5b3a8e; }
+    .cod { display: inline-block; min-width: 30px; text-align: center; font-weight: 700; font-size: 13px; padding: 3px 7px; border-radius: 6px; color: #fff; }
+
+    /* modal */
+    .fundo { position: fixed; inset: 0; background: rgba(12,20,18,.55); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+    .fundo.aberto { display: flex; }
+    .modal { background: var(--card); border-radius: 16px; width: 100%; max-width: 620px; max-height: 92dvh; display: flex; flex-direction: column; }
+    .modal header { padding: 18px 22px; border-bottom: 1px solid var(--borda); }
+    .modal header h3 { font: 800 21px Archivo, sans-serif; }
+    .modal .conteudo { padding: 18px 22px; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
+    .modal footer { padding: 14px 22px; border-top: 1px solid var(--borda); display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+    .campo { display: flex; flex-direction: column; gap: 5px; }
+    .campo label { font-size: 13px; font-weight: 700; color: var(--tinta2); text-transform: uppercase; letter-spacing: .03em; }
+    .campo input, .campo select, .campo textarea { min-height: 44px; padding: 8px 12px; border: 1px solid var(--borda2); border-radius: 10px; font-size: 16px; background: #fff; width: 100%; }
+    .campo textarea { min-height: 70px; resize: vertical; }
+    .campo.largo { grid-column: 1 / -1; }
+    .check { display: flex; align-items: center; gap: 9px; font-size: 16px; }
+    .check input { width: 22px; height: 22px; }
+
+    /* toast */
+    #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--topo); color: #fff; padding: 14px 22px; border-radius: 12px; font-size: 16px; font-weight: 600; display: none; z-index: 90; max-width: 90vw; }
+    #toast.erro { background: var(--erro); }
+    #toast.ok { background: var(--ok-txt); }
+
+    @media (max-width: 640px) {
+      .corpo { padding: 14px; }
+      .topo { padding: 12px 14px; }
+      .abas { padding: 0 10px; }
+      th, td { padding: 8px 9px; font-size: 14px; }
+      /* placar em duas colunas, para a lista nao ficar longe do topo */
+      .placar { grid-template-columns: 1fr 1fr; gap: 8px; }
+      .placar .bloco { padding: 10px 12px; }
+      .placar .n { font-size: 25px; }
+      .placar .r { font-size: 13px; }
+      .filtros input[type=search] { min-width: 0; flex: 1 1 100%; }
+    }
+  </style>
+</head>
+<body>
+
+<div id="tela-login">
+  <div class="login">
+    <h1 class="disp">Escala</h1>
+    <div class="sub">Tambaqui de Banda. Entre com o mesmo e-mail e senha dos outros sistemas.</div>
+    <input type="email" id="login-email" placeholder="e-mail" autocomplete="username">
+    <input type="password" id="login-senha" placeholder="senha" autocomplete="current-password"
+           onkeydown="if(event.key==='Enter')fazerLogin()">
+    <div class="msg-erro" id="login-erro"></div>
+    <button class="btn-pri" id="btn-login" onclick="fazerLogin()">Entrar</button>
+  </div>
+</div>
+
+<div id="tela-app">
+  <div class="topo">
+    <div>
+      <div class="eyebrow">Tambaqui de Banda</div>
+      <div class="titulo disp">Escala de trabalho</div>
+    </div>
+    <div class="topo-dir">
+      <select class="sel-uni" id="sel-unidade" onchange="trocarUnidade()"></select>
+      <button class="btn-sair" onclick="sair()">Sair</button>
+    </div>
+  </div>
+  <div class="abas" id="abas"></div>
+  <div class="corpo" id="corpo"></div>
+</div>
+
+<div class="fundo" id="fundo" onclick="if(event.target.id==='fundo')fecharModal()">
+  <div class="modal">
+    <header><h3 class="disp" id="modal-titulo"></h3></header>
+    <div class="conteudo" id="modal-conteudo"></div>
+    <footer id="modal-rodape"></footer>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script src="escala.js"></script>
+</body>
+</html>
