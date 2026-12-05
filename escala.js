@@ -1098,7 +1098,8 @@ function telaCobertura() {
               const extras = (ex.cargos_extra || []).map(id => cargoDe(id)?.nome).filter(Boolean);
               return `<tr>
                 <td><strong>${esc(rot)}</strong>${extras.length
-                  ? `<div class="sub" style="font-size:13px">ou ${esc(extras.join(', '))}</div>` : ''}</td>
+                  ? `<div class="sub" style="font-size:13px">ou ${esc(extras.join(', '))}${
+                      ex.extra_so_na_folga !== false ? ', so na folga' : ', qualquer dia'}</div>` : ''}</td>
                 <td>${selosTurnos(ex.turnos)}</td>
                 ${DIAS.map((_, d) => {
                   const c = pega(rot, d);
@@ -1137,6 +1138,11 @@ function selosTurnos(turnos) {
   }).join(' ');
 }
 
+function _marcadoX(id, padrao) {
+  const el = document.getElementById(id);
+  return el ? el.checked : padrao;
+}
+
 // Cria ou edita uma exigencia inteira (as 7 linhas de uma vez).
 function abrirExigencia(cargoId, rotulo) {
   if (!ehAdmin) return;
@@ -1148,6 +1154,7 @@ function abrirExigencia(cargoId, rotulo) {
   const dono = cargoDe(cargoId);
   const irmaos = cargosDaUnidade().filter(c => c.id !== cargoId && c.setor_id === dono?.setor_id);
   const cobrem = new Set(base?.cargos_extra || []);
+  const soFolga = base ? base.extra_so_na_folga !== false : true;
 
   modal(rotulo ? `Exigencia: ${esc(rotulo)}` : 'Nova exigencia', `
     <div class="campos">
@@ -1171,9 +1178,15 @@ function abrirExigencia(cargoId, rotulo) {
             <span>${esc(c.nome)}</span>
           </label>`).join('')}
         </div>
+        <label class="check" style="margin-top:10px">
+          <input type="checkbox" id="x-so-folga" ${soFolga ? 'checked' : ''}>
+          <span>So quando o <strong>${esc(dono?.nome || 'cargo dono')}</strong> estiver de folga</span>
+        </label>
         <div class="sub" style="margin-top:6px">A exigencia e do <strong>${esc(dono?.nome || 'cargo')}</strong>.
           Marque quem tambem resolve, para o sistema nao acusar falta.
-          No Bar: o intermediario e do chefe, mas na folga dele um auxiliar cobre.</div>
+          <br>Com a caixa marcada (o normal), o substituto so conta no dia em que ninguem do
+          cargo dono esta disponivel: no Bar, o intermediario e do chefe, e o auxiliar so
+          entra na folga dele. Desmarcada, qualquer um dos dois resolve em qualquer dia.</div>
       </div>` : ''}
       <div class="campo largo">
         <label>Minimo por dia</label>
@@ -1210,6 +1223,7 @@ async function salvarExigencia(cargoId, rotuloAntigo) {
     rotulo,
     turnos: turnos.length ? turnos : null,
     cargos_extra: extras,
+    extra_so_na_folga: _marcadoX('x-so-folga', true),
     minimo: Math.max(0, Number(i.value) || 0),
   }));
 
