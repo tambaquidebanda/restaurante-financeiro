@@ -9151,6 +9151,12 @@ async function importarTransacoes() {
 // (mesma função usada pelo sistema de Compras): a chave de serviço fica só no
 // servidor e a função só atende quem tem app_metadata.admin = true
 // (ver SQL_ADMIN_USUARIOS.sql). Devolve { data, error } com mensagem legível.
+// Le um checkbox que pode nao existir (index.html antigo em cache no navegador).
+function _marcado(id) {
+  const el = document.getElementById(id);
+  return !!(el && el.checked);
+}
+
 async function _adminUsuarios(acao, dados = {}) {
   try {
     const db = obterSupabase();
@@ -9263,7 +9269,8 @@ function abrirPermissoesFinanceiro(id, email, metaNome, sistemas) {
   document.getElementById('perm-fin-nome').textContent = `${decodeURIComponent(metaNome)} (${email})`;
   document.getElementById('perm-fin-financeiro').checked = !sistemas || sistemas.includes('financeiro');
   document.getElementById('perm-fin-estoque').checked    = !sistemas || sistemas.includes('estoque');
-  document.getElementById('perm-fin-escala').checked     = Array.isArray(sistemas) && sistemas.includes('escala');
+  const cbEscala = document.getElementById('perm-fin-escala');
+  if (cbEscala) cbEscala.checked = Array.isArray(sistemas) && sistemas.includes('escala');
   document.getElementById('perm-fin-msg').textContent    = '';
   document.getElementById('modal-permissoes').classList.remove('hidden');
 }
@@ -9276,7 +9283,7 @@ async function salvarPermissoesFinanceiro() {
   const sistemas = [];
   if (document.getElementById('perm-fin-financeiro').checked) sistemas.push('financeiro');
   if (document.getElementById('perm-fin-estoque').checked)    sistemas.push('estoque');
-  if (document.getElementById('perm-fin-escala').checked)     sistemas.push('escala');
+  if (_marcado('perm-fin-escala'))                            sistemas.push('escala');
 
   if (!sistemas.length) {
     msg.textContent = 'Selecione ao menos um sistema.';
@@ -9318,7 +9325,7 @@ async function convidarFuncionario() {
   const sistemas = [];
   if (document.getElementById('convidar-sys-financeiro').checked) sistemas.push('financeiro');
   if (document.getElementById('convidar-sys-estoque').checked)    sistemas.push('estoque');
-  if (document.getElementById('convidar-sys-escala').checked)     sistemas.push('escala');
+  if (_marcado('convidar-sys-escala'))                            sistemas.push('escala');
   if (!sistemas.length) { mostrarToast('Selecione ao menos um sistema.', 'erro'); return; }
 
   const { error } = await _adminUsuarios('criar', { email, senha, nome, sistemas });
