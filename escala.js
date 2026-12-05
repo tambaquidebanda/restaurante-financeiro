@@ -518,6 +518,13 @@ async function excluirPessoa(id) {
 // CARGOS
 // ════════════════════════════════════════════════════════════════
 function setoresDaUnidade() { return SETORES.filter(s => s.unidade_id === unidadeAtual); }
+
+// Setores abertos na sanfona da aba Setores.
+let setoresAbertos = new Set();
+function abrirFecharSetor(id) {
+  if (setoresAbertos.has(id)) setoresAbertos.delete(id); else setoresAbertos.add(id);
+  pintar();
+}
 function setorDe(id) { return SETORES.find(s => s.id === id); }
 
 // ════════════════════════════════════════════════════════════════
@@ -533,14 +540,42 @@ function telaSetores() {
     const prev = cs.reduce((a, c) => a + (c.pessoas_previstas || 0), 0);
     const tem = equipe.filter(f => cs.some(c => c.id === f.cargo_id)).length;
     const d = Math.max(0, prev - tem);
-    return `<tr class="${ehAdmin ? 'clicavel' : ''}" ${ehAdmin ? `onclick="abrirSetor('${st.id}')"` : ''}>
-      <td><strong>${esc(st.nome)}</strong>${st.ativo ? '' : ' <span class="tag t-off">inativo</span>'}</td>
-      <td>${cs.length ? cs.map(c => esc(c.nome)).join(', ') : '<span class="sub">nenhum cargo ainda</span>'}</td>
+    const aberto = setoresAbertos.has(st.id);
+
+    // Linha do setor: clicar abre e fecha os cargos de dentro.
+    const cab = `<tr class="clicavel linha-setor" onclick="abrirFecharSetor('${st.id}')">
+      <td><span class="seta ${aberto ? 'aberta' : ''}">&rsaquo;</span>
+          <strong>${esc(st.nome)}</strong>${st.ativo ? '' : ' <span class="tag t-off">inativo</span>'}</td>
+      <td>${cs.length ? `${cs.length} cargo${cs.length > 1 ? 's' : ''}` : '<span class="sub">nenhum cargo ainda</span>'}</td>
       <td class="num">${prev}</td>
       <td class="num">${tem}</td>
       <td class="num ${d ? 'falta' : ''}">${d || '—'}</td>
-      <td style="text-align:right">${ehAdmin ? '&rsaquo;' : ''}</td>
+      <td style="text-align:right">${ehAdmin
+        ? `<button class="btn-mini" onclick="event.stopPropagation(); abrirSetor('${st.id}')">Editar</button>`
+        : ''}</td>
     </tr>`;
+
+    if (!aberto) return cab;
+
+    // Cargos de dentro, com o quantitativo de cada um.
+    const dentro = cs.length
+      ? cs.map(c => {
+          const n = equipe.filter(f => f.cargo_id === c.id).length;
+          const dc = Math.max(0, (c.pessoas_previstas || 0) - n);
+          return `<tr class="sub-linha ${ehAdmin ? 'clicavel' : ''}"
+                      ${ehAdmin ? `onclick="abrirCargo('${c.id}')"` : ''}>
+            <td class="recuo">${esc(c.nome)}${c.ativo ? '' : ' <span class="tag t-off">inativo</span>'}</td>
+            <td><span class="sub">${esc(c.tipo_escala || '')}</span></td>
+            <td class="num">${c.pessoas_previstas ?? '—'}</td>
+            <td class="num">${n}</td>
+            <td class="num ${dc ? 'falta' : ''}">${dc || '—'}</td>
+            <td style="text-align:right">${ehAdmin ? '&rsaquo;' : ''}</td>
+          </tr>`;
+        }).join('')
+      : `<tr class="sub-linha"><td class="recuo sub" colspan="6">Nenhum cargo neste setor.
+           Abra Editar e marque os cargos que entram aqui.</td></tr>`;
+
+    return cab + dentro;
   };
 
   const soltos = cargos.filter(c => !c.setor_id || !setorDe(c.setor_id));
@@ -553,7 +588,7 @@ function telaSetores() {
     <div class="sub">O setor agrupa cargos: Cozinha junta a chefe, as cozinheiras, os auxiliares,
       o churrasqueiro e a louca. Serve para organizar a tela, sair uma folha de mural por setor e
       somar os relatorios. <strong>A cobertura minima continua no cargo</strong> — trocar um cargo
-      de setor nao mexe em cobertura, escala nem historico.</div>
+      de setor nao mexe em cobertura, escala nem historico.<br>Clique no setor para ver os cargos de dentro, um por um.</div>
     ${setores.length ? `
     <div class="tbox">
       <table>

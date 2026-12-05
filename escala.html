@@ -85,6 +85,14 @@
     td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
     td.falta { color: var(--av-txt); font-weight: 700; }
 
+    /* sanfona dos setores */
+    tr.linha-setor > td { background: #fbfcfc; }
+    .seta { display: inline-block; width: 14px; color: var(--tinta3); font-weight: 700; transition: transform .12s; }
+    .seta.aberta { transform: rotate(90deg); }
+    tr.sub-linha > td { background: #f7faf9; font-size: 14px; }
+    td.recuo { padding-left: 34px; }
+    @media (prefers-reduced-motion: reduce) { .seta { transition: none; } }
+
     /* etiquetas */
     .tag { display: inline-block; font-size: 13px; font-weight: 700; padding: 3px 9px; border-radius: 7px; white-space: nowrap; }
     .t-centro { background: var(--teal-bg); color: var(--teal-txt); }
