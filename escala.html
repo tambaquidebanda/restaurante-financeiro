@@ -85,12 +85,21 @@
     td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
     td.falta { color: var(--av-txt); font-weight: 700; }
 
-    /* sanfona dos setores */
-    tr.linha-setor > td { background: #fbfcfc; }
-    .seta { display: inline-block; width: 14px; color: var(--tinta3); font-weight: 700; transition: transform .12s; }
+    /* sanfona dos setores: a linha do setor e o TOTAL, as de dentro sao o detalhe */
+    tr.linha-setor > td { background: #e8efed; padding-top: 13px; padding-bottom: 13px;
+                          border-top: 2px solid var(--borda2); border-bottom: 0; }
+    tr.linha-setor > td:first-child { box-shadow: inset 4px 0 0 var(--teal); }
+    tbody tr.linha-setor:first-child > td { border-top: 0; }
+    tr.linha-setor > td:first-child strong { font-size: 17px; }
+    tr.linha-setor > td.num { font: 800 18px Archivo, 'Source Sans 3', sans-serif;
+                              font-variant-numeric: tabular-nums; }
+    tbody tr.linha-setor:hover > td { background: #dfe9e6; }
+    .seta { display: inline-block; width: 14px; color: var(--teal); font-weight: 700; transition: transform .12s; }
     .seta.aberta { transform: rotate(90deg); }
-    tr.sub-linha > td { background: #f7faf9; font-size: 14px; }
-    td.recuo { padding-left: 34px; }
+    tr.sub-linha > td { background: var(--card); font-size: 14px; color: var(--tinta2); }
+    tr.sub-linha > td.num { font-weight: 400; }
+    tr.sub-linha > td.num.falta { font-weight: 600; }
+    td.recuo { padding-left: 36px; }
     @media (prefers-reduced-motion: reduce) { .seta { transition: none; } }
 
     /* etiquetas */
