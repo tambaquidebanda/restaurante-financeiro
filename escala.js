@@ -223,6 +223,28 @@ function equipeDaUnidade() {
   return EQUIPE.filter(f => f.unidade_id === unidadeAtual);
 }
 
+// Agrupamento por setor na aba Equipe.
+let equipeAgrupada = true;
+let equipeAberta = new Set();
+function abrirFecharEquipe(id) {
+  if (equipeAberta.has(id)) equipeAberta.delete(id); else equipeAberta.add(id);
+  pintar();
+}
+function trocarAgrupamento(v) { equipeAgrupada = v; pintar(); }
+
+// A planilha veio com uns nomes TODOS EM MAIUSCULA e outros nao. Isso so
+// arruma como aparece na tela; no banco o nome continua como foi digitado.
+const PARTICULAS = new Set(['da', 'de', 'do', 'das', 'dos', 'e', 'di', 'du', 'del']);
+function nomeExibido(n) {
+  const t = (n || '').trim();
+  if (!t) return '—';
+  if (t !== t.toUpperCase()) return t;          // ja esta misto: nao mexe
+  return t.toLowerCase().split(/\s+/).map((p, i) =>
+    i > 0 && PARTICULAS.has(p) ? p
+      : p.replace(/(^|[.'\u2019-])([a-z\u00e0-\u00ff])/g, (_, a, b) => a + b.toUpperCase())
+  ).join(' ');
+}
+
 function telaEquipe() {
   const cargos = cargosDaUnidade();
   const todos = equipeDaUnidade();
@@ -236,6 +258,7 @@ function telaEquipe() {
 
   let lista = todos;
   if (filtro.status === 'ativos') lista = lista.filter(f => f.status !== 'desligado');
+  else if (filtro.status === 'conferir') lista = lista.filter(f => f.status !== 'desligado' && !f.cadastro_conferido);
   else if (filtro.status !== 'todos') lista = lista.filter(f => f.status === filtro.status);
   if (filtro.setor) {
     const ids = cargos.filter(c => c.setor_id === filtro.setor).map(c => c.id);
@@ -246,6 +269,50 @@ function telaEquipe() {
     const t = filtro.texto.toLowerCase();
     lista = lista.filter(f => (f.nome || '').toLowerCase().includes(t) || (f.cargo || '').toLowerCase().includes(t));
   }
+
+  // Colunas vazias para todo mundo so ocupam espaco: somem.
+  const temTel = lista.some(f => f.telefone);
+  const temAdm = lista.some(f => f.data_admissao);
+  const opc = { temTel, temAdm, comSetor: !equipeAgrupada };
+
+  const cabecalho = ['Nome']
+    .concat(equipeAgrupada ? [] : ['Setor'])
+    .concat(['Cargo', 'Escala', 'Turno'])
+    .concat(temTel ? ['Telefone'] : [], temAdm ? ['Admissao'] : [])
+    .concat(['Situacao', '']);
+
+  // Buscar ou filtrar por cargo abre tudo: senao o resultado fica escondido.
+  const tudoAberto = !!(filtro.texto || filtro.cargo);
+
+  const grupos = setoresDaUnidade()
+    .map(st => ({ st, gente: lista.filter(f => cargoDe(f.cargo_id)?.setor_id === st.id) }))
+    .concat([{ st: null, gente: lista.filter(f => { const c = cargoDe(f.cargo_id); return !c || !setorDe(c.setor_id); }) }])
+    .filter(g => g.gente.length);
+
+  // Dentro do setor: a chefe antes das cozinheiras, as cozinheiras antes das auxiliares.
+  grupos.forEach(g => g.gente.sort((a, b) =>
+    (cargoDe(a.cargo_id)?.ordem || 99) - (cargoDe(b.cargo_id)?.ordem || 99)
+    || (a.nome || '').localeCompare(b.nome || '', 'pt-BR')));
+
+  const corpo = equipeAgrupada
+    ? grupos.map(({ st, gente }) => {
+        const chave = st ? st.id : 'sem-setor';
+        const aberto = tudoAberto || equipeAberta.has(chave);
+        const prev = st
+          ? cargos.filter(c => c.setor_id === st.id).reduce((a, c) => a + (c.pessoas_previstas || 0), 0)
+          : null;
+        const efet = gente.filter(f => f.tipo_contrato !== 'diarista' && f.status !== 'desligado').length;
+        const falta = prev !== null ? Math.max(0, prev - efet) : 0;
+        const cab = `<tr class="clicavel linha-setor" onclick="abrirFecharEquipe('${chave}')">
+          <td><span class="seta ${aberto ? 'aberta' : ''}">&rsaquo;</span>
+              <strong>${esc(st ? st.nome : 'Sem setor')}</strong></td>
+          <td colspan="${cabecalho.length - 1}"><span class="sub">${gente.length} pessoa${gente.length > 1 ? 's' : ''}${
+            prev !== null ? ` &middot; quadro ${prev}` : ''}${
+            falta ? ` &middot; <strong style="color:var(--av-txt)">${falta} em diaria</strong>` : ''}</span></td>
+        </tr>`;
+        return aberto ? cab + gente.map(f => linhaPessoa(f, opc)).join('') : cab;
+      }).join('')
+    : lista.map(f => linhaPessoa(f, opc)).join('');
 
   return `
     <div class="placar">
@@ -262,6 +329,10 @@ function telaEquipe() {
     </div>
 
     <div class="filtros">
+      <div class="chaveiro">
+        <button class="${equipeAgrupada ? 'on' : ''}" onclick="trocarAgrupamento(true)">Por setor</button>
+        <button class="${equipeAgrupada ? '' : 'on'}" onclick="trocarAgrupamento(false)">Lista corrida</button>
+      </div>
       <input type="search" id="f-texto" placeholder="Buscar nome ou cargo..." value="${esc(filtro.texto)}"
              oninput="filtro.texto=this.value; pintar(); document.getElementById('f-texto').focus();">
       <select onchange="filtro.setor=this.value; filtro.cargo=''; pintar();">
@@ -273,23 +344,20 @@ function telaEquipe() {
         ${cargos.map(c => `<option value="${c.id}" ${filtro.cargo === c.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}
       </select>
       <select onchange="filtro.status=this.value; pintar();">
-        ${[['ativos', 'Ativos e de ferias'], ['ativo', 'So ativos'], ['ferias', 'So de ferias'],
-           ['afastado', 'So afastados'], ['desligado', 'So desligados'], ['todos', 'Todos']]
+        ${[['ativos', 'Ativos e de ferias'], ['conferir', 'So os a conferir'], ['ativo', 'So ativos'],
+           ['ferias', 'So de ferias'], ['afastado', 'So afastados'], ['desligado', 'So desligados'], ['todos', 'Todos']]
           .map(([v, r]) => `<option value="${v}" ${filtro.status === v ? 'selected' : ''}>${r}</option>`).join('')}
       </select>
       <span class="sub">${lista.length} de ${todos.length}</span>
+      ${equipeAgrupada && !tudoAberto ? `<button class="btn-mini" onclick="abrirTodosSetores()">
+        ${equipeAberta.size ? 'Fechar todos' : 'Abrir todos'}</button>` : ''}
     </div>
 
     ${lista.length ? `
     <div class="tbox">
       <table>
-        <thead><tr>
-          <th>Nome</th><th>Setor</th><th>Cargo</th><th>Escala</th><th>Turno</th>
-          <th>Telefone</th><th>Admissao</th><th>Situacao</th><th></th>
-        </tr></thead>
-        <tbody>
-          ${lista.map(f => linhaPessoa(f)).join('')}
-        </tbody>
+        <thead><tr>${cabecalho.map(h => `<th${h === '' ? '' : ''}>${h}</th>`).join('')}</tr></thead>
+        <tbody>${corpo}</tbody>
       </table>
     </div>` : '<div class="vazio">Ninguem com esse filtro.</div>'}
 
@@ -298,7 +366,14 @@ function telaEquipe() {
   `;
 }
 
-function linhaPessoa(f) {
+function abrirTodosSetores() {
+  if (equipeAberta.size) equipeAberta = new Set();
+  else equipeAberta = new Set(setoresDaUnidade().map(st => st.id).concat('sem-setor'));
+  pintar();
+}
+
+function linhaPessoa(f, opc = {}) {
+  const { temTel = true, temAdm = true, comSetor = true } = opc;
   const c = cargoDe(f.cargo_id);
   const st = c ? setorDe(c.setor_id) : null;
   const turma = f.turma ? ` ${f.turma}` : '';
@@ -311,17 +386,19 @@ function linhaPessoa(f) {
   }[f.status] || '';
   const dia = f.tipo_contrato === 'diarista' ? ' <span class="tag t-dia">diarista</span>' : '';
   const exp = f.tipo_contrato === 'experiencia' ? ' <span class="tag t-av">experiencia</span>' : '';
-  const falta = !f.cadastro_conferido ? ' <span class="tag t-av" title="o RH ainda nao conferiu">a conferir</span>' : '';
+  // "a conferir" esta em quase todo mundo: vira um pingo, nao uma etiqueta.
+  const falta = !f.cadastro_conferido
+    ? '<span class="pingo" title="o RH ainda nao conferiu este cadastro"></span>' : '';
   const fixo = f.turno_fixo ? ' <span class="tag t-off" title="turno fixo: o gerador nao muda">fixo</span>' : '';
   const lim = f.hora_limite ? ` <span class="tag t-off" title="nao pode sair depois das ${hhmm(f.hora_limite)}">ate ${hhmm(f.hora_limite)}</span>` : '';
   return `<tr class="clicavel" onclick="abrirPessoa('${f.id}')">
-    <td><strong>${esc(f.nome)}</strong>${dia}${exp}${fixo}${lim}${falta}</td>
-    <td>${esc(st?.nome || '—')}</td>
+    <td class="${comSetor ? '' : 'recuo'} nome">${falta}${esc(nomeExibido(f.nome))}${dia}${exp}${fixo}${lim}</td>
+    ${comSetor ? `<td>${esc(st?.nome || '—')}</td>` : ''}
     <td>${esc(c?.nome || f.cargo || '—')}</td>
     <td>${esc(f.tipo_escala)}${esc(turma)}</td>
     <td>${cod ? `<span class="cod" style="background:${esc(cod.cor)}">${esc(cod.codigo)}</span>` : '—'}</td>
-    <td>${esc(f.telefone || '—')}</td>
-    <td>${f.data_admissao ? dataBR(f.data_admissao) : '—'}</td>
+    ${temTel ? `<td>${esc(f.telefone || '—')}</td>` : ''}
+    ${temAdm ? `<td>${f.data_admissao ? dataBR(f.data_admissao) : '—'}</td>` : ''}
     <td>${sit}</td>
     <td style="text-align:right">&rsaquo;</td>
   </tr>`;
@@ -332,7 +409,7 @@ function abrirPessoa(id) {
   const cargos = cargosDaUnidade();
   const turnosTrab = TURNOS.filter(t => t.unidade_id === unidadeAtual && t.trabalha);
 
-  modal(f ? esc(f.nome) : 'Nova pessoa', `
+  modal(f ? esc(nomeExibido(f.nome)) : 'Nova pessoa', `
     <div class="campos">
       <div class="campo largo">
         <label>Nome completo</label>

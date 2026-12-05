@@ -100,6 +100,15 @@
     tr.sub-linha > td.num { font-weight: 400; }
     tr.sub-linha > td.num.falta { font-weight: 600; }
     td.recuo { padding-left: 36px; }
+
+    /* aba Equipe */
+    .chaveiro { display: inline-flex; border: 1px solid var(--borda2); border-radius: 10px; overflow: hidden; background: #fff; }
+    .chaveiro button { min-height: 42px; padding: 0 14px; border: 0; background: #fff; color: var(--tinta2); font-size: 15px; font-weight: 600; }
+    .chaveiro button + button { border-left: 1px solid var(--borda); }
+    .chaveiro button.on { background: var(--teal); color: #fff; }
+    td.nome { font-weight: 600; }
+    .pingo { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--av);
+             margin-right: 8px; vertical-align: 1px; }
     @media (prefers-reduced-motion: reduce) { .seta { transition: none; } }
 
     /* etiquetas */
