@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Testes das regras da escala</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;800&family=Source+Sans+3:wght@400;600;700&display=swap">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #f3f5f2; --card: #fff; --tinta: #18201d; --tinta2: #4f5c58; --tinta3: #78857f;
+    --borda: #dde3e0; --teal: #0e6b68;
+    --ok: #1f6b3d; --ok-bg: #e3f3e8; --erro: #b42318; --erro-bg: #fdecea;
+  }
+  body { background: var(--bg); color: var(--tinta); font-family: 'Source Sans 3', -apple-system, sans-serif;
+         font-size: 16px; padding: 24px; max-width: 1000px; margin: 0 auto; }
+  h1 { font: 800 28px Archivo, sans-serif; }
+  .sub { color: var(--tinta2); font-size: 15px; margin-top: 6px; }
+  #placar { margin: 20px 0; padding: 16px 20px; border-radius: 12px; font: 700 20px Archivo, sans-serif; }
+  #placar.ok { background: var(--ok-bg); color: var(--ok); }
+  #placar.ruim { background: var(--erro-bg); color: var(--erro); }
+  .caso { background: var(--card); border: 1px solid var(--borda); border-left: 5px solid var(--ok);
+          border-radius: 10px; padding: 12px 16px; margin-bottom: 8px; }
+  .caso.falhou { border-left-color: var(--erro); background: var(--erro-bg); }
+  .caso .tit { font-weight: 700; }
+  .caso .det { color: var(--tinta2); font-size: 14px; margin-top: 4px; white-space: pre-wrap; }
+  .grupo { font: 600 18px Archivo, sans-serif; margin: 22px 0 10px; }
+  code { background: #eceeed; padding: 1px 5px; border-radius: 4px; font-size: 14px; }
+</style>
+</head>
+<body>
+
+<h1>Testes das regras da escala</h1>
+<div class="sub">Abra este arquivo direto no navegador. Nao precisa de login nem de banco:
+  os casos sao montados aqui dentro e passam pelo mesmo <code>escala-regras.js</code>
+  que a grade e o gerador usam. Se algum caso ficar vermelho, a regra quebrou.</div>
+
+<div id="placar">rodando...</div>
+<div id="saida"></div>
+
+<script src="escala-regras.js"></script>
+<script>
+// ===================================================================
+// cenario base: os turnos reais da casa e duas pessoas
+// ===================================================================
+const TURNOS = [
+  { codigo: 'M', nome: 'Manha',          hora_inicio: '08:00:00', hora_fim: '17:00:00', intervalo_min: 60,  tipo_escala: '5x2', trabalha: true  },
+  { codigo: 'I', nome: 'Intermediario',  hora_inicio: '11:36:00', hora_fim: '22:00:00', intervalo_min: 120, tipo_escala: '5x2', trabalha: true  },
+  { codigo: 'N', nome: 'Noite',          hora_inicio: '15:00:00', hora_fim: '00:00:00', intervalo_min: 60,  tipo_escala: '5x2', trabalha: true  },
+  { codigo: 'C', nome: 'Cobre a chefe',  hora_inicio: '11:36:00', hora_fim: '22:00:00', intervalo_min: 120, tipo_escala: '5x2', trabalha: true, especial: true },
+  { codigo: 'A', nome: 'Turma A',        hora_inicio: '10:00:00', hora_fim: '22:00:00', intervalo_min: 120, tipo_escala: '4x3', trabalha: true  },
+  { codigo: 'B', nome: 'Turma B',        hora_inicio: '12:00:00', hora_fim: '00:00:00', intervalo_min: 120, tipo_escala: '4x3', trabalha: true  },
+  { codigo: 'F',  nome: 'Folga',    trabalha: false },
+  { codigo: 'FE', nome: 'Ferias',   trabalha: false },
+  { codigo: 'AT', nome: 'Atestado', trabalha: false },
+  { codigo: 'FC', nome: 'Folga compensatoria', trabalha: false },
+];
+
+const ANA  = { id: 'ana',  nome: 'Ana',  cargo_id: 'cg1', tipo_escala: '5x2', status: 'ativo' };
+const BIA  = { id: 'bia',  nome: 'Bia',  cargo_id: 'cg1', tipo_escala: '4x3', status: 'ativo' };
+
+// Uma semana cheia: domingo 2026-12-13 a sabado 2026-12-19.
+const DOM = '2026-12-13';
+function semana(pid, codigos) {           // ['M','M','M','M','M','F','F'] -> objeto dias
+  const d = {};
+  codigos.forEach((c, i) => { d[pid + '|' + Regras.maisDias(DOM, i)] = c; });
+  return d;
+}
+
+function roda(extra) {
+  return Regras.validar(Object.assign({
+    pessoas: [ANA], turnos: TURNOS, cargos: [{ id: 'cg1', nome: 'Aux. cozinha' }],
+    cobertura: [], feriados: [], dias: {}, prefixo: {},
+    inicio: DOM, fim: Regras.maisDias(DOM, 6),
+  }, extra));
+}
+
+// ===================================================================
+// motor de teste
+// ===================================================================
+const resultados = [];
+function caso(grupo, titulo, esperaRegra, res) {
+  // esperaRegra = null  -> nao pode sobrar nenhum erro
+  // esperaRegra = n     -> tem que existir erro da regra n
+  const erros = res.erros;
+  let ok, detalhe;
+  if (esperaRegra === null) {
+    ok = erros.length === 0;
+    detalhe = ok ? 'nenhum erro, como esperado'
+                 : 'deveria passar limpo, mas apontou:\n  - ' + erros.map(e => `regra ${e.regra}: ${e.texto}`).join('\n  - ');
+  } else {
+    const achou = erros.filter(e => e.regra === esperaRegra);
+    ok = achou.length > 0;
+    detalhe = ok ? `apontou a regra ${esperaRegra}: ${achou[0].texto}`
+                 : `deveria apontar a regra ${esperaRegra} e nao apontou.` +
+                   (erros.length ? '\n  apontou outra coisa:\n  - ' + erros.map(e => `regra ${e.regra}: ${e.texto}`).join('\n  - ') : ' Nao apontou nada.');
+  }
+  resultados.push({ grupo, titulo, ok, detalhe });
+}
+
+// ===================================================================
+// CASOS QUE TEM QUE PASSAR
+// ===================================================================
+const G1 = 'Escalas certas (tem que passar limpo)';
+
+caso(G1, '5x2 normal: 5 dias de manha e 2 folgas seguidas', null,
+  roda({ dias: semana('ana', ['M', 'M', 'M', 'M', 'M', 'F', 'F']) }));
+
+caso(G1, '5x2 com domingo de folga', null,
+  roda({ dias: semana('ana', ['F', 'F', 'M', 'M', 'M', 'M', 'M']) }));
+
+caso(G1, '5x2 na noite: sai 00:00, entra 15:00 no dia seguinte (15h de descanso)', null,
+  roda({ dias: semana('ana', ['N', 'N', 'N', 'N', 'N', 'F', 'F']) }));
+
+caso(G1, '4x3 certa: 2 folgas seguidas + 1 separada', null,
+  roda({ pessoas: [BIA], dias: semana('bia', ['F', 'F', 'A', 'A', 'F', 'A', 'A']) }));
+
+caso(G1, '5x2 com uma semana de ferias inteira', null,
+  roda({ dias: semana('ana', ['FE', 'FE', 'FE', 'FE', 'FE', 'F', 'F']) }));
+
+caso(G1, '5x2 com 1 folga compensatoria no lugar de um dia de trabalho', null,
+  roda({ dias: semana('ana', ['M', 'M', 'FC', 'M', 'M', 'F', 'F']) }));
+
+// ===================================================================
+// CASOS QUE TEM QUE FALHAR
+// ===================================================================
+const G2 = 'Erros que o validador tem que pegar';
+
+caso(G2, '7 dias seguidos de trabalho (regra 4)', 4,
+  roda({ dias: semana('ana', ['M', 'M', 'M', 'M', 'M', 'M', 'M']) }));
+
+caso(G2, '6 dias no mes + 1 no fim do mes anterior = 7 seguidos (regra 4, virada do mes)', 4,
+  roda({
+    dias: semana('ana', ['M', 'M', 'M', 'M', 'M', 'M', 'F']),
+    prefixo: { ['ana|' + Regras.maisDias(DOM, -1)]: 'M' },
+  }));
+
+caso(G2, 'sai as 00:00 e entra as 08:00 no dia seguinte (regra 6, 8h de descanso)', 6,
+  roda({ dias: semana('ana', ['N', 'M', 'M', 'M', 'M', 'F', 'F']) }));
+
+caso(G2, 'sai as 22:00 e entra as 08:00 no dia seguinte (regra 6, 10h de descanso)', 6,
+  roda({ dias: semana('ana', ['I', 'M', 'M', 'M', 'M', 'F', 'F']) }));
+
+caso(G2, 'Turma B sai 00:00 e Turma A entra 10:00 no dia seguinte (regra 6)', 6,
+  roda({ pessoas: [BIA], dias: semana('bia', ['B', 'A', 'F', 'F', 'A', 'F', 'A']) }));
+
+caso(G2, 'sai 00:00, 1 dia de folga, entra 08:00 (regra 7, 32h)', 7,
+  roda({ dias: semana('ana', ['N', 'F', 'M', 'M', 'M', 'M', 'F']) }));
+
+caso(G2, '4x3 com as 3 folgas seguidas (regra 3)', 3,
+  roda({ pessoas: [BIA], dias: semana('bia', ['F', 'F', 'F', 'A', 'A', 'A', 'A']) }));
+
+caso(G2, '4x3 com as 3 folgas soltas (regra 3)', 3,
+  roda({ pessoas: [BIA], dias: semana('bia', ['F', 'A', 'F', 'A', 'F', 'A', 'A']) }));
+
+caso(G2, '5x2 com 6 dias de trabalho na semana (regra 2)', 2,
+  roda({ dias: semana('ana', ['M', 'M', 'M', 'M', 'M', 'M', 'F']) }));
+
+caso(G2, 'mes inteiro sem nenhum domingo de folga (regra 5)', 5, (function () {
+  // dezembro/2026 inteiro: trabalha todo domingo, folga segunda e terca
+  const dias = {};
+  const ini = '2026-12-01', fim = '2026-12-31';
+  Regras.listaDeDatas(ini, fim).forEach(iso => {
+    const ds = Regras.diaSemana(iso);
+    dias['ana|' + iso] = (ds === 1 || ds === 2) ? 'F' : 'M';
+  });
+  return Regras.validar({
+    pessoas: [ANA], turnos: TURNOS, cargos: [{ id: 'cg1', nome: 'Aux. cozinha' }],
+    cobertura: [], feriados: [], dias, prefixo: {}, inicio: ini, fim,
+  });
+})());
+
+caso(G2, 'pessoa de ferias no cadastro recebeu turno (regra 9)', 9,
+  roda({ pessoas: [Object.assign({}, ANA, { status: 'ferias' })],
+         dias: semana('ana', ['M', 'M', 'M', 'M', 'M', 'F', 'F']) }));
+
+caso(G2, 'turno especial C em quem nao foi nomeada (regra 10)', 10,
+  roda({ dias: semana('ana', ['C', 'M', 'M', 'M', 'M', 'F', 'F']) }));
+
+caso(G2, 'turno de 4x3 numa pessoa 5x2 (regra 10)', 10,
+  roda({ dias: semana('ana', ['A', 'M', 'M', 'M', 'M', 'F', 'F']) }));
+
+caso(G2, 'turno fixo 08:00-17:00 e recebeu a noite (regra 10)', 10,
+  roda({ pessoas: [Object.assign({}, ANA, { turno_fixo: 'M' })],
+         dias: semana('ana', ['N', 'M', 'M', 'M', 'M', 'F', 'F']) }));
+
+caso(G2, 'hora limite 17:00 e recebeu turno que sai 22:00 (regra 10)', 10,
+  roda({ pessoas: [Object.assign({}, ANA, { hora_limite: '17:00:00' })],
+         dias: semana('ana', ['I', 'M', 'M', 'M', 'M', 'F', 'F']) }));
+
+caso(G2, 'dia em branco no meio do mes', 0,
+  roda({ dias: (function () { const d = semana('ana', ['M', 'M', 'M', 'M', 'M', 'F', 'F']);
+                              delete d['ana|' + Regras.maisDias(DOM, 3)]; return d; })() }));
+
+// ===================================================================
+// COBERTURA (regra 8): falta vira diaria, nao erro
+// ===================================================================
+const G3 = 'Cobertura e substituto (o chefe de bar e o auxiliar)';
+
+const CHEFE = { id: 'chefe', nome: 'Chefe de bar', cargo_id: 'cgChefe', tipo_escala: '5x2', status: 'ativo' };
+const AUX   = { id: 'aux',   nome: 'Aux. bar',     cargo_id: 'cgAux',   tipo_escala: '5x2', status: 'ativo' };
+
+function rodaBar(diasChefe, diasAux, soNaFolga) {
+  const cob = [];
+  for (let d = 0; d < 7; d++) {
+    cob.push({ cargo_id: 'cgChefe', dia_semana: d, rotulo: 'Intermediario',
+               turnos: ['I'], minimo: 1, cargos_extra: ['cgAux'], extra_so_na_folga: soNaFolga });
+  }
+  return Regras.validar({
+    pessoas: [CHEFE, AUX], turnos: TURNOS,
+    cargos: [{ id: 'cgChefe', nome: 'Chefe de bar' }, { id: 'cgAux', nome: 'Aux. bar' }],
+    cobertura: cob, feriados: [],
+    dias: Object.assign(semana('chefe', diasChefe), semana('aux', diasAux)),
+    prefixo: {}, inicio: DOM, fim: Regras.maisDias(DOM, 6),
+  });
+}
+
+function casoCobertura(titulo, res, iso, esperaFalta) {
+  const c = res.porDia[iso] && res.porDia[iso]['cgChefe'] && res.porDia[iso]['cgChefe']['Intermediario'];
+  const ok = c && c.falta === esperaFalta;
+  resultados.push({ grupo: G3, titulo, ok,
+    detalhe: c ? `em ${Regras.dataBR(iso)}: minimo ${c.minimo}, tem ${c.tem}, falta ${c.falta} (esperado ${esperaFalta})`
+               : 'nao calculou a cobertura deste dia' });
+}
+
+// chefe trabalha o intermediario a semana toda -> coberto
+casoCobertura('chefe no intermediario: coberto',
+  rodaBar(['I', 'I', 'I', 'I', 'I', 'F', 'F'], ['N', 'N', 'N', 'N', 'N', 'F', 'F'], true),
+  DOM, 0);
+
+// chefe de folga no sabado e o auxiliar faz o intermediario -> coberto
+casoCobertura('chefe de folga, auxiliar no intermediario: coberto',
+  rodaBar(['I', 'I', 'I', 'I', 'I', 'F', 'F'], ['N', 'N', 'N', 'N', 'N', 'I', 'I'], true),
+  Regras.maisDias(DOM, 5), 0);
+
+// chefe trabalhando em OUTRO turno e o auxiliar no intermediario:
+// com "so na folga", o auxiliar nao conta -> falta 1
+casoCobertura('chefe trabalhando na noite e auxiliar no intermediario: NAO conta, falta 1',
+  rodaBar(['N', 'I', 'I', 'I', 'I', 'F', 'F'], ['I', 'N', 'N', 'N', 'N', 'F', 'F'], true),
+  DOM, 1);
+
+// mesmo caso, mas com o interruptor desligado: o auxiliar conta
+casoCobertura('mesmo caso com "so na folga" desligado: o auxiliar conta',
+  rodaBar(['N', 'I', 'I', 'I', 'I', 'F', 'F'], ['I', 'N', 'N', 'N', 'N', 'F', 'F'], false),
+  DOM, 0);
+
+// ninguem no intermediario -> falta 1, e isso entra na lista de diarias
+(function () {
+  const r = rodaBar(['N', 'I', 'I', 'I', 'I', 'F', 'F'], ['N', 'N', 'N', 'N', 'N', 'F', 'F'], true);
+  const d = r.diarias.filter(x => x.data === DOM && x.rotulo === 'Intermediario');
+  resultados.push({ grupo: G3, titulo: 'buraco sem ninguem entra na lista de diarias, nao vira erro',
+    ok: d.length === 1 && d[0].faltam === 1 && !r.erros.some(e => e.regra === 8),
+    detalhe: d.length ? `diaria pedida: ${d[0].cargo} / ${d[0].rotulo} em ${Regras.dataBR(d[0].data)}, faltam ${d[0].faltam}`
+                      : 'nao gerou pedido de diaria' });
+})();
+
+// ===================================================================
+// CONTAS DE HORARIO
+// ===================================================================
+const G4 = 'Contas de jornada';
+function casoConta(titulo, valor, esperado) {
+  resultados.push({ grupo: G4, titulo, ok: valor === esperado,
+    detalhe: `deu ${valor}, esperado ${esperado}` });
+}
+const T = c => TURNOS.find(t => t.codigo === c);
+casoConta('Manha 08:00-17:00 com 1h de intervalo = 8h',        Regras.jornadaMin(T('M')), 480);
+casoConta('Intermediario 11:36-22:00 com 2h = 8h24',           Regras.jornadaMin(T('I')), 504);
+casoConta('Noite 15:00-00:00 com 1h = 8h (vira a meia-noite)', Regras.jornadaMin(T('N')), 480);
+casoConta('Turma A 10:00-22:00 com 2h = 10h',                  Regras.jornadaMin(T('A')), 600);
+casoConta('Turma B 12:00-00:00 com 2h = 10h',                  Regras.jornadaMin(T('B')), 600);
+casoConta('13/12/2026 e domingo',                              Regras.diaSemana('2026-12-13'), 0);
+// 01/12/2026 e terca: o primeiro domingo e dia 06, e a semana de 27/12
+// atravessa para janeiro. Sobram 3 semanas inteiras dentro do mes.
+casoConta('dezembro/2026 tem 3 semanas inteiras de dom a sab',
+  Regras.semanasInteiras('2026-12-01', '2026-12-31').length, 3);
+casoConta('dezembro/2026 tem 4 domingos',
+  Regras.mesesInteiros('2026-12-01', '2026-12-31')[0].domingos.length, 4);
+casoConta('uma semana solta nao cobra o domingo de folga do mes',
+  Regras.mesesInteiros('2026-12-13', '2026-12-19').length, 0);
+
+// ===================================================================
+// desenha
+// ===================================================================
+const bons = resultados.filter(r => r.ok).length;
+const pl = document.getElementById('placar');
+pl.className = bons === resultados.length ? 'ok' : 'ruim';
+pl.textContent = bons === resultados.length
+  ? `Todos os ${resultados.length} casos passaram.`
+  : `${resultados.length - bons} de ${resultados.length} casos FALHARAM.`;
+
+const saida = document.getElementById('saida');
+let grupoAtual = null;
+resultados.forEach(r => {
+  if (r.grupo !== grupoAtual) {
+    grupoAtual = r.grupo;
+    const h = document.createElement('div');
+    h.className = 'grupo'; h.textContent = grupoAtual;
+    saida.appendChild(h);
+  }
+  const el = document.createElement('div');
+  el.className = 'caso' + (r.ok ? '' : ' falhou');
+  el.innerHTML = `<div class="tit">${r.ok ? 'passou' : 'FALHOU'} &middot; ${r.titulo}</div>
+                  <div class="det">${r.detalhe}</div>`;
+  saida.appendChild(el);
+});
+</script>
+</body>
+</html>

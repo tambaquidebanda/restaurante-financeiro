@@ -139,6 +139,50 @@
     .check { display: flex; align-items: center; gap: 9px; font-size: 16px; }
     .check input { width: 22px; height: 22px; }
 
+
+    /* ---------------- grade do mes ---------------- */
+    .tbox.grade { max-height: 70dvh; overflow: auto; }
+    .grade table { border-collapse: separate; border-spacing: 0; }
+    .grade th, .grade td { border-bottom: 1px solid var(--borda); }
+    .grade th.nome-fixo { position: sticky; left: 0; z-index: 3; background: var(--card);
+      text-align: left; min-width: 190px; max-width: 190px; padding: 6px 10px;
+      font: 600 14px 'Source Sans 3', sans-serif; text-transform: none; letter-spacing: 0;
+      color: var(--tinta); border-right: 2px solid var(--borda); white-space: normal; }
+    .grade thead th { position: sticky; top: 0; z-index: 4; background: var(--card); }
+    .grade thead th.nome-fixo { z-index: 5; }
+    .grade th.dia { min-width: 34px; padding: 4px 2px; text-align: center; }
+    .grade th.dia .ds { font-size: 10px; color: var(--tinta3); }
+    .grade th.dia .nd { font-size: 14px; color: var(--tinta); font-weight: 800; }
+    .grade th.dia.domingo .nd, .grade td.cel.domingo { background: #f0f4f2; }
+    .grade th.dia.feriado { background: var(--av-bg); }
+    .grade td.cel { padding: 3px; text-align: center; cursor: pointer; }
+    .grade td.cel.feriado { box-shadow: inset 0 -3px 0 var(--av); }
+    .grade td.cel:hover { background: #e3efee; }
+    .grade td.cel.ruim { background: var(--erro-bg); box-shadow: inset 0 0 0 2px #e6a9a4; }
+    .grade td.cel .vazia { color: #c7cfcc; }
+    .grade td.cel .cod { min-width: 26px; padding: 2px 4px; font-size: 12px; }
+    .grade th.nome-fixo.ruim { color: var(--erro); }
+    .grade .sub2 { font-size: 12px; font-weight: 400; color: var(--tinta3); }
+    .grade tr.linha-setor2 th, .grade tr.linha-setor2 td { background: #d9e5e2; }
+    .grade tr.linha-setor2 th { font: 800 15px Archivo, sans-serif; }
+    .grade tr.linha-cargo th, .grade tr.linha-cargo td { background: #eef3f1; }
+    .grade tr.linha-cargo th { font-weight: 700; }
+    .grade tr.linha-conta th.conta { font-weight: 400; color: var(--tinta2); font-size: 13px; padding-left: 22px; }
+    .grade td.cel.conta { font-size: 12px; font-variant-numeric: tabular-nums; cursor: default; color: var(--tinta3); }
+    .grade td.cel.conta.cheia { color: var(--ok-txt); }
+    .grade td.cel.conta.falta { color: var(--av-txt); font-weight: 700; background: var(--av-bg); }
+
+    /* pinceis e botoes de codigo */
+    .btn-pinc { min-height: 38px; min-width: 42px; padding: 0 10px; border-radius: 9px;
+      border: 2px solid var(--borda2); background: #fff; font-size: 15px; font-weight: 700; color: var(--tinta2); }
+    .btn-pinc.on { border-color: var(--c, var(--teal)); background: var(--c, var(--teal)); color: #fff; }
+    .cods { display: flex; flex-wrap: wrap; gap: 8px; }
+    .btn-cod { display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+      min-width: 130px; padding: 9px 12px; border-radius: 10px; border: 2px solid var(--borda2);
+      background: #fff; text-align: left; font-size: 13px; color: var(--tinta2); }
+    .btn-cod strong { font-size: 16px; color: var(--c); }
+    .btn-cod.on { border-color: var(--c); background: #f3f8f7; }
+
     /* toast */
     #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--topo); color: #fff; padding: 14px 22px; border-radius: 12px; font-size: 16px; font-weight: 600; display: none; z-index: 90; max-width: 90vw; }
     #toast.erro { background: var(--erro); }
@@ -198,6 +242,8 @@
 
 <div id="toast"></div>
 
+<script src="escala-regras.js"></script>
 <script src="escala.js"></script>
+<script src="escala-grade.js"></script>
 </body>
 </html>

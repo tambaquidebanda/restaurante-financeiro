@@ -1,0 +1,396 @@
+/* ===================================================================
+   REGRAS DA ESCALA - Tambaqui de Banda
+
+   Arquivo UNICO de regras. A grade manual e o gerador automatico usam
+   este mesmo codigo, para nao existirem duas versoes das regras.
+
+   Nao fala com o Supabase e nao mexe na tela: entra um objeto com os
+   dados, sai a lista de problemas. Isso e o que permite testar tudo
+   em escala-testes.html sem banco e sem login.
+
+   Semana = domingo a sabado (acordo coletivo).
+   =================================================================== */
+
+const Regras = (function () {
+  'use strict';
+
+  // ---------------------------------------------------------------
+  // datas: tudo em texto 'AAAA-MM-DD', sem fuso. Manaus e UTC-4 e o
+  // Date do navegador ja mordeu esse projeto antes.
+  // ---------------------------------------------------------------
+  const DIA_MS = 86400000;
+
+  function emDias(iso) {                       // 'AAAA-MM-DD' -> numero
+    const [a, m, d] = iso.split('-').map(Number);
+    return Date.UTC(a, m - 1, d) / DIA_MS;
+  }
+  function deDias(n) {                         // numero -> 'AAAA-MM-DD'
+    const dt = new Date(n * DIA_MS);
+    return dt.toISOString().slice(0, 10);
+  }
+  function maisDias(iso, n) { return deDias(emDias(iso) + n); }
+  function diaSemana(iso) { return (emDias(iso) + 4) % 7; }   // 1970-01-01 foi quinta
+  function listaDeDatas(ini, fim) {
+    const out = [];
+    for (let n = emDias(ini); n <= emDias(fim); n++) out.push(deDias(n));
+    return out;
+  }
+  function dataBR(iso) { const [a, m, d] = iso.split('-'); return `${d}/${m}/${a}`; }
+
+  const NOMES_DIA = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
+
+  // ---------------------------------------------------------------
+  // horarios
+  // ---------------------------------------------------------------
+  function hhmmEmMin(h) {
+    if (!h) return null;
+    const [a, b] = h.split(':').map(Number);
+    return a * 60 + b;
+  }
+  function inicioMin(t) { return hhmmEmMin(t.hora_inicio); }
+  function fimMin(t) {                          // vira a meia-noite => soma 24h
+    const i = hhmmEmMin(t.hora_inicio), f = hhmmEmMin(t.hora_fim);
+    if (i === null || f === null) return null;
+    return f <= i ? f + 1440 : f;
+  }
+  // Jornada = tempo no relogio menos o intervalo.
+  function jornadaMin(t) {
+    const i = inicioMin(t), f = fimMin(t);
+    if (i === null || f === null) return 0;
+    return f - i - (t.intervalo_min || 0);
+  }
+
+  // ---------------------------------------------------------------
+  // o contexto que entra
+  //   pessoas   [{id,nome,cargo_id,tipo_escala,turma,turno_fixo,hora_limite,
+  //               turnos_permitidos,status,tipo_contrato}]
+  //   turnos    [{codigo,nome,hora_inicio,hora_fim,intervalo_min,tipo_escala,
+  //               trabalha,especial}]
+  //   cargos    [{id,nome,setor_id,pessoas_previstas}]
+  //   cobertura [{cargo_id,dia_semana,rotulo,turnos,minimo,cargos_extra,
+  //               extra_so_na_folga}]
+  //   feriados  [{data,tipo}]
+  //   dias      { 'pessoaId|AAAA-MM-DD': 'M' }   o mes sendo montado
+  //   prefixo   { 'pessoaId|AAAA-MM-DD': 'M' }   dias ja fechados antes do mes
+  //   inicio,fim 'AAAA-MM-DD'
+  // ---------------------------------------------------------------
+
+  const LIMITE_11H = 11 * 60;
+  const LIMITE_35H = 35 * 60;
+  const MAX_SEGUIDOS = 6;
+
+  function validar(ctx) {
+    const turnoPor = {};
+    (ctx.turnos || []).forEach(t => { turnoPor[t.codigo] = t; });
+
+    const cargoPor = {};
+    (ctx.cargos || []).forEach(c => { cargoPor[c.id] = c; });
+
+    const feriadoEm = {};
+    (ctx.feriados || []).forEach(f => { feriadoEm[f.data] = f; });
+
+    const datas = listaDeDatas(ctx.inicio, ctx.fim);
+    const pessoas = (ctx.pessoas || []).filter(p => p.status !== 'desligado'
+                                                 && p.tipo_contrato !== 'diarista');
+
+    // codigo de uma pessoa num dia, olhando primeiro o mes e depois o
+    // prefixo (os dias que vieram da escala anterior, ja fechados)
+    const codigoEm = (pid, iso) => {
+      const k = pid + '|' + iso;
+      if (ctx.dias && k in ctx.dias) return ctx.dias[k];
+      if (ctx.prefixo && k in ctx.prefixo) return ctx.prefixo[k];
+      return null;
+    };
+    const trabalhaEm = (pid, iso) => {
+      const t = turnoPor[codigoEm(pid, iso)];
+      return !!(t && t.trabalha);
+    };
+
+    const problemas = [];
+    const avisar = (regra, nivel, p, data, texto) => problemas.push({
+      regra, nivel, pessoa_id: p ? p.id : null, pessoa: p ? p.nome : null, data, texto,
+    });
+
+    // =============================================================
+    // regras por pessoa
+    // =============================================================
+    pessoas.forEach(p => {
+      const escala = p.tipo_escala || '5x2';
+
+      // ---- dia a dia: codigo valido, turno permitido, ausencia ----
+      datas.forEach(iso => {
+        const cod = codigoEm(p.id, iso);
+
+        if (!cod) {
+          avisar(0, 'erro', p, iso, `${dataBR(iso)}: dia em branco.`);
+          return;
+        }
+        const t = turnoPor[cod];
+        if (!t) {
+          avisar(10, 'erro', p, iso, `${dataBR(iso)}: codigo "${cod}" nao existe nesta unidade.`);
+          return;
+        }
+        if (!t.trabalha) return;                 // folga, ferias, atestado: nada a checar aqui
+
+        // regra 9 - de ferias ou afastado nao entra na escala
+        if (p.status === 'ferias' || p.status === 'afastado') {
+          avisar(9, 'erro', p, iso,
+            `${dataBR(iso)}: esta como ${p.status} no cadastro e recebeu ${cod}.`);
+        }
+
+        // regra 10 - turno permitido para esta pessoa
+        if (p.turno_fixo && cod !== p.turno_fixo) {
+          avisar(10, 'erro', p, iso,
+            `${dataBR(iso)}: tem turno fixo ${p.turno_fixo} e recebeu ${cod}.`);
+        }
+        const lista = p.turnos_permitidos;
+        if (lista && lista.length && !lista.includes(cod)) {
+          avisar(10, 'erro', p, iso,
+            `${dataBR(iso)}: ${cod} nao esta na lista de turnos dela.`);
+        }
+        if (t.especial && !(lista && lista.includes(cod))) {
+          avisar(10, 'erro', p, iso,
+            `${dataBR(iso)}: ${cod} (${t.nome}) e de pessoa nomeada, e ela nao esta na lista.`);
+        }
+        if (t.tipo_escala && t.tipo_escala !== escala) {
+          avisar(10, 'erro', p, iso,
+            `${dataBR(iso)}: ${cod} e turno de ${t.tipo_escala} e ela e ${escala}.`);
+        }
+        if (p.hora_limite && fimMin(t) !== null) {
+          const lim = hhmmEmMin(p.hora_limite);
+          if (fimMin(t) > (lim <= hhmmEmMin(t.hora_inicio) ? lim + 1440 : lim)) {
+            avisar(10, 'erro', p, iso,
+              `${dataBR(iso)}: nao pode sair depois das ${p.hora_limite.slice(0, 5)} e ${cod} sai as ${t.hora_fim.slice(0, 5)}.`);
+          }
+        }
+      });
+
+      // ---- regra 4: no maximo 6 dias seguidos ----
+      // comeca 7 dias antes do mes para pegar a virada
+      let seguidos = 0, inicioSeq = null;
+      for (let n = emDias(ctx.inicio) - 7; n <= emDias(ctx.fim); n++) {
+        const iso = deDias(n);
+        if (trabalhaEm(p.id, iso)) {
+          if (!seguidos) inicioSeq = iso;
+          seguidos++;
+          if (seguidos === MAX_SEGUIDOS + 1 && n >= emDias(ctx.inicio)) {
+            avisar(4, 'erro', p, iso,
+              `${seguidos} dias seguidos de trabalho, de ${dataBR(inicioSeq)} a ${dataBR(iso)}. O maximo e ${MAX_SEGUIDOS}.`);
+          }
+        } else {
+          seguidos = 0;
+        }
+      }
+
+      // ---- regras 6 e 7: 11h entre jornadas, 35h em volta da folga unica ----
+      for (let n = emDias(ctx.inicio) - 1; n < emDias(ctx.fim); n++) {
+        const iso = deDias(n);
+        const t1 = turnoPor[codigoEm(p.id, iso)];
+        if (!t1 || !t1.trabalha || fimMin(t1) === null) continue;
+        const fimAbs = n * 1440 + fimMin(t1);
+
+        for (const salto of [1, 2]) {
+          const iso2 = deDias(n + salto);
+          if (n + salto > emDias(ctx.fim)) break;
+          const t2 = turnoPor[codigoEm(p.id, iso2)];
+          if (!t2 || !t2.trabalha || inicioMin(t2) === null) continue;   // ainda de folga
+          const folga = (n + salto) * 1440 + inicioMin(t2) - fimAbs;
+
+          if (salto === 1 && folga < LIMITE_11H) {
+            avisar(6, 'erro', p, iso2,
+              `sai ${t1.codigo} as ${t1.hora_fim.slice(0, 5)} de ${dataBR(iso)} e entra ${t2.codigo} as ${t2.hora_inicio.slice(0, 5)} de ${dataBR(iso2)}: ${(folga / 60).toFixed(1)}h de descanso, o minimo e 11h.`);
+          }
+          if (salto === 2 && folga < LIMITE_35H) {
+            avisar(7, 'erro', p, iso2,
+              `folga unica em ${dataBR(deDias(n + 1))} entre ${t1.codigo} de ${dataBR(iso)} e ${t2.codigo} de ${dataBR(iso2)}: ${(folga / 60).toFixed(1)}h, o minimo em volta de folga unica e 35h.`);
+          }
+          break;                                  // so interessa o proximo dia trabalhado
+        }
+      }
+
+      // ---- regras 2 e 3: folgas da semana ----
+      semanasInteiras(ctx.inicio, ctx.fim).forEach(dom => {
+        const semana = [];
+        for (let i = 0; i < 7; i++) semana.push(maisDias(dom, i));
+
+        let trab = 0, folgasF = [], ausencias = 0, branco = 0;
+        semana.forEach((iso, i) => {
+          const cod = codigoEm(p.id, iso);
+          if (!cod) { branco++; return; }
+          const t = turnoPor[cod];
+          if (!t) return;
+          if (t.trabalha) trab++;
+          else if (cod === 'F') folgasF.push(i);
+          else ausencias++;                       // FE, AT, FT, FC, BH
+        });
+        if (branco) return;                       // semana incompleta: nao cobra
+
+        const devidos = escala === '4x3' ? 4 : 5;
+        const folgasDevidas = escala === '4x3' ? 3 : 2;
+        const regra = escala === '4x3' ? 3 : 2;
+
+        if (trab + ausencias !== devidos) {
+          avisar(regra, 'erro', p, dom,
+            `semana de ${dataBR(dom)}: ${trab} dia(s) de trabalho${ausencias ? ` + ${ausencias} de ausencia` : ''}, a ${escala} pede ${devidos}.`);
+        }
+        if (folgasF.length !== folgasDevidas) {
+          avisar(regra, 'erro', p, dom,
+            `semana de ${dataBR(dom)}: ${folgasF.length} folga(s), a ${escala} pede ${folgasDevidas}.`);
+        }
+
+        // 4x3: duas folgas coladas + uma separada, sem encostar na dupla
+        if (escala === '4x3' && folgasF.length === 3) {
+          const [a, b, c] = folgasF.slice().sort((x, y) => x - y);
+          const dupla = (b === a + 1) ? [a, b] : (c === b + 1) ? [b, c] : null;
+          const solta = dupla ? (dupla[0] === a ? c : a) : null;
+          if (!dupla) {
+            avisar(3, 'erro', p, dom,
+              `semana de ${dataBR(dom)}: as 3 folgas estao soltas (${folgasF.map(i => NOMES_DIA[i]).join(', ')}). A 4x3 pede 2 seguidas + 1 separada.`);
+          } else if (solta === dupla[0] - 1 || solta === dupla[1] + 1) {
+            avisar(3, 'erro', p, dom,
+              `semana de ${dataBR(dom)}: as 3 folgas sao seguidas (${folgasF.map(i => NOMES_DIA[i]).join(', ')}). A separada nao pode encostar na dupla.`);
+          }
+        }
+
+        // preferencia 5x2: folgas coladas
+        if (escala === '5x2' && folgasF.length === 2 && folgasF[1] !== folgasF[0] + 1) {
+          avisar(2, 'aviso', p, dom,
+            `semana de ${dataBR(dom)}: folgas separadas (${folgasF.map(i => NOMES_DIA[i]).join(' e ')}). O combinado e seguidas quando der.`);
+        }
+      });
+
+      // ---- regra 5: pelo menos 1 domingo de folga no mes ----
+      // So cobra de mes CIVIL inteiro dentro do periodo. Numa janela de
+      // uma semana a regra nao faz sentido e daria erro falso.
+      mesesInteiros(ctx.inicio, ctx.fim).forEach(({ rotulo, domingos }) => {
+        if (!domingos.every(iso => codigoEm(p.id, iso))) return;   // mes incompleto
+        const folgou = domingos.some(iso => !trabalhaEm(p.id, iso));
+        if (!folgou) {
+          avisar(5, 'erro', p, domingos[0],
+            `trabalhou os ${domingos.length} domingos de ${rotulo}. O acordo pede pelo menos 1 de folga por mes.`);
+        }
+      });
+    });
+
+    // =============================================================
+    // regra 8: cobertura minima, dia a dia
+    // =============================================================
+    const porDia = {};          // iso -> cargo_id -> rotulo -> {minimo, tem, falta}
+    const diarias = [];         // o que falta vira diaria, nao erro
+
+    const genteDoCargo = {};
+    pessoas.forEach(p => {
+      (genteDoCargo[p.cargo_id] = genteDoCargo[p.cargo_id] || []).push(p);
+    });
+
+    datas.forEach(iso => {
+      const ds = diaSemana(iso);
+      porDia[iso] = {};
+
+      (ctx.cobertura || []).filter(c => c.dia_semana === ds).forEach(c => {
+        const aceita = (cod) => {
+          const t = turnoPor[cod];
+          if (!t || !t.trabalha) return false;
+          return (c.turnos && c.turnos.length) ? c.turnos.includes(cod) : true;
+        };
+
+        const donos = genteDoCargo[c.cargo_id] || [];
+        const noTurno = donos.filter(p => aceita(codigoEm(p.id, iso))).length;
+
+        // quantos do cargo dono estao disponiveis hoje (trabalhando em
+        // qualquer turno). So entra substituto no lugar de quem falta.
+        const disponiveis = donos.filter(p => trabalhaEm(p.id, iso)).length;
+
+        let doExtra = 0;
+        if (c.cargos_extra && c.cargos_extra.length) {
+          const vagas = c.extra_so_na_folga === false
+            ? c.minimo
+            : Math.max(0, c.minimo - disponiveis);
+          const candidatos = c.cargos_extra
+            .flatMap(id => genteDoCargo[id] || [])
+            .filter(p => aceita(codigoEm(p.id, iso))).length;
+          doExtra = Math.min(vagas, candidatos);
+        }
+
+        const tem = noTurno + doExtra;
+        const falta = Math.max(0, (c.minimo || 0) - tem);
+
+        porDia[iso][c.cargo_id] = porDia[iso][c.cargo_id] || {};
+        porDia[iso][c.cargo_id][c.rotulo] = { minimo: c.minimo, tem, falta, turnos: c.turnos };
+
+        if (falta) {
+          diarias.push({
+            data: iso, cargo_id: c.cargo_id,
+            cargo: (cargoPor[c.cargo_id] || {}).nome || '?',
+            rotulo: c.rotulo, turnos: c.turnos, faltam: falta,
+          });
+        }
+      });
+    });
+
+    // =============================================================
+    // contadores por dia e por turno, para o rodape da grade
+    // =============================================================
+    const contadores = {};
+    datas.forEach(iso => {
+      const linha = {};
+      pessoas.forEach(p => {
+        const cod = codigoEm(p.id, iso);
+        if (!cod) return;
+        linha[cod] = (linha[cod] || 0) + 1;
+      });
+      contadores[iso] = linha;
+    });
+
+    const porPessoa = {};
+    problemas.forEach(pb => {
+      if (!pb.pessoa_id) return;
+      (porPessoa[pb.pessoa_id] = porPessoa[pb.pessoa_id] || []).push(pb);
+    });
+
+    return {
+      problemas,
+      erros: problemas.filter(p => p.nivel === 'erro'),
+      avisos: problemas.filter(p => p.nivel === 'aviso'),
+      porPessoa, porDia, contadores, diarias,
+      feriados: feriadoEm,
+    };
+  }
+
+  // Meses civis cujos domingos cabem todos dentro do periodo.
+  function mesesInteiros(ini, fim) {
+    const porMes = {};
+    listaDeDatas(ini, fim).forEach(iso => {
+      if (diaSemana(iso) !== 0) return;
+      (porMes[iso.slice(0, 7)] = porMes[iso.slice(0, 7)] || []).push(iso);
+    });
+    return Object.keys(porMes).map(ym => {
+      const [a, m] = ym.split('-').map(Number);
+      const ultimo = new Date(Date.UTC(a, m, 0)).getUTCDate();
+      const todos = [];
+      for (let d = 1; d <= ultimo; d++) {
+        const iso = `${ym}-${String(d).padStart(2, '0')}`;
+        if (diaSemana(iso) === 0) todos.push(iso);
+      }
+      return { rotulo: `${String(m).padStart(2, '0')}/${a}`, domingos: porMes[ym], completo: todos.length === porMes[ym].length };
+    }).filter(x => x.completo);
+  }
+
+  // Todos os domingos cuja semana inteira (dom..sab) cabe no periodo.
+  function semanasInteiras(ini, fim) {
+    const out = [];
+    let n = emDias(ini);
+    while (diaSemana(deDias(n)) !== 0) n++;       // anda ate o primeiro domingo
+    for (; n + 6 <= emDias(fim); n += 7) out.push(deDias(n));
+    return out;
+  }
+
+  return {
+    validar, semanasInteiras, mesesInteiros,
+    emDias, deDias, maisDias, diaSemana, listaDeDatas, dataBR,
+    hhmmEmMin, inicioMin, fimMin, jornadaMin,
+    NOMES_DIA, LIMITE_11H, LIMITE_35H, MAX_SEGUIDOS,
+  };
+})();
+
+if (typeof module !== 'undefined' && module.exports) module.exports = Regras;

@@ -174,6 +174,10 @@ async function carregar() {
 function trocarUnidade() {
   unidadeAtual = document.getElementById('sel-unidade').value;
   filtro.cargo = '';
+  filtro.setor = '';
+  equipeAberta = new Set();
+  if (abaAtual === 'grade') { carregarGrade(); return; }   // a grade e por unidade
+  gradeVersao = null;                                       // forca recarregar depois
   pintar();
 }
 
@@ -190,10 +194,16 @@ function pintarAbas() {
 function irParaMenu(id) {
   menuAtual = id;
   abaAtual = MENUS.find(x => x.id === id).abas[0].id;
-  pintarAbas(); pintar();
+  pintarAbas(); abrirAba();
 }
 
-function irPara(id) { abaAtual = id; pintarAbas(); pintar(); }
+function irPara(id) { abaAtual = id; pintarAbas(); abrirAba(); }
+
+// A grade busca os dados dela no banco; as outras abas ja tem tudo em memoria.
+function abrirAba() {
+  if (abaAtual === 'grade' && !gradeVersao && !gradeCarregando) { carregarGrade(); return; }
+  pintar();
+}
 
 function pintar() {
   const f = { equipe: telaEquipe, setores: telaSetores, cargos: telaCargos, turnos: telaTurnos,
@@ -202,17 +212,7 @@ function pintar() {
 }
 
 // A grade e o assunto da proxima etapa.
-function telaGrade() {
-  return `<div class="vazio" style="text-align:left;max-width:700px">
-    <strong>A grade do mes entra aqui.</strong><br><br>
-    Linhas = pessoas, colunas = dias. Clicar num dia troca o codigo, e o sistema
-    confere na hora se alguma regra quebrou: 7 dias seguidos, folga da 4x3
-    atravessando a semana, saida as 00:00 com entrada as 08:00, mes sem domingo de
-    folga, cobertura em falta. Em baixo de cada cargo, os contadores do dia.<br><br>
-    Antes disso, feche o cadastro: Equipe com todo mundo conferido, Cobertura com
-    os numeros do acordo e Turnos com os horarios certos.
-  </div>`;
-}
+// telaGrade() vive em escala-grade.js.
 
 // ════════════════════════════════════════════════════════════════
 // EQUIPE
