@@ -261,7 +261,7 @@ function telaEquipe() {
 function linhaPessoa(f) {
   const s = setorDe(f.setor_id);
   const turma = f.turma ? ` ${f.turma}` : '';
-  const cod = f.turno_padrao ? turnoDe(f.turno_padrao) : null;
+  const cod = turnoDe(f.turno_fixo || f.turno_padrao);
   const sit = {
     ativo: '<span class="tag t-ok">ativo</span>',
     ferias: '<span class="tag t-av">ferias</span>',
@@ -271,8 +271,10 @@ function linhaPessoa(f) {
   const dia = f.tipo_contrato === 'diarista' ? ' <span class="tag t-dia">diarista</span>' : '';
   const exp = f.tipo_contrato === 'experiencia' ? ' <span class="tag t-av">experiencia</span>' : '';
   const falta = !f.cadastro_conferido ? ' <span class="tag t-av" title="o RH ainda nao conferiu">a conferir</span>' : '';
+  const fixo = f.turno_fixo ? ' <span class="tag t-off" title="turno fixo: o gerador nao muda">fixo</span>' : '';
+  const lim = f.hora_limite ? ` <span class="tag t-off" title="nao pode sair depois das ${hhmm(f.hora_limite)}">ate ${hhmm(f.hora_limite)}</span>` : '';
   return `<tr class="clicavel" onclick="abrirPessoa('${f.id}')">
-    <td><strong>${esc(f.nome)}</strong>${dia}${exp}${falta}</td>
+    <td><strong>${esc(f.nome)}</strong>${dia}${exp}${fixo}${lim}${falta}</td>
     <td>${esc(s?.nome || '—')}</td>
     <td>${esc(f.cargo || '')}</td>
     <td>${esc(f.tipo_escala)}${esc(turma)}</td>
@@ -350,9 +352,32 @@ function abrirPessoa(id) {
         <label>Data de admissao</label>
         <input type="date" id="p-admissao" value="${esc(f?.data_admissao || '')}">
       </div>
+      <div class="campo" id="box-fixo">
+        <label>Turno fixo</label>
+        <select id="p-fixo">
+          <option value="">— o gerador escolhe —</option>
+          ${turnosTrab.map(t => `<option value="${t.codigo}" ${f?.turno_fixo === t.codigo ? 'selected' : ''}>${esc(t.codigo)} — ${hhmm(t.hora_inicio)} as ${hhmm(t.hora_fim)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="campo">
+        <label>Nao pode sair depois de</label>
+        <input type="time" id="p-limite" value="${hhmm(f?.hora_limite)}">
+      </div>
+      <div class="campo largo">
+        <label>Pode folgar em</label>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;padding-top:4px">
+          ${DIAS.map((d, i) => `<label class="check" style="font-size:15px">
+            <input type="checkbox" class="p-folga" value="${i}" ${(f?.dias_folga_permitidos || []).includes(i) ? 'checked' : ''}>
+            <span>${d}</span></label>`).join('')}
+        </div>
+        <div class="sub" style="margin-top:4px">Nenhum marcado = pode folgar em qualquer dia.</div>
+      </div>
       <div class="campo largo">
         <label>Observacao</label>
         <textarea id="p-obs">${esc(f?.observacao || '')}</textarea>
+        <div class="sub">Aparece so nesta tela. Nao escreva aqui motivo de saude nem assunto
+          pessoal de ninguem: para horario restrito, use o turno fixo acima, que guarda o horario
+          e nao guarda a razao.</div>
       </div>
       <div class="campo largo">
         <label class="check">
@@ -374,7 +399,7 @@ function abrirPessoa(id) {
 // Diarista nao tem escala fixa nem turma: e contratada por dia.
 function mudouContrato() {
   const diar = document.getElementById('p-contrato')?.value === 'diarista';
-  ['box-escala', 'box-turma'].forEach(id => {
+  ['box-escala', 'box-turma', 'box-fixo'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = diar ? 'none' : '';
   });
@@ -406,6 +431,12 @@ async function salvarPessoa(id) {
     turno_padrao: v('p-turno') || null,
     telefone: v('p-telefone') || null,
     data_admissao: v('p-admissao') || null,
+    turno_fixo: v('p-fixo') || null,
+    hora_limite: v('p-limite') || null,
+    dias_folga_permitidos: (() => {
+      const d = [...document.querySelectorAll('.p-folga')].filter(i => i.checked).map(i => Number(i.value));
+      return d.length ? d : null;
+    })(),
     observacao: v('p-obs') || null,
     cadastro_conferido: document.getElementById('p-conferido').checked,
     atualizado_em: new Date().toISOString(),
@@ -503,12 +534,30 @@ function abrirSetor(id) {
         <input type="checkbox" id="s-ativo" ${s?.ativo !== false ? 'checked' : ''}><span>Setor ativo</span></label></div>
     </div>
   `, `
-    <span></span>
+    ${s ? `<button class="btn-mini btn-perigo" onclick="excluirSetor('${s.id}')">Excluir</button>` : '<span></span>'}
     <div style="display:flex;gap:10px">
       <button class="btn-sec" onclick="fecharModal()">Cancelar</button>
       <button class="btn-pri" onclick="salvarSetor(${s ? `'${s.id}'` : 'null'})">Salvar</button>
     </div>
   `);
+}
+
+async function excluirSetor(id) {
+  const s = setorDe(id);
+  if (!s) return;
+  const gente = EQUIPE.filter(f => f.setor_id === id);
+  if (gente.length) {
+    toast(`Nao da para excluir ${s.nome}: ${gente.length} pessoa(s) ainda estao nele. `
+        + 'Mude essas pessoas de setor antes, ou desmarque "Setor ativo" para tirar da escala sem apagar.', 'erro');
+    return;
+  }
+  if (!confirm(`Excluir o setor ${s.nome}?\n\nA cobertura minima dele tambem vai embora.`)) return;
+  if (!(await garantirSessao())) return;
+  const { error } = await sb.from('escala_setores').delete().eq('id', id);
+  if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
+  SETORES = SETORES.filter(x => x.id !== id);
+  COBERTURA = COBERTURA.filter(c => c.setor_id !== id);
+  fecharModal(); pintar(); toast('Excluido.', 'ok');
 }
 
 async function salvarSetor(id) {
@@ -551,7 +600,8 @@ function telaTurnos() {
     </tr>`;
 
   return `
-    <div class="linha-tit"><h2 class="disp">Turnos</h2></div>
+    <div class="linha-tit"><h2 class="disp">Turnos</h2>
+      ${ehAdmin ? '<button class="btn-pri" onclick="abrirTurno(null)">+ Novo turno</button>' : ''}</div>
     <div class="sub">Os horarios valem para toda a escala. Mudar aqui muda o mural, o PDF e as contas de descanso entre jornadas.</div>
     <div class="tbox">
       <table>
@@ -599,45 +649,99 @@ function avisoNoturno(turnos) {
 
 function abrirTurno(id) {
   if (!ehAdmin) return;
-  const t = TURNOS.find(x => x.id === id);
-  if (!t) return;
-  modal(`${t.codigo} — ${esc(t.nome)}`, `
+  const t = id ? TURNOS.find(x => x.id === id) : null;
+  const trab = t ? t.trabalha : true;
+  modal(t ? `${esc(t.codigo)} — ${esc(t.nome)}` : 'Novo turno', `
     <div class="campos">
-      <div class="campo largo"><label>Nome</label><input id="t-nome" value="${esc(t.nome)}"></div>
-      ${t.trabalha ? `
-      <div class="campo"><label>Entrada</label><input type="time" id="t-ini" value="${hhmm(t.hora_inicio)}"></div>
-      <div class="campo"><label>Saida</label><input type="time" id="t-fim" value="${hhmm(t.hora_fim)}"></div>
+      ${t ? '' : `<div class="campo"><label>Codigo</label>
+        <input id="t-codigo" maxlength="4" placeholder="ex.: IB" style="text-transform:uppercase"></div>`}
+      <div class="campo ${t ? 'largo' : ''}"><label>Nome</label><input id="t-nome" value="${esc(t?.nome || '')}"></div>
+      ${trab ? `
+      <div class="campo"><label>Entrada</label><input type="time" id="t-ini" value="${hhmm(t?.hora_inicio)}"></div>
+      <div class="campo"><label>Saida</label><input type="time" id="t-fim" value="${hhmm(t?.hora_fim)}"></div>
       <div class="campo"><label>Intervalo (minutos)</label>
-        <input type="number" min="0" step="15" id="t-int" value="${t.intervalo_min ?? 0}"></div>` : ''}
-      <div class="campo"><label>Cor na grade</label><input type="color" id="t-cor" value="${esc(t.cor || '#888888')}"></div>
+        <input type="number" min="0" step="6" id="t-int" value="${t?.intervalo_min ?? 60}"></div>
+      <div class="campo"><label>Escala</label>
+        <select id="t-escala">
+          <option value="5x2" ${(t?.tipo_escala || '5x2') === '5x2' ? 'selected' : ''}>5x2</option>
+          <option value="4x3" ${t?.tipo_escala === '4x3' ? 'selected' : ''}>4x3</option>
+        </select></div>` : ''}
+      <div class="campo"><label>Cor na grade</label><input type="color" id="t-cor" value="${esc(t?.cor || '#0e6b68')}"></div>
       <div class="campo largo"><label class="check">
-        <input type="checkbox" id="t-ativo" ${t.ativo !== false ? 'checked' : ''}><span>Turno em uso</span></label></div>
+        <input type="checkbox" id="t-ativo" ${t?.ativo !== false ? 'checked' : ''}><span>Turno em uso</span></label></div>
     </div>
   `, `
-    <span></span>
+    ${t ? `<button class="btn-mini btn-perigo" onclick="excluirTurno('${t.id}')">Excluir</button>` : '<span></span>'}
     <div style="display:flex;gap:10px">
       <button class="btn-sec" onclick="fecharModal()">Cancelar</button>
-      <button class="btn-pri" onclick="salvarTurno('${t.id}')">Salvar</button>
+      <button class="btn-pri" onclick="salvarTurno(${t ? `'${t.id}'` : 'null'})">Salvar</button>
     </div>
   `);
 }
 
+// Quem esta usando este turno: so deixa excluir se nao houver ninguem nem
+// cobertura apontando para ele.
+function usosDoTurno(cod) {
+  const pessoas = EQUIPE.filter(f => f.turno_padrao === cod || f.turno_fixo === cod);
+  const cobs = COBERTURA.filter(c => (c.turnos || []).includes(cod));
+  return { pessoas, cobs };
+}
+
+async function excluirTurno(id) {
+  const t = TURNOS.find(x => x.id === id);
+  if (!t) return;
+  const { pessoas, cobs } = usosDoTurno(t.codigo);
+  if (pessoas.length || cobs.length) {
+    const partes = [];
+    if (pessoas.length) partes.push(`${pessoas.length} pessoa(s): ${pessoas.slice(0, 5).map(p => p.nome).join(', ')}${pessoas.length > 5 ? '...' : ''}`);
+    if (cobs.length) {
+      const setores = [...new Set(cobs.map(c => setorDe(c.setor_id)?.nome))].filter(Boolean);
+      partes.push(`a cobertura de ${setores.join(', ')}`);
+    }
+    toast(`Nao da para excluir ${t.codigo}: ainda esta em uso por ${partes.join(' e ')}.`, 'erro');
+    return;
+  }
+  if (!confirm(`Excluir o turno ${t.codigo} — ${t.nome}?`)) return;
+  if (!(await garantirSessao())) return;
+  const { error } = await sb.from('escala_turnos').delete().eq('id', id);
+  if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
+  TURNOS = TURNOS.filter(x => x.id !== id);
+  fecharModal(); pintar(); toast('Excluido.', 'ok');
+}
+
 async function salvarTurno(id) {
   if (!(await garantirSessao())) return;
-  const t = TURNOS.find(x => x.id === id);
+  const t = id ? TURNOS.find(x => x.id === id) : null;
+  const nome = document.getElementById('t-nome').value.trim();
+  if (!nome) { toast('De um nome ao turno.', 'erro'); return; }
   const dados = {
-    nome: document.getElementById('t-nome').value.trim(),
+    nome,
     cor: document.getElementById('t-cor').value,
     ativo: document.getElementById('t-ativo').checked,
   };
-  if (t.trabalha) {
+  const trab = t ? t.trabalha : true;
+  if (trab) {
     dados.hora_inicio = document.getElementById('t-ini').value || null;
     dados.hora_fim = document.getElementById('t-fim').value || null;
     dados.intervalo_min = Number(document.getElementById('t-int').value || 0);
+    dados.tipo_escala = document.getElementById('t-escala')?.value || null;
   }
-  const { data, error } = await sb.from('escala_turnos').update(dados).eq('id', id).select().single();
-  if (error) { toast('Nao salvou: ' + error.message, 'erro'); return; }
-  TURNOS = TURNOS.map(x => x.id === id ? data : x);
+  if (!t) {
+    const cod = document.getElementById('t-codigo').value.trim().toUpperCase();
+    if (!cod) { toast('De um codigo ao turno.', 'erro'); return; }
+    if (TURNOS.some(x => x.unidade_id === unidadeAtual && x.codigo === cod)) {
+      toast(`Ja existe o turno ${cod} nesta unidade.`, 'erro'); return;
+    }
+    Object.assign(dados, { unidade_id: unidadeAtual, codigo: cod, trabalha: true,
+                           ordem: Math.max(0, ...TURNOS.map(x => x.ordem || 0)) + 1 });
+  }
+  const r = t
+    ? await sb.from('escala_turnos').update(dados).eq('id', id).select().single()
+    : await sb.from('escala_turnos').insert(dados).select().single();
+  if (r.error) { toast('Nao salvou: ' + r.error.message, 'erro'); return; }
+  if (t) TURNOS = TURNOS.map(x => x.id === id ? r.data : x);
+  else TURNOS.push(r.data);
+  TURNOS.sort((a, b) => (a.ordem || 0) - (b.ordem || 0));
   fecharModal(); pintar(); toast('Salvo.', 'ok');
 }
 
@@ -650,44 +754,140 @@ function telaCobertura() {
 
   const blocos = setores.map(s => {
     const linhas = COBERTURA.filter(c => c.setor_id === s.id);
-    if (!linhas.length) return '';
-    const codigos = [...new Set(linhas.map(c => c.turno_codigo))]
-      .sort((a, b) => (a === null) - (b === null) || String(a).localeCompare(String(b)));
-    const pega = (cod, d) => linhas.find(c => c.turno_codigo === cod && c.dia_semana === d);
+    const rotulos = [...new Set(linhas.map(c => c.rotulo))]
+      .sort((a, b) => (a === 'Total do dia') - (b === 'Total do dia') || a.localeCompare(b, 'pt-BR'));
+    const pega = (rot, d) => linhas.find(c => c.rotulo === rot && c.dia_semana === d);
 
     return `
-      <div class="linha-tit"><h2 class="disp">${esc(s.nome)}</h2>
-        <span class="sub">quadro ${s.pessoas_previstas ?? '—'}</span></div>
+      <div class="linha-tit">
+        <h2 class="disp">${esc(s.nome)}</h2>
+        <span class="sub">quadro ${s.pessoas_previstas ?? '—'}
+          ${ehAdmin ? `&nbsp; <button class="btn-mini" onclick="abrirExigencia('${s.id}', null)">+ Nova exigencia</button>` : ''}</span>
+      </div>
+      ${rotulos.length ? `
       <div class="tbox">
         <table>
-          <thead><tr><th>Turno</th>${DIAS.map(d => `<th class="num">${d}</th>`).join('')}</tr></thead>
+          <thead><tr><th>Exigencia</th><th>Turnos que contam</th>${DIAS.map(d => `<th class="num">${d}</th>`).join('')}<th></th></tr></thead>
           <tbody>
-            ${codigos.map(cod => {
-              const t = cod ? turnoDe(cod) : null;
-              const rotulo = cod
-                ? `<span class="cod" style="background:${esc(t?.cor || '#888')}">${esc(cod)}</span> ${esc(t?.nome || '')}`
-                : '<strong>Total do dia</strong>';
-              return `<tr><td>${rotulo}</td>${DIAS.map((_, d) => {
-                const c = pega(cod, d);
-                if (!c) return '<td class="num">—</td>';
-                return `<td class="num">${ehAdmin
-                  ? `<input type="number" min="0" value="${c.minimo}" style="width:58px;text-align:right;min-height:34px;padding:4px 6px;border:1px solid var(--borda2);border-radius:7px"
-                       onchange="salvarCobertura('${c.id}', this.value, this)">`
-                  : c.minimo}</td>`;
-              }).join('')}</tr>`;
+            ${rotulos.map(rot => {
+              const ex = pega(rot, 0) || linhas.find(c => c.rotulo === rot);
+              return `<tr>
+                <td><strong>${esc(rot)}</strong></td>
+                <td>${selosTurnos(ex.turnos)}</td>
+                ${DIAS.map((_, d) => {
+                  const c = pega(rot, d);
+                  if (!c) return '<td class="num">—</td>';
+                  return `<td class="num">${ehAdmin
+                    ? `<input type="number" min="0" value="${c.minimo}" style="width:56px;text-align:right;min-height:34px;padding:4px 6px;border:1px solid var(--borda2);border-radius:7px"
+                         onchange="salvarCobertura('${c.id}', this.value, this)">`
+                    : c.minimo}</td>`;
+                }).join('')}
+                <td style="text-align:right">${ehAdmin
+                  ? `<button class="btn-mini" onclick="abrirExigencia('${s.id}', ${JSON.stringify(rot).replace(/"/g, '&quot;')})">Editar</button>`
+                  : ''}</td>
+              </tr>`;
             }).join('')}
           </tbody>
         </table>
-      </div>`;
+      </div>` : '<div class="vazio">Sem cobertura definida.</div>'}`;
   }).join('');
 
   return `
-    <div class="sub">Quantas pessoas cada setor precisa em cada dia da semana.
-      A linha <strong>Total do dia</strong> existe onde o acordo manda um total maior que a soma
-      dos minimos por turma — e a pessoa que pode ir para a Turma A ou para a B, como o gerador decidir.
+    <div class="sub">Cada linha e uma <strong>exigencia</strong>: quantas pessoas o setor precisa
+      naquele dia, e quais turnos contam para atender. Mais de um turno pode atender a mesma
+      exigencia — e o caso do caixa, onde o diurno e coberto pela pessoa das 08:00 nos dias dela
+      e pelo intermediario nas folgas dela. Sem turno nenhum marcado, qualquer turno de trabalho conta
+      (e o "Total do dia" do garcom e do cumim).
       ${ehAdmin ? 'Mude o numero e ele salva sozinho.' : 'So administrador altera.'}</div>
     ${blocos}
   `;
+}
+
+function selosTurnos(turnos) {
+  if (!turnos || !turnos.length) return '<span class="tag t-off">qualquer turno</span>';
+  return turnos.map(c => {
+    const t = turnoDe(c);
+    return `<span class="cod" style="background:${esc(t?.cor || '#888')}">${esc(c)}</span>`;
+  }).join(' ');
+}
+
+// Cria ou edita uma exigencia inteira (as 7 linhas de uma vez).
+function abrirExigencia(setorId, rotulo) {
+  if (!ehAdmin) return;
+  const linhas = COBERTURA.filter(c => c.setor_id === setorId && c.rotulo === rotulo);
+  const base = linhas[0];
+  const trab = TURNOS.filter(t => t.unidade_id === unidadeAtual && t.trabalha);
+  const marcados = new Set(base?.turnos || []);
+
+  modal(rotulo ? `Exigencia: ${esc(rotulo)}` : 'Nova exigencia', `
+    <div class="campos">
+      <div class="campo largo"><label>Nome da exigencia</label>
+        <input id="x-rotulo" value="${esc(rotulo || '')}" placeholder="ex.: Noite, Diurno, Total do dia"></div>
+      <div class="campo largo">
+        <label>Turnos que contam</label>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;padding-top:4px">
+          ${trab.map(t => `<label class="check" style="font-size:15px">
+            <input type="checkbox" class="x-turno" value="${esc(t.codigo)}" ${marcados.has(t.codigo) ? 'checked' : ''}>
+            <span><span class="cod" style="background:${esc(t.cor)}">${esc(t.codigo)}</span> ${esc(t.nome)}</span>
+          </label>`).join('')}
+        </div>
+        <div class="sub" style="margin-top:6px">Nenhum marcado = qualquer turno de trabalho conta.</div>
+      </div>
+      <div class="campo largo">
+        <label>Minimo por dia</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${DIAS.map((d, i) => {
+            const c = linhas.find(x => x.dia_semana === i);
+            return `<div style="text-align:center">
+              <div class="sub" style="font-size:13px">${d}</div>
+              <input type="number" min="0" class="x-min" data-dia="${i}" value="${c?.minimo ?? 0}"
+                     style="width:56px;text-align:center;min-height:42px;padding:4px;border:1px solid var(--borda2);border-radius:8px">
+            </div>`;
+          }).join('')}
+        </div>
+      </div>
+    </div>
+  `, `
+    ${rotulo ? `<button class="btn-mini btn-perigo" onclick="excluirExigencia('${setorId}', ${JSON.stringify(rotulo).replace(/"/g, '&quot;')})">Excluir exigencia</button>` : '<span></span>'}
+    <div style="display:flex;gap:10px">
+      <button class="btn-sec" onclick="fecharModal()">Cancelar</button>
+      <button class="btn-pri" onclick="salvarExigencia('${setorId}', ${rotulo ? JSON.stringify(rotulo).replace(/"/g, '&quot;') : 'null'})">Salvar</button>
+    </div>
+  `);
+}
+
+async function salvarExigencia(setorId, rotuloAntigo) {
+  if (!(await garantirSessao())) return;
+  const rotulo = document.getElementById('x-rotulo').value.trim();
+  if (!rotulo) { toast('De um nome a exigencia.', 'erro'); return; }
+  const turnos = [...document.querySelectorAll('.x-turno')].filter(i => i.checked).map(i => i.value);
+  const linhas = [...document.querySelectorAll('.x-min')].map(i => ({
+    setor_id: setorId,
+    dia_semana: Number(i.dataset.dia),
+    rotulo,
+    turnos: turnos.length ? turnos : null,
+    minimo: Math.max(0, Number(i.value) || 0),
+  }));
+
+  if (rotuloAntigo && rotuloAntigo !== rotulo) {
+    const { error } = await sb.from('escala_cobertura').delete().eq('setor_id', setorId).eq('rotulo', rotuloAntigo);
+    if (error) { toast('Nao salvou: ' + error.message, 'erro'); return; }
+    COBERTURA = COBERTURA.filter(c => !(c.setor_id === setorId && c.rotulo === rotuloAntigo));
+  }
+  const { data, error } = await sb.from('escala_cobertura')
+    .upsert(linhas, { onConflict: 'setor_id,dia_semana,rotulo' }).select();
+  if (error) { toast('Nao salvou: ' + error.message, 'erro'); return; }
+  COBERTURA = COBERTURA.filter(c => !(c.setor_id === setorId && c.rotulo === rotulo)).concat(data);
+  fecharModal(); pintar(); toast('Salvo.', 'ok');
+}
+
+async function excluirExigencia(setorId, rotulo) {
+  if (!confirm(`Excluir a exigencia "${rotulo}" deste setor?`)) return;
+  if (!(await garantirSessao())) return;
+  const { error } = await sb.from('escala_cobertura').delete().eq('setor_id', setorId).eq('rotulo', rotulo);
+  if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
+  COBERTURA = COBERTURA.filter(c => !(c.setor_id === setorId && c.rotulo === rotulo));
+  fecharModal(); pintar(); toast('Excluida.', 'ok');
 }
 
 async function salvarCobertura(id, valor, el) {
@@ -719,7 +919,7 @@ function telaFeriados() {
           <td>${ds}</td>
           <td>${esc(f.nome)}</td>
           <td>${f.tipo === 'facultativo' ? '<span class="tag t-off">facultativo</span>' : '<span class="tag t-av">feriado</span>'}</td>
-          <td style="text-align:right">${ehAdmin ? `<button class="btn-mini btn-perigo" onclick="excluirFeriado('${f.id}')">Excluir</button>` : ''}</td>
+          <td style="text-align:right">${ehAdmin ? `<button class="btn-mini" onclick="abrirFeriado('${f.id}')">Editar</button>` : ''}</td>
         </tr>`;
       }).join('')}</tbody>
     </table></div>` : `<div class="vazio">${vazio}</div>`;
@@ -736,49 +936,55 @@ function telaFeriados() {
   `;
 }
 
-function abrirFeriado() {
+function abrirFeriado(id) {
   if (!ehAdmin) return;
-  modal('Novo feriado', `
+  const f = id ? FERIADOS.find(x => x.id === id) : null;
+  modal(f ? esc(f.nome) : 'Novo feriado', `
     <div class="campos">
-      <div class="campo"><label>Data</label><input type="date" id="h-data"></div>
+      <div class="campo"><label>Data</label><input type="date" id="h-data" value="${esc(f?.data || '')}"></div>
       <div class="campo"><label>Tipo</label>
-        <select id="h-tipo"><option value="feriado">Feriado</option><option value="facultativo">Ponto facultativo</option></select></div>
-      <div class="campo largo"><label>Nome</label><input id="h-nome" placeholder="ex.: Aniversario de Manaus"></div>
+        <select id="h-tipo">
+          <option value="feriado" ${f?.tipo !== 'facultativo' ? 'selected' : ''}>Feriado</option>
+          <option value="facultativo" ${f?.tipo === 'facultativo' ? 'selected' : ''}>Ponto facultativo</option>
+        </select></div>
+      <div class="campo largo"><label>Nome</label>
+        <input id="h-nome" value="${esc(f?.nome || '')}" placeholder="ex.: Aniversario de Manaus"></div>
     </div>
   `, `
-    <span></span>
+    ${f ? `<button class="btn-mini btn-perigo" onclick="excluirFeriado('${f.id}')">Excluir</button>` : '<span></span>'}
     <div style="display:flex;gap:10px">
       <button class="btn-sec" onclick="fecharModal()">Cancelar</button>
-      <button class="btn-pri" onclick="salvarFeriado()">Salvar</button>
+      <button class="btn-pri" onclick="salvarFeriado(${f ? `'${f.id}'` : 'null'})">Salvar</button>
     </div>
   `);
 }
 
-async function salvarFeriado() {
+async function salvarFeriado(id) {
   if (!(await garantirSessao())) return;
   const data = document.getElementById('h-data').value;
   const nome = document.getElementById('h-nome').value.trim();
   if (!data || !nome) { toast('Informe a data e o nome.', 'erro'); return; }
-  const { data: novo, error } = await sb.from('escala_feriados')
-    .insert({ unidade_id: unidadeAtual, data, nome, tipo: document.getElementById('h-tipo').value })
-    .select().single();
-  if (error) {
-    toast(/duplicate key/i.test(error.message) ? 'Ja existe feriado nessa data.' : 'Nao salvou: ' + error.message, 'erro');
+  const dados = { unidade_id: unidadeAtual, data, nome, tipo: document.getElementById('h-tipo').value };
+  const r = id
+    ? await sb.from('escala_feriados').update(dados).eq('id', id).select().single()
+    : await sb.from('escala_feriados').insert(dados).select().single();
+  if (r.error) {
+    toast(/duplicate key/i.test(r.error.message) ? 'Ja existe feriado nessa data.' : 'Nao salvou: ' + r.error.message, 'erro');
     return;
   }
-  FERIADOS.push(novo);
+  FERIADOS = id ? FERIADOS.map(x => x.id === id ? r.data : x) : FERIADOS.concat(r.data);
   FERIADOS.sort((a, b) => a.data.localeCompare(b.data));
   fecharModal(); pintar(); toast('Salvo.', 'ok');
 }
 
 async function excluirFeriado(id) {
   const f = FERIADOS.find(x => x.id === id);
-  if (!f || !confirm(`Excluir o feriado ${dataBR(f.data)} — ${f.nome}?`)) return;
+  if (!f || !confirm(`Excluir o feriado ${dataBR(f.data)} - ${f.nome}?`)) return;
   if (!(await garantirSessao())) return;
   const { error } = await sb.from('escala_feriados').delete().eq('id', id);
   if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
   FERIADOS = FERIADOS.filter(x => x.id !== id);
-  pintar(); toast('Excluido.', 'ok');
+  fecharModal(); pintar(); toast('Excluido.', 'ok');
 }
 
 // ── modal ───────────────────────────────────────────────────────
