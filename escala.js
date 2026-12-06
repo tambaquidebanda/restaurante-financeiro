@@ -70,6 +70,15 @@ function dataBR(iso) {
 function hhmm(t) { return t ? String(t).slice(0, 5) : ''; }
 
 function cargoDe(id) { return CARGOS.find(s => s.id === id); }
+
+// os grupos de dias ja usados nesta unidade, para sugerir na ficha
+function gruposUsados() {
+  const vistos = new Set();
+  (EQUIPE || []).forEach(p => {
+    if (p.unidade_id === unidadeAtual && p.grupo_dias) vistos.add(p.grupo_dias);
+  });
+  return [...vistos].sort();
+}
 function turnoDe(cod) { return TURNOS.find(t => t.codigo === cod); }
 
 // Le uma tabela inteira, em paginas de 1000 (o PostgREST corta em 1000).
@@ -451,6 +460,17 @@ function abrirPessoa(id) {
           <option value="B" ${f?.turma === 'B' ? 'selected' : ''}>B</option>
         </select>
       </div>
+      <div class="campo" id="box-grupo">
+        <label>Grupo de dias (folga junto)</label>
+        <input id="p-grupo" list="lista-grupos" value="${esc(f?.grupo_dias || '')}"
+               placeholder="ex.: Almoco">
+        <datalist id="lista-grupos">
+          ${gruposUsados().map(g => `<option value="${esc(g)}">`).join('')}
+        </datalist>
+        <small class="dica">Quem tem o mesmo grupo o gerador tenta botar para
+          trabalhar e folgar nos mesmos dias. Nao e a hora de entrada - isso e
+          a Turma.</small>
+      </div>
       <div class="campo" id="box-turno">
         <label>Turno de sempre</label>
         <select id="p-turno">
@@ -556,6 +576,7 @@ async function salvarPessoa(id) {
     status: v('p-status'),
     tipo_escala: diar ? '5x2' : v('p-escala'),
     turma: (!diar && v('p-escala') === '4x3' && v('p-turma')) ? v('p-turma') : null,
+    grupo_dias: v('p-grupo') || null,
     turno_padrao: v('p-turno') || null,
     telefone: v('p-telefone') || null,
     data_admissao: v('p-admissao') || null,

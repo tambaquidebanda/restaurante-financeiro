@@ -32,7 +32,7 @@ const Gerador = (function () {
   const PESO = {
     diaria: 1000,     // faltou alguem para a cobertura minima
     separada: 12,     // 5x2 com as duas folgas separadas
-    junto: 25,        // destoou do dia de folga da sua turma
+    junto: 25,        // destoou do dia de folga do seu grupo
     troca: 4,         // trabalhou fora do turno de costume
     domingo: 2,       // teto de domingos trabalhados (reparte entre todos)
   };
@@ -359,28 +359,34 @@ const Gerador = (function () {
     });
 
     // =============================================================
-    // preferencia: a turma folga junta
+    // preferencia: o grupo de dias folga junto
     // -------------------------------------------------------------
-    // Quem dividia o mesmo horario na escala antiga virou "turma" na
-    // ficha (A = quem entrava 08:00, B = quem entrava 16:00). O pedido
-    // e que a turma inteira trabalhe e folgue nos mesmos dias.
+    // Campo "Grupo de dias" da ficha. No Salao sao dois: o pessoal que
+    // na escala antiga fazia o almoco (08:00 as 16:30) e o que fazia o
+    // jantar (16:00 as 00:30). O pedido e que cada grupo trabalhe e
+    // folgue nos mesmos dias, nao importa a que hora cada um entra.
+    //
+    // Cuidado para nao confundir com o campo Turma: turma e a HORA DE
+    // ENTRADA (A entra 10:00, B entra 12:00) e as duas trabalham no
+    // mesmo dia - a cobertura pede gente nos dois turnos todo dia. Por
+    // isso o grupo de dias e um campo separado.
     //
     // Nao da para cumprir sempre: a cobertura minima muda de dia para
-    // dia, entao em algum dia a turma tem de se dividir. Por isso e
-    // preferencia, nao regra. Para cada turma e cada dia existe um
-    // "dia oficial da turma" (g): trabalha ou folga. Quem destoar do g
+    // dia, entao em algum dia o grupo tem de se dividir. Por isso e
+    // preferencia, nao regra. Para cada grupo e cada dia existe um
+    // "dia oficial do grupo" (g): trabalha ou folga. Quem destoar do g
     // custa PESO.junto. O solver poe o g na maioria sozinho, entao o
     // que ele minimiza e exatamente quanta gente ficou de fora do
     // grupo. Uma diaria custa 1000, entao a cobertura sempre ganha.
     // =============================================================
     const turmas = {};
     ativos.forEach(a => {
-      const t = String(a.p.turma || '').trim();
+      const t = String(a.p.grupo_dias || '').trim();
       if (t) (turmas[t] = turmas[t] || []).push(a);
     });
     Object.keys(turmas).sort().forEach((nomeTurma, gi) => {
       const membros = turmas[nomeTurma];
-      if (membros.length < 2) return;                  // turma de um so: nada a juntar
+      if (membros.length < 2) return;                  // grupo de um so: nada a juntar
       datas.forEach((iso, d) => {
         const g = `g${gi}_${d}`;
         bin.add(g);
