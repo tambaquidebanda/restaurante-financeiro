@@ -198,6 +198,9 @@
       @page { size: A4 landscape; margin: 8mm; }
       body.imprimindo > *:not(#mural) { display: none !important; }
       #mural { position: static; overflow: visible; background: #fff; }
+      /* sem isto o Chrome imprime os fundos em branco: some o domingo,
+         o feriado e a tarja do cargo */
+      #mural, #mural * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
       .mural-barra { display: none !important; }
       .mural-papel { padding: 0; gap: 0; display: block; }
       .folha { width: auto; max-width: none; padding: 0; box-shadow: none; border-radius: 0;
