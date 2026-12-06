@@ -32,6 +32,7 @@ const Gerador = (function () {
   const PESO = {
     diaria: 1000,     // faltou alguem para a cobertura minima
     separada: 12,     // 5x2 com as duas folgas separadas
+    junto: 25,        // destoou do dia de folga da sua turma
     troca: 4,         // trabalhou fora do turno de costume
     domingo: 2,       // teto de domingos trabalhados (reparte entre todos)
   };
@@ -354,6 +355,50 @@ const Gerador = (function () {
         fora.forEach(t => L.add(1, vx(a.idx, d, t.codigo)));
         L.add(-1, nome);
         por(L, '<= 0', 'troca');
+      });
+    });
+
+    // =============================================================
+    // preferencia: a turma folga junta
+    // -------------------------------------------------------------
+    // Quem dividia o mesmo horario na escala antiga virou "turma" na
+    // ficha (A = quem entrava 08:00, B = quem entrava 16:00). O pedido
+    // e que a turma inteira trabalhe e folgue nos mesmos dias.
+    //
+    // Nao da para cumprir sempre: a cobertura minima muda de dia para
+    // dia, entao em algum dia a turma tem de se dividir. Por isso e
+    // preferencia, nao regra. Para cada turma e cada dia existe um
+    // "dia oficial da turma" (g): trabalha ou folga. Quem destoar do g
+    // custa PESO.junto. O solver poe o g na maioria sozinho, entao o
+    // que ele minimiza e exatamente quanta gente ficou de fora do
+    // grupo. Uma diaria custa 1000, entao a cobertura sempre ganha.
+    // =============================================================
+    const turmas = {};
+    ativos.forEach(a => {
+      const t = String(a.p.turma || '').trim();
+      if (t) (turmas[t] = turmas[t] || []).push(a);
+    });
+    Object.keys(turmas).sort().forEach((nomeTurma, gi) => {
+      const membros = turmas[nomeTurma];
+      if (membros.length < 2) return;                  // turma de um so: nada a juntar
+      datas.forEach((iso, d) => {
+        const g = `g${gi}_${d}`;
+        bin.add(g);
+        membros.forEach(a => {
+          const w = trab(a, d);
+          const dv = `jt${gi}_${a.idx}_${d}`;
+          bin.add(dv); obj.add(PESO.junto, dv);
+          // trabalhou num dia em que a turma folgou
+          const L1 = Linha();
+          const c1 = poe(L1, 1, w);
+          L1.add(-1, g); L1.add(-1, dv);
+          por(L1, '<= ' + (0 - c1), 'junto');
+          // folgou num dia em que a turma trabalhou
+          const L2 = Linha();
+          const c2 = poe(L2, -1, w);
+          L2.add(1, g); L2.add(-1, dv);
+          por(L2, '<= ' + (0 - c2), 'junto');
+        });
       });
     });
 
