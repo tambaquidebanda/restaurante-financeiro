@@ -660,10 +660,10 @@ function abrirGerador() {
       </div>
 
       ${aMao ? `<div class="campo largo">
-        <label>Os ${aMao} dia(s) que voce ja preencheu a mao</label>
+        <label>Os ${aMao} dia(s) ja preenchidos de ${dataBR(ini)} a ${dataBR(fim)}</label>
         <select id="g-manuais">
           <option value="manter">Manter como estao (o gerador trabalha em volta)</option>
-          <option value="refazer">Refazer tudo</option>
+          <option value="refazer">Refazer (nos setores que eu marcar abaixo)</option>
         </select>
       </div>` : ''}
 
@@ -677,11 +677,17 @@ function abrirGerador() {
         <div class="sub">Se o tempo acabar, fico com a melhor escala que achei ate ali.</div>
       </div>
 
-      <div class="campo">
-        <label>Setores</label>
-        <div class="sub">${porSetor.filter(x => x.n).map(x =>
-          `${esc(x.st.nome)} (${x.n})`).join(' &middot; ') || 'nenhum'}
-          ${semGente ? `<br>${semGente} setor(es) sem ninguem cadastrado ficam de fora.` : ''}</div>
+      <div class="campo largo">
+        <label>Setores a gerar</label>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;padding-top:4px">
+          ${porSetor.filter(x => x.n).map(x => `<label class="check" style="font-size:15px">
+            <input type="checkbox" class="g-setor" value="${esc(x.st.id)}" checked>
+            <span>${esc(x.st.nome)} (${x.n})</span>
+          </label>`).join('') || 'nenhum setor com gente cadastrada'}
+        </div>
+        <div class="sub" style="margin-top:4px">Desmarque o que nao quiser refazer agora.
+          O que ficar de fora nao e tocado.
+          ${semGente ? `${semGente} setor(es) sem ninguem cadastrado ja ficam de fora.` : ''}</div>
       </div>
 
       <div class="campo largo" id="g-andamento"></div>
@@ -699,17 +705,27 @@ function fecharGerador() {
   fecharModal();
 }
 
-function contextoGerador(manuais) {
+// marcados = ids dos setores que o usuario mandou gerar. "Refazer" so vale
+// para a gente desses setores; quem ficou de fora continua intocado.
+function contextoGerador(manuais, marcados) {
   const ini = inicioDaEscala(), fim = ultimoDia();
+  const cargosU = cargosDaUnidade();
+  const setorDaPessoa = {};
+  equipeDaUnidade().forEach(p => {
+    const c = cargosU.find(g => g.id === p.cargo_id);
+    setorDaPessoa[p.id] = c ? c.setor_id : null;
+  });
+  const vaiRefazer = (pid) => manuais === 'refazer'
+    && (!marcados || marcados.has(setorDaPessoa[pid]));
+
   // tudo que o gerador NAO pode mexer
   const fixos = Object.assign({}, PREFIXO, IMPORTADOS);
-  if (manuais !== 'refazer') {
-    Object.keys(GRADE).forEach(k => {
-      const iso = k.slice(k.lastIndexOf('|') + 1);
-      if (iso >= ini && iso <= fim) fixos[k] = GRADE[k];
-    });
-  }
-  const cargosU = cargosDaUnidade();
+  Object.keys(GRADE).forEach(k => {
+    const corte = k.lastIndexOf('|');
+    const iso = k.slice(corte + 1);
+    if (iso < ini || iso > fim) return;
+    if (!vaiRefazer(k.slice(0, corte))) fixos[k] = GRADE[k];
+  });
   return {
     pessoas: equipeDaUnidade(),
     turnos: TURNOS.filter(t => t.unidade_id === unidadeAtual),
@@ -728,8 +744,13 @@ async function rodarGerador() {
   btn.disabled = true;
   btn.textContent = 'Gerando...';
 
-  const ctx = contextoGerador(manuais);
-  const setores = setoresDaUnidade();
+  const marcados = new Set([...document.querySelectorAll('.g-setor')]
+    .filter(i => i.checked).map(i => i.value));
+  if (!marcados.size) { toast('Marque ao menos um setor.', 'erro'); btn.disabled = false;
+    btn.textContent = 'Gerar'; return; }
+
+  const ctx = contextoGerador(manuais, marcados);
+  const setores = setoresDaUnidade().filter(st => marcados.has(st.id));
   GERANDO = { setores: [], dias: {}, parando: false, ctx };
 
   const pintarAndamento = () => {
