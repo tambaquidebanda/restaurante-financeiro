@@ -162,6 +162,10 @@
       letter-spacing: 0; position: static; white-space: normal; color: inherit;
       background: transparent; }
     .folha th, .folha td { border: 1px solid #b9c4bf; padding: 3px 4px; vertical-align: middle; }
+    /* a pagina tem "tbody tr:last-child td { border-bottom: 0 }", que comia a
+       linha de baixo da ultima pessoa de cada folha */
+    .folha tbody tr:last-child th, .folha tbody tr:last-child td {
+      border-bottom: 1px solid #b9c4bf; }
     .folha th.n { width: 52mm; text-align: left; font-size: 13px; font-weight: 700;
       line-height: 1.15; hyphens: auto; }
     .folha thead th { background: #e7ece9; font-size: 11px; text-align: center; }
