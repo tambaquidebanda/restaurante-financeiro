@@ -7,6 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;800&family=Source+Sans+3:wght@400;600;700&display=swap">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
   <script src="supabase.js"></script>
   <style>
     /* Tela da Escala. Mesmo padrao visual da producao.html do estoque:
@@ -136,6 +137,76 @@
     .campo input, .campo select, .campo textarea { min-height: 44px; padding: 8px 12px; border: 1px solid var(--borda2); border-radius: 10px; font-size: 16px; background: #fff; width: 100%; }
     .campo textarea { min-height: 70px; resize: vertical; }
     .campo.largo { grid-column: 1 / -1; }
+    /* ===== Etapa 3: mural / folha do mes ===== */
+    #mural { position: fixed; inset: 0; z-index: 90; background: var(--fundo, #eef1ef);
+             overflow: auto; }
+    .mural-barra { position: sticky; top: 0; z-index: 2; display: flex; gap: 12px;
+      justify-content: space-between; flex-wrap: wrap; align-items: center;
+      padding: 10px 14px; background: #fff; border-bottom: 1px solid var(--borda2); }
+    .mural-ctrl { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .mural-ctrl select { min-height: 38px; padding: 4px 10px; border: 1px solid var(--borda2);
+      border-radius: 8px; font-size: 15px; background: #fff; }
+    .mural-papel { padding: 16px; display: flex; flex-direction: column; gap: 16px;
+      align-items: center; }
+
+    .folha { background: #fff; color: #11201a; width: 277mm; max-width: 100%;
+      padding: 10mm 12mm; box-shadow: 0 2px 10px rgba(0,0,0,.12); border-radius: 4px; }
+    .folha-topo { display: flex; justify-content: space-between; align-items: flex-end;
+      border-bottom: 2px solid #11201a; padding-bottom: 6px; margin-bottom: 10px; }
+    .folha-setor { font-size: 22px; font-weight: 800; letter-spacing: .01em; }
+    .folha-uni { font-size: 13px; color: #55635c; }
+    .folha-periodo { font-size: 16px; font-weight: 700; }
+    .folha table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    /* o th geral da pagina e sticky, maiusculo e sem quebra: na folha nao serve */
+    .folha th { font: 700 13px 'Source Sans 3', sans-serif; text-transform: none;
+      letter-spacing: 0; position: static; white-space: normal; color: inherit;
+      background: transparent; }
+    .folha th, .folha td { border: 1px solid #b9c4bf; padding: 3px 4px; vertical-align: middle; }
+    .folha th.n { width: 52mm; text-align: left; font-size: 13px; font-weight: 700;
+      line-height: 1.15; hyphens: auto; }
+    .folha thead th { background: #e7ece9; font-size: 11px; text-align: center; }
+    .folha thead th .ds { text-transform: uppercase; letter-spacing: .04em; color: #55635c; }
+    .folha thead th .nd { font-size: 16px; font-weight: 800; }
+    .folha thead th .fn { font-size: 9px; color: #8a5a12; }
+    .folha th.dom, .folha td.dom { background: #f2f5f3; }
+    .folha th.fer { background: #fdf2dd; }
+    .folha tr.lc td { background: #11201a; color: #fff; font-size: 11px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: .06em; padding: 2px 6px; }
+    .folha td.c { text-align: center; }
+    .folha td.c .sigla { display: block; font-weight: 800; font-size: 15px;
+      color: #11201a; background: none; padding: 0; min-width: 0; border-radius: 0; }
+    .folha td.c .h { display: block; font-size: 10px; color: #44524c;
+      white-space: nowrap; letter-spacing: -.01em; }
+    .folha td.c .h.i { font-size: 9px; color: #7b8984; }
+    .folha td.folga { background: #f4f6f5; color: #7b8984; }
+    .folha td.folga .sigla { font-weight: 700; }
+    .folha td.vazio { color: #c3ccc8; }
+    .folha-legenda { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 4px 16px;
+      font-size: 10px; color: #44524c; }
+    .tmes td.c .sigla { font-size: 13px; }
+    .tmes th.n { width: 44mm; font-size: 12px; }
+    .zap-lista { display: flex; flex-direction: column; gap: 10px; }
+    .zap-item { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: 12px;
+      align-items: center; border-bottom: 1px solid #e3e9e6; padding-bottom: 10px; }
+    .zap-nome { font-weight: 700; font-size: 15px; }
+    .zap-tel { font-size: 12px; color: #7b8984; }
+    .zap-txt { margin: 0; font: 400 11px/1.35 ui-monospace, Menlo, monospace;
+      white-space: pre-wrap; background: #f4f6f5; border-radius: 6px; padding: 6px 8px; }
+    @media (max-width: 760px) { .zap-item { grid-template-columns: 1fr; } }
+
+    @media print {
+      @page { size: A4 landscape; margin: 8mm; }
+      body.imprimindo > *:not(#mural) { display: none !important; }
+      #mural { position: static; overflow: visible; background: #fff; }
+      .mural-barra { display: none !important; }
+      .mural-papel { padding: 0; gap: 0; display: block; }
+      .folha { width: auto; max-width: none; padding: 0; box-shadow: none; border-radius: 0;
+        page-break-after: always; break-after: page; }
+      .folha:last-child { page-break-after: auto; break-after: auto; }
+      .sem-imprimir { display: none !important; }
+      .folha tr { page-break-inside: avoid; break-inside: avoid; }
+      .folha thead { display: table-header-group; }
+    }
     .campo .dica { font-size: 12px; font-weight: 400; color: var(--tinta2); line-height: 1.35; text-transform: none; letter-spacing: 0; }
     .check { display: flex; align-items: center; gap: 9px; font-size: 16px; }
     .check input { width: 22px; height: 22px; }
@@ -251,7 +322,7 @@
 <script>
   (function () {
     var v = 'v=' + Date.now();
-    ['escala-regras', 'escala-gerador', 'escala', 'escala-grade'].forEach(function (n) {
+    ['escala-regras', 'escala-gerador', 'escala', 'escala-grade', 'escala-saidas'].forEach(function (n) {
       document.write('<scr' + 'ipt src="' + n + '.js?' + v + '"><\/scr' + 'ipt>');
     });
   })();

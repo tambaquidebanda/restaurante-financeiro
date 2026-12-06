@@ -1,0 +1,416 @@
+// ===================================================================
+// ESCALA - ETAPA 3: SAIDAS
+// -------------------------------------------------------------------
+// Mural da semana (A4 paisagem, para pregar na parede), folha do mes,
+// planilha e WhatsApp.
+//
+// O PDF sai pela impressao do proprio navegador ("Salvar como PDF"),
+// nao por biblioteca. Motivo: o texto sai vetorial e nitido, a
+// paginacao e a do navegador (que ja sabe quebrar tabela) e nao entra
+// mais nenhum CDN na pagina. O que manda no papel e o bloco
+// "@media print" do escala.html.
+// ===================================================================
+
+let MURAL = null;   // { tipo: 'semana' | 'mes', domingo, setorId }
+
+// --- o domingo da semana que contem esta data --------------------
+function domingoDe(iso) { return Regras.maisDias(iso, -Regras.diaSemana(iso)); }
+
+// --- os domingos que abrem alguma semana do mes mostrado ----------
+function domingosDoMes() {
+  const out = [];
+  let d = domingoDe(primeiroDia());
+  const fim = ultimoDia();
+  while (d <= fim) { out.push(d); d = Regras.maisDias(d, 7); }
+  return out;
+}
+
+// --- o codigo do dia, venha da escala do mes ou da semana importada
+function codigoDoDia(pid, iso) {
+  const k = pid + '|' + iso;
+  if (k in GRADE) return GRADE[k];
+  if (k in IMPORTADOS) return IMPORTADOS[k];
+  if (k in PREFIXO) return PREFIXO[k];
+  return null;
+}
+
+// --- "10:00-22:00": curto, porque a coluna do dia tem ~29mm ------
+function faixaDoTurno(t) {
+  if (!t || !t.trabalha) return '';
+  return `${hhmm(t.hora_inicio)}-${hhmm(t.hora_fim)}`;
+}
+
+// --- "int. 1h" --------------------------------------------------
+function intervaloDoTurno(t) {
+  const m = Number((t || {}).intervalo_min || 0);
+  if (!m || !t.trabalha) return '';
+  return 'int. ' + (m % 60 === 0 ? `${m / 60}h` : `${m}min`);
+}
+
+// --- forma longa, so para a legenda do rodape -------------------
+function horarioDoTurno(t) {
+  if (!t || !t.trabalha) return '';
+  const i = intervaloDoTurno(t);
+  return `${hhmm(t.hora_inicio)} as ${hhmm(t.hora_fim)}${i ? ' (' + i.slice(5) + ' de intervalo)' : ''}`;
+}
+
+// ===================================================================
+// abrir e fechar
+// ===================================================================
+function abrirMural(tipo) {
+  if (!gradeVersao) { toast('Nao existe escala neste mes.', 'erro'); return; }
+  const hoje = new Date().toISOString().slice(0, 10);
+  const doms = domingosDoMes();
+  // comeca na semana de hoje, se ela estiver no mes; senao na primeira
+  const dom = doms.includes(domingoDe(hoje)) ? domingoDe(hoje) : doms[0];
+  MURAL = { tipo: tipo || 'semana', domingo: dom, setorId: '' };
+  document.body.classList.add('imprimindo');
+  pintarMural();
+}
+
+function fecharMural() {
+  MURAL = null;
+  document.body.classList.remove('imprimindo');
+  const el = document.getElementById('mural');
+  if (el) el.remove();
+}
+
+function mudouMural() {
+  if (!MURAL) return;
+  MURAL.tipo = document.getElementById('m-tipo').value;
+  MURAL.setorId = document.getElementById('m-setor').value;
+  const sem = document.getElementById('m-semana');
+  if (sem) MURAL.domingo = sem.value;
+  pintarMural();
+}
+
+function andarSemana(n) {
+  if (!MURAL) return;
+  const doms = domingosDoMes();
+  const i = doms.indexOf(MURAL.domingo) + n;
+  if (i < 0 || i >= doms.length) return;
+  MURAL.domingo = doms[i];
+  pintarMural();
+}
+
+function imprimirMural() { window.print(); }
+
+// ===================================================================
+// desenho
+// ===================================================================
+function pintarMural() {
+  if (!MURAL) return;
+  let el = document.getElementById('mural');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'mural';
+    document.body.appendChild(el);
+  }
+
+  const doms = domingosDoMes();
+  const i = doms.indexOf(MURAL.domingo);
+  const uni = (UNIDADES.find(u => u.id === unidadeAtual) || {}).nome || '';
+
+  el.innerHTML = `
+    <div class="mural-barra">
+      <div class="mural-ctrl">
+        <select id="m-tipo" onchange="mudouMural()">
+          <option value="semana" ${MURAL.tipo === 'semana' ? 'selected' : ''}>Semana (mural)</option>
+          <option value="mes" ${MURAL.tipo === 'mes' ? 'selected' : ''}>Mes inteiro</option>
+          <option value="pessoa" ${MURAL.tipo === 'pessoa' ? 'selected' : ''}>Por pessoa (WhatsApp)</option>
+        </select>
+        ${MURAL.tipo !== 'mes' ? `
+          <button class="btn-mini" onclick="andarSemana(-1)" ${i <= 0 ? 'disabled' : ''}>&lsaquo;</button>
+          <select id="m-semana" onchange="mudouMural()">
+            ${doms.map(d => `<option value="${d}" ${d === MURAL.domingo ? 'selected' : ''}>
+              ${dataBR(d)} a ${dataBR(Regras.maisDias(d, 6))}</option>`).join('')}
+          </select>
+          <button class="btn-mini" onclick="andarSemana(1)" ${i >= doms.length - 1 ? 'disabled' : ''}>&rsaquo;</button>
+        ` : ''}
+        <select id="m-setor" onchange="mudouMural()">
+          <option value="">Todos os setores</option>
+          ${setoresDaUnidade().map(s => `<option value="${esc(s.id)}"
+            ${s.id === MURAL.setorId ? 'selected' : ''}>${esc(s.nome)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="mural-ctrl">
+        <button class="btn-mini" onclick="baixarXlsx()">Planilha (.xlsx)</button>
+        <button class="btn-mini" onclick="baixarCsv()">CSV</button>
+        ${MURAL.tipo !== 'pessoa'
+          ? '<button class="btn-pri" onclick="imprimirMural()">Imprimir / salvar PDF</button>' : ''}
+        <button class="btn-sec" onclick="fecharMural()">Fechar</button>
+      </div>
+    </div>
+    <div class="mural-papel">${
+      MURAL.tipo === 'mes' ? folhasMes(uni)
+        : MURAL.tipo === 'pessoa' ? folhasPessoa()
+        : folhasSemana(uni)
+    }</div>`;
+}
+
+// --- quem entra na folha, agrupado por setor e cargo --------------
+function blocosDoMural() {
+  const pessoas = equipeDaUnidade()
+    .filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista');
+  return setoresDaUnidade()
+    .filter(st => !MURAL.setorId || st.id === MURAL.setorId)
+    .map(st => {
+      const cargos = cargosDaUnidade().filter(c => c.setor_id === st.id);
+      const linhas = [];
+      cargos.forEach(c => {
+        const gente = pessoas.filter(p => p.cargo_id === c.id)
+          .sort((a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
+        if (!gente.length) return;
+        linhas.push({ cargo: c.nome });
+        gente.forEach(p => linhas.push({ pessoa: p }));
+      });
+      return { st, linhas };
+    })
+    .filter(b => b.linhas.length);
+}
+
+function cabecalhoFolha(uni, setor, periodo) {
+  return `<div class="folha-topo">
+    <div>
+      <div class="folha-setor">${esc(setor)}</div>
+      <div class="folha-uni">${esc(uni)}</div>
+    </div>
+    <div class="folha-periodo">${esc(periodo)}</div>
+  </div>`;
+}
+
+function legendaFolha(codigos) {
+  const ts = [...new Set(codigos)].map(c => turnoDe(c)).filter(Boolean)
+    .sort((a, b) => (a.ordem || 0) - (b.ordem || 0));
+  if (!ts.length) return '';
+  return `<div class="folha-legenda">${ts.map(t =>
+    `<span><b>${esc(t.codigo)}</b> ${esc(t.nome)}${
+      t.trabalha ? ' &middot; ' + esc(horarioDoTurno(t)) : ''}</span>`).join('')}</div>`;
+}
+
+// ===================================================================
+// folha da semana: 7 colunas, com o horario escrito por extenso
+// ===================================================================
+function folhasSemana(uni) {
+  const dias = [];
+  for (let k = 0; k < 7; k++) dias.push(Regras.maisDias(MURAL.domingo, k));
+  const fer = {};
+  FERIADOS.filter(f => f.unidade_id === unidadeAtual)
+    .forEach(f => { fer[f.data] = f; });
+
+  const blocos = blocosDoMural();
+  if (!blocos.length) return '<div class="folha"><p>Nenhum setor com gente cadastrada.</p></div>';
+
+  return blocos.map(({ st, linhas }) => {
+    const usados = [];
+    const thead = dias.map(iso => {
+      const f = fer[iso];
+      return `<th class="d ${Regras.diaSemana(iso) === 0 ? 'dom' : ''} ${f ? 'fer' : ''}">
+        <div class="ds">${DIAS[Regras.diaSemana(iso)]}</div>
+        <div class="nd">${iso.slice(8)}/${iso.slice(5, 7)}</div>
+        ${f ? `<div class="fn">${esc(f.nome || 'feriado')}</div>` : ''}</th>`;
+    }).join('');
+
+    const corpo = linhas.map(l => {
+      if (l.cargo) return `<tr class="lc"><td colspan="8">${esc(l.cargo)}</td></tr>`;
+      const p = l.pessoa;
+      const cels = dias.map(iso => {
+        const cod = codigoDoDia(p.id, iso);
+        if (cod) usados.push(cod);
+        const t = cod ? turnoDe(cod) : null;
+        if (!cod) return `<td class="c vazio">&middot;</td>`;
+        if (!t || !t.trabalha) {
+          return `<td class="c folga"><span class="sigla">${esc(cod)}</span>
+            <span class="h">${esc(t ? t.nome : '')}</span></td>`;
+        }
+        const iv = intervaloDoTurno(t);
+        return `<td class="c"><span class="sigla">${esc(cod)}</span>
+          <span class="h">${esc(faixaDoTurno(t))}</span>
+          ${iv ? `<span class="h i">${esc(iv)}</span>` : ''}</td>`;
+      }).join('');
+      return `<tr><th class="n">${esc(nomeExibido(p.nome))}</th>${cels}</tr>`;
+    }).join('');
+
+    return `<section class="folha">
+      ${cabecalhoFolha(uni, st.nome, `Semana de ${dataBR(dias[0])} a ${dataBR(dias[6])}`)}
+      <table class="tsem"><thead><tr><th class="n">Nome</th>${thead}</tr></thead>
+        <tbody>${corpo}</tbody></table>
+      ${legendaFolha(usados)}
+    </section>`;
+  }).join('');
+}
+
+// ===================================================================
+// folha do mes: so a letra do turno. Mes com mais de 16 dias sai em
+// duas folhas, senao nao cabe no A4 deitado.
+// ===================================================================
+function folhasMes(uni) {
+  const todos = diasDoMes();
+  const metades = todos.length > 16
+    ? [todos.slice(0, Math.ceil(todos.length / 2)), todos.slice(Math.ceil(todos.length / 2))]
+    : [todos];
+  const fer = {};
+  FERIADOS.filter(f => f.unidade_id === unidadeAtual)
+    .forEach(f => { fer[f.data] = f; });
+
+  const blocos = blocosDoMural();
+  if (!blocos.length) return '<div class="folha"><p>Nenhum setor com gente cadastrada.</p></div>';
+
+  const folhas = [];
+  blocos.forEach(({ st, linhas }) => {
+    metades.forEach((dias, k) => {
+      const usados = [];
+      const thead = dias.map(iso => {
+        const f = fer[iso];
+        return `<th class="d ${Regras.diaSemana(iso) === 0 ? 'dom' : ''} ${f ? 'fer' : ''}">
+          <div class="ds">${DIAS[Regras.diaSemana(iso)]}</div>
+          <div class="nd">${iso.slice(8)}</div></th>`;
+      }).join('');
+
+      const corpo = linhas.map(l => {
+        if (l.cargo) return `<tr class="lc"><td colspan="${dias.length + 1}">${esc(l.cargo)}</td></tr>`;
+        const p = l.pessoa;
+        const cels = dias.map(iso => {
+          const cod = codigoDoDia(p.id, iso);
+          if (cod) usados.push(cod);
+          const t = cod ? turnoDe(cod) : null;
+          const cls = !cod ? 'vazio' : (t && t.trabalha ? '' : 'folga');
+          return `<td class="c ${cls} ${Regras.diaSemana(iso) === 0 ? 'dom' : ''}">${
+            cod ? `<span class="sigla">${esc(cod)}</span>` : '&middot;'}</td>`;
+        }).join('');
+        return `<tr><th class="n">${esc(nomeExibido(p.nome))}</th>${cels}</tr>`;
+      }).join('');
+
+      const titulo = `${MES_NOME[gradeMes]} de ${gradeAno}`
+        + (metades.length > 1 ? ` - dias ${dias[0].slice(8)} a ${dias[dias.length - 1].slice(8)}` : '');
+      folhas.push(`<section class="folha">
+        ${cabecalhoFolha(uni, st.nome, titulo)}
+        <table class="tmes"><thead><tr><th class="n">Nome</th>${thead}</tr></thead>
+          <tbody>${corpo}</tbody></table>
+        ${k === metades.length - 1 ? legendaFolha(usados) : ''}
+      </section>`);
+    });
+  });
+  return folhas.join('');
+}
+
+// ===================================================================
+// folha por pessoa: o que vai pelo WhatsApp
+// ===================================================================
+function soDigitos(t) { return String(t || '').replace(/\D+/g, ''); }
+
+// o numero do WhatsApp: 55 + DDD + numero. Sem telefone na ficha, o
+// link abre o WhatsApp sem destinatario e a pessoa escolhe na agenda.
+function zapDe(p) {
+  const n = soDigitos(p.telefone);
+  if (!n) return '';
+  return n.startsWith('55') ? n : '55' + n;
+}
+
+function textoDaSemana(p, dom) {
+  const uni = (UNIDADES.find(u => u.id === unidadeAtual) || {}).nome || '';
+  const linhas = [`*Escala - ${uni}*`,
+                  `*${nomeExibido(p.nome)}*`,
+                  `Semana de ${dataBR(dom)} a ${dataBR(Regras.maisDias(dom, 6))}`, ''];
+  for (let k = 0; k < 7; k++) {
+    const iso = Regras.maisDias(dom, k);
+    const cod = codigoDoDia(p.id, iso);
+    const t = cod ? turnoDe(cod) : null;
+    const dia = `${DIAS[Regras.diaSemana(iso)]} ${iso.slice(8)}/${iso.slice(5, 7)}`;
+    if (!cod) linhas.push(`${dia} - (sem escala)`);
+    else if (!t || !t.trabalha) linhas.push(`${dia} - ${(t ? t.nome : cod).toUpperCase()}`);
+    else linhas.push(`${dia} - ${horarioDoTurno(t)}`);
+  }
+  return linhas.join('\n');
+}
+
+function abrirZap(pid) {
+  const p = equipeDaUnidade().find(x => x.id === pid);
+  if (!p) return;
+  const num = zapDe(p);
+  const url = 'https://wa.me/' + num + '?text=' + encodeURIComponent(textoDaSemana(p, MURAL.domingo));
+  window.open(url, '_blank', 'noopener');
+}
+
+function folhasPessoa() {
+  const dom = MURAL.domingo;
+  const blocos = blocosDoMural();
+  if (!blocos.length) return '<div class="folha"><p>Nenhum setor com gente cadastrada.</p></div>';
+  return blocos.map(({ st, linhas }) => `<section class="folha sem-imprimir">
+    <div class="folha-topo"><div><div class="folha-setor">${esc(st.nome)}</div>
+      <div class="folha-uni">Semana de ${dataBR(dom)} a ${dataBR(Regras.maisDias(dom, 6))}</div></div></div>
+    <div class="zap-lista">${linhas.filter(l => l.pessoa).map(({ pessoa: p }) => `
+      <div class="zap-item">
+        <div>
+          <div class="zap-nome">${esc(nomeExibido(p.nome))}</div>
+          <div class="zap-tel">${esc(p.telefone || 'sem telefone na ficha')}</div>
+        </div>
+        <pre class="zap-txt">${esc(textoDaSemana(p, dom))}</pre>
+        <button class="btn-sec" onclick="abrirZap('${esc(p.id)}')">WhatsApp</button>
+      </div>`).join('')}</div>
+  </section>`).join('');
+}
+
+// ===================================================================
+// planilha do mes
+// ===================================================================
+function linhasDaPlanilha() {
+  const dias = diasDoMes();
+  const cab = ['Setor', 'Cargo', 'Nome', 'Escala', 'Grupo de dias',
+    ...dias.map(iso => `${iso.slice(8)} ${DIAS[Regras.diaSemana(iso)]}`), 'Dias de trabalho'];
+  const linhas = [cab];
+  blocosDoMural().forEach(({ st, linhas: ls }) => {
+    let cargo = '';
+    ls.forEach(l => {
+      if (l.cargo) { cargo = l.cargo; return; }
+      const p = l.pessoa;
+      const cods = dias.map(iso => codigoDoDia(p.id, iso) || '');
+      const trab = cods.filter(c => { const t = turnoDe(c); return t && t.trabalha; }).length;
+      linhas.push([st.nome, cargo, nomeExibido(p.nome), p.tipo_escala || '',
+        p.grupo_dias || '', ...cods, trab]);
+    });
+  });
+  return linhas;
+}
+
+function nomeDoArquivo(ext) {
+  const uni = ((UNIDADES.find(u => u.id === unidadeAtual) || {}).nome || 'escala')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-');
+  return `escala-${uni}-${gradeAno}-${String(gradeMes).padStart(2, '0')}.${ext}`;
+}
+
+function baixarArquivo(nome, conteudo, tipo) {
+  const url = URL.createObjectURL(new Blob([conteudo], { type: tipo }));
+  const a = document.createElement('a');
+  a.href = url; a.download = nome;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+function baixarCsv() {
+  // ; como separador e BOM no comeco: e assim que o Excel em portugues abre certo
+  const corpo = linhasDaPlanilha()
+    .map(l => l.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(';'))
+    .join('\r\n');
+  baixarArquivo(nomeDoArquivo('csv'), '﻿' + corpo, 'text/csv;charset=utf-8');
+  toast('CSV baixado.', 'ok');
+}
+
+function baixarXlsx() {
+  if (typeof XLSX === 'undefined') {
+    toast('A biblioteca da planilha nao carregou. Use o CSV.', 'erro'); return;
+  }
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(linhasDaPlanilha());
+  ws['!freeze'] = { xSplit: 3, ySplit: 1 };
+  XLSX.utils.book_append_sheet(wb, ws, 'Escala');
+
+  const leg = [['Codigo', 'Turno', 'Entrada', 'Saida', 'Intervalo (min)', 'Trabalha?']];
+  TURNOS.filter(t => t.unidade_id === unidadeAtual)
+    .forEach(t => leg.push([t.codigo, t.nome, hhmm(t.hora_inicio), hhmm(t.hora_fim),
+      t.intervalo_min || '', t.trabalha ? 'sim' : 'nao']));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(leg), 'Legenda');
+
+  XLSX.writeFile(wb, nomeDoArquivo('xlsx'));
+  toast('Planilha baixada.', 'ok');
+}

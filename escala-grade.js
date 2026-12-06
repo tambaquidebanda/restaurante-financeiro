@@ -236,6 +236,7 @@ function telaGrade() {
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <button class="btn-mini" onclick="irMes(-1)">&lsaquo; mes anterior</button>
         <button class="btn-mini" onclick="irMes(1)">proximo mes &rsaquo;</button>
+        ${gradeVersao ? '<button class="btn-sec" onclick="abrirMural()">Imprimir / mural</button>' : ''}
         ${ehAdmin && gradeVersao ? '<button class="btn-sec" onclick="abrirImportar()">Importar semana anterior</button>' : ''}
         ${ehAdmin && gradeVersao ? '<button class="btn-pri" onclick="abrirGerador()">Gerar escala</button>' : ''}
       </div>
