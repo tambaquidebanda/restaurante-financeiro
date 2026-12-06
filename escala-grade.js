@@ -62,9 +62,9 @@ async function carregarGrade(ano, mes) {
 
     GRADE = {}; IMPORTADOS = {};
     if (gradeVersao) {
-      const { data: ds, error: e2 } = await sb.from('escala_dias')
-        .select('funcionario_id,data,codigo,origem').eq('versao_id', gradeVersao.id);
-      if (e2) throw e2;
+      // sel() le em paginas de 1000: o mes inteiro passa disso com folga
+      const ds = await sel('escala_dias', 'funcionario_id,data,codigo,origem',
+        q => q.eq('versao_id', gradeVersao.id).order('funcionario_id').order('data'));
       (ds || []).forEach(d => {
         const k = d.funcionario_id + '|' + d.data;
         if (d.origem === 'importado') IMPORTADOS[k] = d.codigo; else GRADE[k] = d.codigo;
@@ -79,9 +79,9 @@ async function carregarGrade(ano, mes) {
       .eq('unidade_id', unidadeAtual).eq('ano', ant.getUTCFullYear())
       .eq('mes', ant.getUTCMonth() + 1).neq('status', 'arquivada').limit(1);
     if (vsA && vsA[0]) {
-      const { data: ds } = await sb.from('escala_dias')
-        .select('funcionario_id,data,codigo').eq('versao_id', vsA[0].id)
-        .gte('data', antes).lt('data', primeiroDia());
+      const ds = await sel('escala_dias', 'funcionario_id,data,codigo',
+        q => q.eq('versao_id', vsA[0].id).gte('data', antes)
+              .lt('data', primeiroDia()).order('funcionario_id').order('data'));
       (ds || []).forEach(d => { PREFIXO[d.funcionario_id + '|' + d.data] = d.codigo; });
     }
     Object.assign(PREFIXO, IMPORTADOS);
