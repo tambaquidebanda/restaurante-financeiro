@@ -1,0 +1,599 @@
+/* ===================================================================
+   GERADOR AUTOMATICO DA ESCALA - Tambaqui de Banda
+
+   Monta a escala do mes resolvendo um problema de programacao inteira
+   (MILP) com o HiGHS rodando no proprio navegador (WebAssembly, vindo
+   do CDN). Um SETOR por vez: cada setor e um problema pequeno e
+   independente, entao da para mostrar progresso e um setor nao
+   atrapalha o outro.
+
+   Por que setor, e nao cargo: o substituto (cargos_extra) atravessa
+   cargos dentro do mesmo setor - o Aux. bar cobre o Chefe de Bar, o
+   Assistente de Estoque cobre o Auxiliar. O setor e a menor peca que
+   fecha sozinha.
+
+   As regras aqui sao as MESMAS de escala-regras.js, so que escritas
+   como equacoes. Depois de gerar, a grade roda o validador de verdade
+   em cima do resultado - se os dois discordarem, quem manda e o
+   validador.
+
+   Nao mexe na tela e nao fala com o Supabase (a nao ser para baixar o
+   resolvedor): entra contexto, sai escala. E isso que permite testar
+   o modelo sem banco e sem login.
+   =================================================================== */
+
+const Gerador = (function () {
+  'use strict';
+
+  const CDN = 'https://cdn.jsdelivr.net/npm/highs@1.0.0/build/';
+
+  // Pesos do objetivo. A diaria e cara de proposito: o gerador so
+  // aceita um buraco quando nao existe gente para tapar.
+  const PESO = {
+    diaria: 1000,     // faltou alguem para a cobertura minima
+    separada: 12,     // 5x2 com as duas folgas separadas
+    troca: 4,         // trabalhou fora do turno de costume
+    domingo: 2,       // teto de domingos trabalhados (reparte entre todos)
+  };
+
+  // ---------------------------------------------------------------
+  // montagem do texto LP (formato CPLEX, que o HiGHS le)
+  // ---------------------------------------------------------------
+  function Linha() {
+    const termos = [], pares = [];
+    return {
+      add(coef, nome) {
+        if (!coef) return;
+        const m = Math.abs(coef);
+        termos.push((coef > 0 ? '+' : '-') + ' ' + (m === 1 ? '' : m + ' ') + nome);
+        pares.push([coef, nome]);
+      },
+      pares() { return pares; },
+      vazia() { return !termos.length; },
+      // quebra em varias linhas: leitor de LP nao gosta de linha gigante
+      corpo() {
+        const out = [];
+        for (let i = 0; i < termos.length; i += 8) out.push(termos.slice(i, i + 8).join(' '));
+        return out;
+      },
+    };
+  }
+
+  // ---------------------------------------------------------------
+  //  ctx = {
+  //    pessoas, turnos, cargos, cobertura, feriados,  (como no validador)
+  //    fixos,   { 'pessoaId|AAAA-MM-DD': 'M' }  tudo que ja esta decidido:
+  //             a semana importada, os meses anteriores e os dias que o
+  //             usuario ja preencheu e quer manter
+  //    inicio, fim                               janela a gerar
+  //  }
+  // ---------------------------------------------------------------
+  function montar(ctx, setorId) {
+    const R = Regras;
+    const turnoPor = {};
+    (ctx.turnos || []).forEach(t => { turnoPor[t.codigo] = t; });
+    const trabalhaveis = (ctx.turnos || []).filter(t => t.trabalha);
+
+    const cargos = (ctx.cargos || []).filter(c => c.setor_id === setorId);
+    const idsCargo = new Set(cargos.map(c => c.id));
+    const cargoPor = {};
+    cargos.forEach(c => { cargoPor[c.id] = c; });
+
+    const pessoas = (ctx.pessoas || [])
+      .filter(p => idsCargo.has(p.cargo_id))
+      .filter(p => p.status !== 'desligado' && p.tipo_contrato !== 'diarista');
+
+    const datas = R.listaDeDatas(ctx.inicio, ctx.fim);
+    const diaIdx = {};
+    datas.forEach((iso, d) => { diaIdx[iso] = d; });
+
+    const fixo = (pid, iso) => {
+      const k = pid + '|' + iso;
+      return (ctx.fixos && k in ctx.fixos) ? ctx.fixos[k] : null;
+    };
+    const trabalhaFixo = (pid, iso) => {
+      const t = turnoPor[fixo(pid, iso)];
+      return !!(t && t.trabalha);
+    };
+
+    // ---- turnos que cada pessoa pode receber (espelha a regra 10) ----
+    function turnosDe(p) {
+      const escala = p.tipo_escala || '5x2';
+      let lista = trabalhaveis;
+      if (p.turno_fixo) {
+        lista = lista.filter(t => t.codigo === p.turno_fixo);
+      } else {
+        const perm = p.turnos_permitidos;
+        lista = lista.filter(t => {
+          if (perm && perm.length) return perm.includes(t.codigo);
+          if (t.especial) return false;                 // C, D, L: so quem foi nomeada
+          return !t.tipo_escala || t.tipo_escala === escala;
+        });
+      }
+      if (p.hora_limite) {
+        const lim = R.hhmmEmMin(p.hora_limite);
+        lista = lista.filter(t => {
+          const f = R.fimMin(t);
+          if (f === null) return true;
+          return f <= (lim <= R.hhmmEmMin(t.hora_inicio) ? lim + 1440 : lim);
+        });
+      }
+      return lista;
+    }
+
+    // ---- quem entra no modelo ----
+    const ativos = [], parados = [];
+    pessoas.forEach(p => {
+      if (p.status === 'ferias' || p.status === 'afastado') {
+        parados.push({ pessoa: p, motivo: p.status }); return;
+      }
+      const ts = turnosDe(p);
+      if (!ts.length) { parados.push({ pessoa: p, motivo: 'sem turno permitido' }); return; }
+      if (!datas.some(iso => !fixo(p.id, iso))) {
+        parados.push({ pessoa: p, motivo: 'mes ja preenchido' }); return;
+      }
+      ativos.push({ p, turnos: ts, idx: ativos.length });
+    });
+    const porIdPessoa = {};
+    ativos.forEach(a => { porIdPessoa[a.p.id] = a; });
+
+    // ---- nomes de variavel ----
+    const vx = (i, d, cod) => `x${i}_${d}_${cod}`;
+    const vw = (i, d) => `w${i}_${d}`;
+
+    const bin = new Set(), ger = new Set(), restr = [], estrut = [];
+    const obj = Linha();
+    const por = (L, fim, marca) => {
+      const corpo = L.corpo();
+      if (!corpo.length) return;                       // restricao sem variavel: ignora
+      restr.push(corpo.join('\n   ') + ' ' + fim);
+      // a mesma restricao em forma de dados, para os testes conferirem
+      // equacao por equacao contra o validador
+      const m = fim.match(/^(<=|>=|=)\s*(-?[\d.]+)$/);
+      estrut.push({ termos: L.pares(), sinal: m[1], rhs: Number(m[2]), marca: marca || '' });
+    };
+
+    // =============================================================
+    // variaveis de pessoa x dia x turno
+    // =============================================================
+    ativos.forEach(a => {
+      datas.forEach((iso, d) => {
+        if (fixo(a.p.id, iso)) return;                 // dia ja decidido
+        const L = Linha();
+        a.turnos.forEach(t => {
+          bin.add(vx(a.idx, d, t.codigo));
+          L.add(1, vx(a.idx, d, t.codigo));
+        });
+        bin.add(vw(a.idx, d));
+        L.add(-1, vw(a.idx, d));
+        por(L, '= 0', 'w');                            // w = soma dos turnos do dia
+      });
+    });
+
+    // trabalha no dia d? -> variavel ou constante
+    const trab = (a, d) => {
+      if (d < 0 || d >= datas.length) {
+        const iso = R.maisDias(datas[0], d);
+        return { tipo: 'const', valor: trabalhaFixo(a.p.id, iso) ? 1 : 0 };
+      }
+      const iso = datas[d];
+      if (fixo(a.p.id, iso)) return { tipo: 'const', valor: trabalhaFixo(a.p.id, iso) ? 1 : 0 };
+      return { tipo: 'var', nome: vw(a.idx, d) };
+    };
+    // trabalha no turno cod no dia d?
+    const trabT = (a, d, cod) => {
+      if (d < 0 || d >= datas.length) {
+        const iso = R.maisDias(datas[0], d);
+        return { tipo: 'const', valor: fixo(a.p.id, iso) === cod ? 1 : 0 };
+      }
+      const iso = datas[d];
+      if (fixo(a.p.id, iso)) return { tipo: 'const', valor: fixo(a.p.id, iso) === cod ? 1 : 0 };
+      if (!a.turnos.some(t => t.codigo === cod)) return { tipo: 'const', valor: 0 };
+      return { tipo: 'var', nome: vx(a.idx, d, cod) };
+    };
+    // poe o termo na linha; o que for constante volta como numero
+    const poe = (L, coef, termo) => {
+      if (termo.tipo === 'var') { L.add(coef, termo.nome); return 0; }
+      return coef * termo.valor;
+    };
+
+    // =============================================================
+    // regras 2 e 3: folgas da semana (domingo a sabado)
+    // =============================================================
+    const semanas = {};
+    datas.forEach((iso, d) => {
+      const dom = R.maisDias(iso, -R.diaSemana(iso));
+      (semanas[dom] = semanas[dom] || []).push(d);
+    });
+    const chavesSemana = Object.keys(semanas).sort();
+
+    ativos.forEach(a => {
+      const escala = a.p.tipo_escala || '5x2';
+      const trabAlvo = escala === '4x3' ? 4 : 5;
+      const folgas = escala === '4x3' ? 3 : 2;
+
+      chavesSemana.forEach((dom, k) => {
+        const dias = semanas[dom];
+        const inteira = dias.length === 7;
+
+        const L = Linha(); let c = 0;
+        dias.forEach(d => { c += poe(L, 1, trab(a, d)); });
+        if (L.vazia()) return;                         // semana toda fixa
+
+        if (inteira) {
+          por(L, '= ' + (trabAlvo - c), 'semana#' + a.idx);
+        } else {
+          // semana cortada pela janela: nao cobra o numero exato, so nao
+          // deixa passar do ritmo nem virar semana inteira de folga
+          por(L, '<= ' + (Math.min(trabAlvo, dias.length) - c), 'semana-parcial#' + a.idx);
+          por(L, '>= ' + (Math.max(0, dias.length - folgas) - c), 'semana-parcial#' + a.idx);
+          return;
+        }
+
+        // ---- pares de folga seguidas dentro da semana ----
+        const pares = [];
+        for (let j = 0; j < 6; j++) {
+          const t1 = trab(a, dias[j]), t2 = trab(a, dias[j + 1]);
+          if (t1.tipo === 'const' && t1.valor === 1) continue;    // ja trabalha fixo
+          if (t2.tipo === 'const' && t2.valor === 1) continue;
+          const nome = `pr${a.idx}_${k}_${j}`;
+          bin.add(nome); pares.push(nome);
+          // par <= folga(dia)   ->   par + trabalha(dia) <= 1
+          [t1, t2].forEach(t => {
+            const Lp = Linha(); Lp.add(1, nome);
+            const cc = poe(Lp, 1, t);
+            por(Lp, '<= ' + (1 - cc), 'par');
+          });
+          // par >= folga(d1)+folga(d2)-1  ->  par + trab1 + trab2 >= 1
+          const Lq = Linha(); Lq.add(1, nome); let cq = 0;
+          cq += poe(Lq, 1, t1); cq += poe(Lq, 1, t2);
+          por(Lq, '>= ' + (1 - cq), 'par');
+        }
+        if (!pares.length) return;
+
+        const Lp = Linha();
+        pares.forEach(n => Lp.add(1, n));
+        if (escala === '4x3') {
+          // exatamente um par => 2 folgas juntas + 1 separada que nao encosta
+          por(Lp, '= 1', 'folga4x3#' + a.idx);
+        } else {
+          // 5x2: tenta deixar as duas juntas; se nao der, paga a penalidade
+          const nome = `sp${a.idx}_${k}`;
+          bin.add(nome); obj.add(PESO.separada, nome);
+          Lp.add(1, nome);
+          por(Lp, '>= 1', 'folga5x2');
+        }
+      });
+    });
+
+    // =============================================================
+    // regra 4: no maximo 6 dias seguidos (pega a virada de mes)
+    // =============================================================
+    ativos.forEach(a => {
+      for (let d = -6; d + 6 < datas.length; d++) {
+        const L = Linha(); let c = 0;
+        for (let j = 0; j < 7; j++) c += poe(L, 1, trab(a, d + j));
+        if (!L.vazia()) por(L, '<= ' + (R.MAX_SEGUIDOS - c), 'seguidos#' + a.idx);
+      }
+    });
+
+    // =============================================================
+    // regra 5: pelo menos 1 domingo de folga no mes
+    // =============================================================
+    const domingos = datas.filter(iso => R.diaSemana(iso) === 0);
+    const mesInteiro = typeof R.mesesInteiros === 'function'
+      && R.mesesInteiros(ctx.inicio, ctx.fim).length > 0;
+    if (domingos.length) { ger.add('mdom'); obj.add(PESO.domingo, 'mdom'); }
+
+    ativos.forEach(a => {
+      if (!domingos.length) return;
+      const L = Linha(); let c = 0;
+      domingos.forEach(iso => { c += poe(L, 1, trab(a, diaIdx[iso])); });
+      if (L.vazia()) return;
+      if (mesInteiro) por(L, '<= ' + (domingos.length - 1 - c), 'domingo#' + a.idx);
+      // justica: ninguem trabalha mais domingos que o teto comum
+      const Lj = Linha(); let cj = 0;
+      domingos.forEach(iso => { cj += poe(Lj, 1, trab(a, diaIdx[iso])); });
+      Lj.add(-1, 'mdom');
+      por(Lj, '<= ' + (-cj), 'domingo-justo');
+    });
+
+    // =============================================================
+    // regras 6 e 7: 11h entre jornadas, 35h em volta da folga unica
+    // =============================================================
+    ativos.forEach(a => {
+      for (let d = -1; d < datas.length; d++) {
+        trabalhaveis.forEach(t1 => {
+          const fim1 = R.fimMin(t1);
+          if (fim1 === null) return;
+          const a1 = trabT(a, d, t1.codigo);
+          if (a1.tipo === 'const' && !a1.valor) return;        // nao faz esse turno nesse dia
+
+          // Uma linha por dia de saida, juntando todos os turnos de
+          // entrada proibidos: como a pessoa faz no maximo 1 turno por
+          // dia, somar os proibidos da o mesmo efeito com bem menos
+          // linhas (e o solver anda mais rapido).
+          [1, 2].forEach(salto => {
+            const d2 = d + salto;
+            if (d2 < 0 || d2 >= datas.length) return;
+
+            const L = Linha(); let c = 0, achou = false;
+            c += poe(L, 1, a1);
+            trabalhaveis.forEach(t2 => {
+              const ini2 = R.inicioMin(t2);
+              if (ini2 === null) return;
+              const descanso = salto * 1440 + ini2 - fim1;
+              if (descanso >= (salto === 1 ? R.LIMITE_11H : R.LIMITE_35H)) return;
+              const a2 = trabT(a, d2, t2.codigo);
+              if (a2.tipo === 'const' && !a2.valor) return;
+              achou = true;
+              c += poe(L, 1, a2);
+            });
+            if (!achou) return;
+            // no salto 2 so e proibido quando o dia do meio for folga
+            if (salto === 2) c += poe(L, -1, trab(a, d + 1));
+            por(L, '<= ' + (1 - c), (salto === 1 ? 'descanso11#' : 'descanso35#') + a.idx);
+          });
+        });
+      }
+    });
+
+    // =============================================================
+    // preferencia: ficar no turno de costume
+    // =============================================================
+    ativos.forEach(a => {
+      const costume = turnoDeCostume(a, ctx);
+      if (!costume) return;
+      const fora = a.turnos.filter(t => t.codigo !== costume);
+      if (!fora.length) return;
+      datas.forEach((iso, d) => {
+        if (fixo(a.p.id, iso)) return;
+        const nome = `tr${a.idx}_${d}`;
+        bin.add(nome); obj.add(PESO.troca, nome);
+        const L = Linha();
+        fora.forEach(t => L.add(1, vx(a.idx, d, t.codigo)));
+        L.add(-1, nome);
+        por(L, '<= 0', 'troca');
+      });
+    });
+
+    // =============================================================
+    // regra 8: cobertura minima, com substituto entre cargos
+    // =============================================================
+    const exigencias = (ctx.cobertura || []).filter(c => idsCargo.has(c.cargo_id));
+    const pessoasDoCargo = {};
+    pessoas.forEach(p => { (pessoasDoCargo[p.cargo_id] = pessoasDoCargo[p.cargo_id] || []).push(p); });
+
+    const aceitaDe = (c) => (cod) => {
+      const t = turnoPor[cod];
+      if (!t || !t.trabalha) return false;
+      return (c.turnos && c.turnos.length) ? c.turnos.includes(cod) : true;
+    };
+
+    // ---- passo 1: cria os emprestimos (quem cobre quem) ----
+    // emprestado[cargoDeOrigem][dia] = [{z, cod}]
+    const emprestado = {};
+    const porPessoaDia = {};            // 'idx|dia' -> [z]  (so 1 emprestimo por dia)
+    const zDaExigencia = {};            // 'ci|dia'  -> [z]
+
+    exigencias.forEach((c, ci) => {
+      if (!c.cargos_extra || !c.cargos_extra.length) return;
+      const aceita = aceitaDe(c);
+      const cods = trabalhaveis.filter(t => aceita(t.codigo)).map(t => t.codigo);
+
+      datas.forEach((iso, d) => {
+        if (R.diaSemana(iso) !== c.dia_semana) return;
+        c.cargos_extra.forEach(origem => {
+          (pessoasDoCargo[origem] || []).forEach(p => {
+            const a = porIdPessoa[p.id];
+            if (!a) return;                         // pessoa fixa o mes todo: nao empresta
+            cods.forEach(cod => {
+              const t = trabT(a, d, cod);
+              if (t.tipo !== 'var') return;
+              const z = `z${ci}_${d}_${a.idx}_${cod}`;
+              bin.add(z);
+              // z <= x : so cobre se estiver mesmo trabalhando nesse turno
+              const Lz = Linha(); Lz.add(1, z); Lz.add(-1, t.nome);
+              por(Lz, '<= 0', 'z-trabalha');
+              (zDaExigencia[ci + '|' + d] = zDaExigencia[ci + '|' + d] || []).push(z);
+              (porPessoaDia[a.idx + '|' + d] = porPessoaDia[a.idx + '|' + d] || []).push(z);
+              const ke = origem + '|' + d;
+              (emprestado[ke] = emprestado[ke] || []).push({ z, cod });
+            });
+          });
+        });
+      });
+    });
+
+    // ninguem cobre dois postos no mesmo dia
+    Object.keys(porPessoaDia).forEach(k => {
+      const L = Linha();
+      porPessoaDia[k].forEach(z => L.add(1, z));
+      if (porPessoaDia[k].length > 1) por(L, '<= 1', 'z-um-por-dia');
+    });
+
+    // ---- passo 2: a conta da cobertura, ja descontando quem saiu ----
+    const diarias = [];
+    exigencias.forEach((c, ci) => {
+      const aceita = aceitaDe(c);
+      const cods = trabalhaveis.filter(t => aceita(t.codigo)).map(t => t.codigo);
+
+      datas.forEach((iso, d) => {
+        if (R.diaSemana(iso) !== c.dia_semana) return;
+
+        const L = Linha(); let c0 = 0;
+
+        // gente do proprio cargo neste turno
+        (pessoasDoCargo[c.cargo_id] || []).forEach(p => {
+          const a = porIdPessoa[p.id];
+          if (!a) { c0 += aceita(fixo(p.id, iso)) ? 1 : 0; return; }
+          cods.forEach(cod => { c0 += poe(L, 1, trabT(a, d, cod)); });
+        });
+
+        // menos quem do meu cargo foi emprestado para outro posto hoje
+        (emprestado[c.cargo_id + '|' + d] || []).forEach(e => {
+          if (aceita(e.cod)) L.add(-1, e.z);
+        });
+
+        // mais os substitutos que vieram cobrir aqui
+        (zDaExigencia[ci + '|' + d] || []).forEach(z => L.add(1, z));
+
+        // o substituto so ocupa a vaga que o dono deixou:
+        // soma(substitutos) + soma(donos trabalhando hoje) <= minimo
+        if (c.extra_so_na_folga !== false && (zDaExigencia[ci + '|' + d] || []).length) {
+          const Lv = Linha(); let cv = 0;
+          (zDaExigencia[ci + '|' + d]).forEach(z => Lv.add(1, z));
+          (pessoasDoCargo[c.cargo_id] || []).forEach(p => {
+            const a = porIdPessoa[p.id];
+            if (!a) { cv += trabalhaFixo(p.id, iso) ? 1 : 0; return; }
+            cv += poe(Lv, 1, trab(a, d));
+          });
+          por(Lv, '<= ' + ((c.minimo || 0) - cv), 'z-so-na-folga');
+        }
+
+        const s = `s${ci}_${d}`;
+        ger.add(s); obj.add(PESO.diaria, s);
+        L.add(1, s);
+        diarias.push({
+          nome: s, data: iso, cargo_id: c.cargo_id,
+          cargo: (cargoPor[c.cargo_id] || {}).nome || '?',
+          rotulo: c.rotulo, turnos: c.turnos, minimo: c.minimo || 0,
+        });
+        por(L, '>= ' + ((c.minimo || 0) - c0), 'cobertura');
+      });
+    });
+
+    // =============================================================
+    // texto final
+    // =============================================================
+    const lp = [];
+    lp.push('Minimize');
+    const co = obj.corpo();
+    lp.push(' obj: ' + (co.length ? co.join('\n   ') : '0 zzz'));
+    lp.push('Subject To');
+    restr.forEach(r => lp.push(' ' + r));
+    lp.push('Bounds');
+    if (!co.length) lp.push(' zzz = 0');
+    ger.forEach(g => lp.push(' 0 <= ' + g + ' <= 99'));
+    if (bin.size) { lp.push('Binary'); bin.forEach(b => lp.push(' ' + b)); }
+    if (ger.size) { lp.push('General'); ger.forEach(g => lp.push(' ' + g)); }
+    lp.push('End');
+
+    return {
+      setor_id: setorId,
+      lp: lp.join('\n'),
+      ativos, parados, datas, diarias, fixo, estrut,
+      nVars: bin.size + ger.size,
+      nRestr: restr.length,
+      vx, vw,
+    };
+  }
+
+  // turno que a pessoa mais faz (para penalizar a troca)
+  function turnoDeCostume(a, ctx) {
+    if (a.p.turno_fixo) return a.p.turno_fixo;
+    const conta = {};
+    Object.keys(ctx.fixos || {}).forEach(k => {
+      const corte = k.lastIndexOf('|');
+      if (k.slice(0, corte) !== a.p.id) return;
+      const cod = ctx.fixos[k];
+      if (a.turnos.some(t => t.codigo === cod)) conta[cod] = (conta[cod] || 0) + 1;
+    });
+    const ord = Object.keys(conta).sort((x, y) => conta[y] - conta[x]);
+    if (ord.length) return ord[0];
+    return a.turnos.length === 1 ? a.turnos[0].codigo : null;
+  }
+
+  // ---------------------------------------------------------------
+  // le a solucao do HiGHS
+  // ---------------------------------------------------------------
+  function lerSolucao(sol, modelo) {
+    const col = (sol && sol.Columns) || {};
+    const val = (n) => { const c = col[n]; return c ? Math.round(c.Primal || 0) : 0; };
+
+    const dias = {}, faltas = [];
+    modelo.ativos.forEach(a => {
+      modelo.datas.forEach((iso, d) => {
+        if (modelo.fixo(a.p.id, iso)) return;        // dia ja decidido: nao mexe
+        let cod = null;
+        a.turnos.forEach(t => { if (val(modelo.vx(a.idx, d, t.codigo))) cod = t.codigo; });
+        dias[a.p.id + '|' + iso] = cod || 'F';
+      });
+    });
+    modelo.diarias.forEach(x => {
+      const n = val(x.nome);
+      if (n > 0) faltas.push(Object.assign({}, x, { faltam: n }));
+    });
+    return { dias, faltas };
+  }
+
+  // ---------------------------------------------------------------
+  // HiGHS roda num Worker: um processo a parte, para a tela nao
+  // congelar enquanto ele pensa. O codigo do Worker vai inteiro aqui
+  // dentro (nao da para ter outro arquivo .js no GitHub Pages sem
+  // complicar o deploy).
+  // ---------------------------------------------------------------
+  const FONTE_WORKER = `
+var CDN = '${CDN}';
+importScripts(CDN + 'highs.js');
+var pronto = Module({ locateFile: function (f) { return CDN + f; },
+                      print: function () {}, printErr: function () {} });
+onmessage = function (ev) {
+  var d = ev.data;
+  pronto.then(function (h) {
+    var t0 = Date.now();
+    var sol = h.solve(d.lp, {
+      time_limit: d.segundos, presolve: 'on', mip_rel_gap: d.folga,
+    });
+    var liga = {};
+    for (var n in sol.Columns) {
+      var v = Math.round(sol.Columns[n].Primal || 0);
+      if (v) liga[n] = v;
+    }
+    postMessage({ id: d.id, status: sol.Status, obj: sol.ObjectiveValue,
+                  ms: Date.now() - t0, liga: liga });
+  }).catch(function (e) {
+    postMessage({ id: d.id, erro: String(e && e.message || e) });
+  });
+};`;
+
+  let _worker = null, _seq = 0;
+  function worker() {
+    if (_worker) return _worker;
+    const url = URL.createObjectURL(new Blob([FONTE_WORKER], { type: 'text/javascript' }));
+    _worker = new Worker(url);
+    return _worker;
+  }
+  function fecharWorker() {
+    if (_worker) { _worker.terminate(); _worker = null; }
+  }
+
+  // resolve um modelo; devolve { Columns } no formato que lerSolucao espera
+  function resolver(lp, segundos, folga) {
+    return new Promise((ok, erro) => {
+      let w;
+      try { w = worker(); } catch (e) { erro(new Error('nao consegui abrir o resolvedor: ' + e.message)); return; }
+      const id = ++_seq;
+      const aoReceber = (ev) => {
+        if (!ev.data || ev.data.id !== id) return;
+        w.removeEventListener('message', aoReceber);
+        w.removeEventListener('error', aoFalhar);
+        if (ev.data.erro) { erro(new Error(ev.data.erro)); return; }
+        const Columns = {};
+        Object.keys(ev.data.liga).forEach(n => { Columns[n] = { Primal: ev.data.liga[n] }; });
+        ok({ Status: ev.data.status, ObjectiveValue: ev.data.obj, ms: ev.data.ms, Columns });
+      };
+      const aoFalhar = () => {
+        w.removeEventListener('message', aoReceber);
+        w.removeEventListener('error', aoFalhar);
+        fecharWorker();
+        erro(new Error('o resolvedor nao carregou; o site precisa de internet'));
+      };
+      w.addEventListener('message', aoReceber);
+      w.addEventListener('error', aoFalhar);
+      w.postMessage({ id, lp, segundos: segundos || 20, folga: folga == null ? 0.001 : folga });
+    });
+  }
+
+  return { montar, lerSolucao, resolver, fecharWorker, PESO };
+})();

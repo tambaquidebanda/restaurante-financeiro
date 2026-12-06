@@ -39,6 +39,7 @@
 <div id="saida"></div>
 
 <script src="escala-regras.js"></script>
+<script src="escala-gerador.js"></script>
 <script>
 // ===================================================================
 // cenario base: os turnos reais da casa e duas pessoas
@@ -277,6 +278,147 @@ casoConta('dezembro/2026 tem 4 domingos',
   Regras.mesesInteiros('2026-12-01', '2026-12-31')[0].domingos.length, 4);
 casoConta('uma semana solta nao cobra o domingo de folga do mes',
   Regras.mesesInteiros('2026-12-13', '2026-12-19').length, 0);
+
+
+// ===================================================================
+// O GERADOR FALA A MESMA LINGUA DO VALIDADOR
+//
+// O gerador escreve as regras como equacoes para o resolvedor. Se uma
+// equacao nao disser exatamente o que o validador cobra, ele monta uma
+// escala que a tela depois acusa como errada.
+//
+// Teste: sorteia centenas de escalas aleatorias e, para cada pessoa,
+// compara "o modelo proibiu?" com "o validador reclamou?". Tem que dar
+// igual sempre. Nao usa o resolvedor - so as equacoes.
+// ===================================================================
+const G5 = 'Gerador x validador (equacao por equacao)';
+(function () {
+  const INI = '2027-01-01', FIM = '2027-01-31';
+
+  const cargos = [
+    { id: 'cg1', nome: 'Aux. cozinha',  setor_id: 'st1' },
+    { id: 'cg2', nome: 'Chefe de bar',  setor_id: 'st1' },
+    { id: 'cg3', nome: 'Garcom',        setor_id: 'st2' },
+  ];
+  const gente = [];
+  for (let i = 0; i < 4; i++) gente.push({ id: 'a' + i, nome: 'Aux ' + i, cargo_id: 'cg1', tipo_escala: '5x2', status: 'ativo' });
+  gente.push({ id: 'chefe', nome: 'Chefe', cargo_id: 'cg2', tipo_escala: '5x2', turnos_permitidos: ['I'], status: 'ativo' });
+  for (let i = 0; i < 5; i++) gente.push({ id: 'g' + i, nome: 'Garcom ' + i, cargo_id: 'cg3', tipo_escala: '4x3', status: 'ativo' });
+
+  const cobertura = [];
+  for (let ds = 0; ds < 7; ds++) {
+    cobertura.push({ cargo_id: 'cg1', dia_semana: ds, rotulo: 'Manha', turnos: ['M'], minimo: 1 });
+    cobertura.push({ cargo_id: 'cg1', dia_semana: ds, rotulo: 'Noite', turnos: ['N'], minimo: 1 });
+    cobertura.push({ cargo_id: 'cg2', dia_semana: ds, rotulo: 'Intermediario', turnos: ['I'], minimo: 1,
+                     cargos_extra: ['cg1'], extra_so_na_folga: true });
+    cobertura.push({ cargo_id: 'cg3', dia_semana: ds, rotulo: 'Turma A', turnos: ['A'], minimo: 2 });
+    cobertura.push({ cargo_id: 'cg3', dia_semana: ds, rotulo: 'Turma B', turnos: ['B'], minimo: 2 });
+  }
+
+  const ctx = { pessoas: gente, turnos: TURNOS, cargos, cobertura, feriados: [],
+                fixos: {}, inicio: INI, fim: FIM };
+
+  // sorteio repetivel, para o teste dar sempre o mesmo resultado
+  let semente = 7;
+  const sorte = () => { semente = (semente * 1103515245 + 12345) % 2147483648; return semente / 2147483648; };
+
+  const GRUPOS = [
+    ['folgas da semana', [2, 3], ['semana', 'folga4x3']],
+    ['6 dias seguidos',  [4],    ['seguidos']],
+    ['domingo de folga', [5],    ['domingo']],
+    ['11h entre turnos', [6],    ['descanso11']],
+    ['35h na folga',     [7],    ['descanso35']],
+  ];
+
+  let sorteios = 0, divergencias = 0, primeira = '';
+  let viuProibido = 0, viuLiberado = 0;
+
+  ['st1', 'st2'].forEach(setorId => {
+    const m = Gerador.montar(ctx, setorId);
+    const porSemana = {};
+    m.datas.forEach((iso, d) => {
+      const dom = Regras.maisDias(iso, -Regras.diaSemana(iso));
+      (porSemana[dom] = porSemana[dom] || []).push(d);
+    });
+    const chaves = Object.keys(porSemana).sort();
+
+    for (let r = 0; r < 120; r++) {
+      sorteios++;
+      const dias = {}, val = {};
+      m.ativos.forEach(a => {
+        const costume = a.turnos[Math.floor(sorte() * a.turnos.length)];
+        m.datas.forEach((iso, d) => {
+          const folga = sorte() < (r % 2 ? 0.2 : 0.38);
+          const t = folga ? null : (sorte() < 0.7 ? costume : a.turnos[Math.floor(sorte() * a.turnos.length)]);
+          dias[a.p.id + '|' + iso] = t ? t.codigo : 'F';
+          a.turnos.forEach(tt => { val['x' + a.idx + '_' + d + '_' + tt.codigo] = (t && tt.codigo === t.codigo) ? 1 : 0; });
+          val['w' + a.idx + '_' + d] = t ? 1 : 0;
+        });
+      });
+      // as variaveis de apoio ficam determinadas pela escala sorteada
+      m.estrut.forEach(e => e.termos.forEach(par => {
+        const n = par[1];
+        if (n in val) return;
+        if (n.startsWith('pr')) {
+          const [ai, k, j] = n.slice(2).split('_').map(Number);
+          const ds = porSemana[chaves[k]];
+          val[n] = (!val['w' + ai + '_' + ds[j]] && !val['w' + ai + '_' + ds[j + 1]]) ? 1 : 0;
+        } else if (n.startsWith('sp') || n.startsWith('tr')) val[n] = 1;   // penalidades
+        else if (n[0] === 'z') val[n] = 0;                                 // nao empresta
+        else val[n] = 99;                                                  // diaria / teto de domingos
+      }));
+
+      const quebrou = {};
+      m.estrut.forEach(e => {
+        let soma = 0;
+        e.termos.forEach(par => { soma += par[0] * (val[par[1]] || 0); });
+        const ok = e.sinal === '<=' ? soma <= e.rhs + 1e-6
+                 : e.sinal === '>=' ? soma >= e.rhs - 1e-6
+                 : Math.abs(soma - e.rhs) < 1e-6;
+        if (!ok) quebrou[e.marca.split('#')[0] + '|' + (e.marca.split('#')[1] || '')] = 1;
+      });
+
+      const cargosSetor = cargos.filter(c => c.setor_id === setorId);
+      const diag = Regras.validar({
+        pessoas: gente.filter(p => m.ativos.some(a => a.p.id === p.id)),
+        turnos: TURNOS, cargos: cargosSetor,
+        cobertura: cobertura.filter(c => cargosSetor.some(g => g.id === c.cargo_id)),
+        feriados: [], dias, prefixo: {}, inicio: INI, fim: FIM,
+      });
+      const vReg = {};
+      diag.problemas.filter(p => p.nivel === 'erro')
+        .forEach(p => { vReg[p.regra + '|' + p.pessoa_id] = 1; });
+
+      m.ativos.forEach(a => GRUPOS.forEach(g => {
+        const noValidador = g[1].some(reg => vReg[reg + '|' + a.p.id]);
+        const noModelo = g[2].some(mk => quebrou[mk + '|' + a.idx]);
+        if (noValidador) viuProibido++; else viuLiberado++;
+        if (noValidador === noModelo) return;
+        divergencias++;
+        if (!primeira) primeira = `${a.p.nome} / ${g[0]}: validador=${noValidador}, modelo=${noModelo}\n  `
+          + m.datas.map(iso => dias[a.p.id + '|' + iso]).join(' ');
+      }));
+    }
+  });
+
+  resultados.push({ grupo: G5, ok: divergencias === 0,
+    titulo: `${sorteios} escalas sorteadas, nenhuma divergencia entre o modelo e o validador`,
+    detalhe: divergencias === 0
+      ? `conferidos ${viuProibido} casos em que o validador reclama e ${viuLiberado} em que ele libera; o modelo concordou com todos`
+      : `${divergencias} divergencia(s). A primeira:\n  ${primeira}` });
+
+  // o modelo nunca pode prever MENOS diaria que o validador
+  const m1 = Gerador.montar(ctx, 'st1');
+  resultados.push({ grupo: G5, ok: m1.diarias.length === 31 * 3,
+    titulo: 'um posto de cobertura por dia e por exigencia',
+    detalhe: `${m1.diarias.length} postos em 31 dias (esperado ${31 * 3})` });
+
+  const temZ = m1.estrut.some(e => e.marca === 'z-so-na-folga');
+  resultados.push({ grupo: G5, ok: temZ,
+    titulo: 'o substituto so ocupa a vaga que o dono deixou',
+    detalhe: temZ ? 'a trava do "so na folga" esta no modelo'
+                  : 'a trava do "so na folga" NAO entrou no modelo' });
+})();
 
 // ===================================================================
 // desenha

@@ -237,6 +237,7 @@ function telaGrade() {
         <button class="btn-mini" onclick="irMes(-1)">&lsaquo; mes anterior</button>
         <button class="btn-mini" onclick="irMes(1)">proximo mes &rsaquo;</button>
         ${ehAdmin && gradeVersao ? '<button class="btn-sec" onclick="abrirImportar()">Importar semana anterior</button>' : ''}
+        ${ehAdmin && gradeVersao ? '<button class="btn-pri" onclick="abrirGerador()">Gerar escala</button>' : ''}
       </div>
     </div>`;
 
@@ -607,5 +608,263 @@ async function gravarImportacao() {
 
   fecharModal();
   toast(`${bons.length} pessoa(s) importadas.`, 'ok');
+  carregarGrade();
+}
+
+// ===================================================================
+// GERADOR AUTOMATICO
+//
+// A conta pesada mora em escala-gerador.js (modelo + HiGHS num
+// Worker). Aqui e so a tela: escolher as opcoes, acompanhar setor por
+// setor, conferir o resultado e gravar.
+// ===================================================================
+
+let GERANDO = null;     // { setores:[{...}], dias:{}, parando:false }
+
+function abrirGerador() {
+  if (!ehAdmin || !gradeVersao) return;
+
+  const ini = inicioDaEscala(), fim = ultimoDia();
+  if (ini > fim) { toast('Este mes ja esta todo fechado pela escala anterior.', 'erro'); return; }
+
+  const setores = setoresDaUnidade();
+  const pessoas = equipeDaUnidade()
+    .filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista');
+  const cargosU = cargosDaUnidade();
+  const porSetor = setores.map(st => {
+    const ids = cargosU.filter(c => c.setor_id === st.id).map(c => c.id);
+    return { st, n: pessoas.filter(p => ids.includes(p.cargo_id)).length };
+  });
+  const semGente = porSetor.filter(x => !x.n).length;
+
+  // dias ja preenchidos a mao dentro da janela
+  const aMao = Object.keys(GRADE).filter(k => {
+    const iso = k.slice(k.lastIndexOf('|') + 1);
+    return iso >= ini && iso <= fim;
+  }).length;
+
+  const faixa = faixaImportada();
+
+  modal('Gerar a escala', `
+    <div class="campos">
+      <div class="campo largo">
+        <div class="sub" style="line-height:1.6">
+          Vou montar <strong>${dataBR(ini)} a ${dataBR(fim)}</strong>, um setor por vez,
+          respeitando as mesmas regras que o validador cobra: folgas da semana,
+          no maximo 6 dias seguidos, 11h entre turnos, 35h em volta da folga unica,
+          domingo de folga no mes e os turnos permitidos de cada pessoa.
+          ${faixa ? `Os dias de ${dataBR(faixa.de)} a ${dataBR(faixa.ate)} vieram da
+            escala anterior e nao sao tocados.` : ''}
+          Onde nao houver gente suficiente, <strong>a falta vira diaria</strong> em vez de erro.
+        </div>
+      </div>
+
+      ${aMao ? `<div class="campo largo">
+        <label>Os ${aMao} dia(s) que voce ja preencheu a mao</label>
+        <select id="g-manuais">
+          <option value="manter">Manter como estao (o gerador trabalha em volta)</option>
+          <option value="refazer">Refazer tudo</option>
+        </select>
+      </div>` : ''}
+
+      <div class="campo">
+        <label>Tempo maximo por setor</label>
+        <select id="g-tempo">
+          <option value="10">10 segundos (rapido)</option>
+          <option value="30" selected>30 segundos</option>
+          <option value="90">90 segundos (melhor resultado)</option>
+        </select>
+        <div class="sub">Se o tempo acabar, fico com a melhor escala que achei ate ali.</div>
+      </div>
+
+      <div class="campo">
+        <label>Setores</label>
+        <div class="sub">${porSetor.filter(x => x.n).map(x =>
+          `${esc(x.st.nome)} (${x.n})`).join(' &middot; ') || 'nenhum'}
+          ${semGente ? `<br>${semGente} setor(es) sem ninguem cadastrado ficam de fora.` : ''}</div>
+      </div>
+
+      <div class="campo largo" id="g-andamento"></div>
+    </div>
+  `, `
+    <button class="btn-sec" onclick="fecharGerador()">Cancelar</button>
+    <button class="btn-pri" id="g-ok" onclick="rodarGerador()">Gerar</button>
+  `);
+}
+
+function fecharGerador() {
+  if (GERANDO) GERANDO.parando = true;
+  Gerador.fecharWorker();
+  GERANDO = null;
+  fecharModal();
+}
+
+function contextoGerador(manuais) {
+  const ini = inicioDaEscala(), fim = ultimoDia();
+  // tudo que o gerador NAO pode mexer
+  const fixos = Object.assign({}, PREFIXO, IMPORTADOS);
+  if (manuais !== 'refazer') {
+    Object.keys(GRADE).forEach(k => {
+      const iso = k.slice(k.lastIndexOf('|') + 1);
+      if (iso >= ini && iso <= fim) fixos[k] = GRADE[k];
+    });
+  }
+  const cargosU = cargosDaUnidade();
+  return {
+    pessoas: equipeDaUnidade(),
+    turnos: TURNOS.filter(t => t.unidade_id === unidadeAtual),
+    cargos: cargosU,
+    cobertura: COBERTURA.filter(c => cargosU.some(g => g.id === c.cargo_id)),
+    feriados: FERIADOS.filter(f => f.unidade_id === unidadeAtual),
+    fixos, inicio: ini, fim,
+  };
+}
+
+async function rodarGerador() {
+  const btn = document.getElementById('g-ok');
+  const alvo = document.getElementById('g-andamento');
+  const manuais = (document.getElementById('g-manuais') || {}).value || 'manter';
+  const segundos = Number((document.getElementById('g-tempo') || {}).value || 30);
+  btn.disabled = true;
+  btn.textContent = 'Gerando...';
+
+  const ctx = contextoGerador(manuais);
+  const setores = setoresDaUnidade();
+  GERANDO = { setores: [], dias: {}, parando: false, ctx };
+
+  const pintarAndamento = () => {
+    if (!GERANDO || !alvo) return;
+    alvo.innerHTML = `<label>Andamento</label>
+      <div class="tbox" style="max-height:260px"><table>
+        <thead><tr><th>Setor</th><th class="num">Pessoas</th><th>Resultado</th>
+          <th class="num">Diarias</th><th class="num">Tempo</th></tr></thead>
+        <tbody>${GERANDO.setores.map(x => `<tr>
+          <td>${esc(x.nome)}</td>
+          <td class="num">${x.pessoas}</td>
+          <td>${x.erro ? `<span style="color:var(--erro)">${esc(x.erro)}</span>`
+               : x.estado === 'rodando' ? 'pensando...' : esc(x.estado)}</td>
+          <td class="num">${x.diarias == null ? '' : x.diarias}</td>
+          <td class="num">${x.ms == null ? '' : (x.ms / 1000).toFixed(1) + 's'}</td>
+        </tr>`).join('')}</tbody></table></div>`;
+  };
+
+  for (const st of setores) {
+    if (!GERANDO || GERANDO.parando) return;
+    let modelo;
+    try {
+      modelo = Gerador.montar(ctx, st.id);
+    } catch (e) {
+      GERANDO.setores.push({ nome: st.nome, pessoas: 0, erro: 'nao montou: ' + e.message });
+      pintarAndamento(); continue;
+    }
+    if (!modelo.ativos.length) continue;          // setor sem ninguem: nada a fazer
+
+    const linha = { nome: st.nome, pessoas: modelo.ativos.length, estado: 'rodando' };
+    GERANDO.setores.push(linha);
+    pintarAndamento();
+    await new Promise(r => setTimeout(r, 30));    // deixa a tela desenhar
+
+    try {
+      const sol = await Gerador.resolver(modelo.lp, segundos);
+      if (!GERANDO || GERANDO.parando) return;
+      const achou = /optimal|feasible|time limit/i.test(sol.Status || '')
+                 && Object.keys(sol.Columns).length;
+      if (!achou) {
+        linha.estado = 'nao fechou';
+        linha.erro = motivoSemSolucao(sol.Status, modelo);
+      } else {
+        const r = Gerador.lerSolucao(sol, modelo);
+        Object.assign(GERANDO.dias, r.dias);
+        linha.estado = /optimal/i.test(sol.Status) ? 'pronto' : 'pronto (no limite do tempo)';
+        linha.diarias = r.faltas.reduce((a, x) => a + x.faltam, 0);
+      }
+      linha.ms = sol.ms;
+    } catch (e) {
+      linha.estado = 'falhou';
+      linha.erro = e.message;
+    }
+    pintarAndamento();
+  }
+
+  Gerador.fecharWorker();
+  if (!GERANDO || GERANDO.parando) return;
+
+  // valida o resultado com o validador de verdade, antes de gravar
+  const previa = Object.assign({}, GRADE, GERANDO.dias);
+  const diag = Regras.validar({
+    pessoas: ctx.pessoas, turnos: ctx.turnos, cargos: ctx.cargos,
+    cobertura: ctx.cobertura, feriados: ctx.feriados,
+    dias: previa, prefixo: PREFIXO,
+    inicio: ctx.inicio, fim: ctx.fim,
+  });
+  const erros = diag.problemas.filter(p => p.nivel === 'erro');
+  const totDiarias = diag.diarias.reduce((a, x) => a + x.faltam, 0);
+  const n = Object.keys(GERANDO.dias).length;
+
+  alvo.innerHTML += `
+    <div class="vazio ${erros.length ? 'aviso' : ''}" style="text-align:left;margin-top:10px">
+      <strong>${n} dia(s) montados.</strong><br>
+      Conferi com o validador: <strong>${erros.length} erro(s)</strong>,
+      ${diag.problemas.length - erros.length} aviso(s) e
+      <strong>${totDiarias} diaria(s)</strong> no mes.
+      ${erros.length ? `<br><br>${erros.slice(0, 6).map(p =>
+        `&bull; ${esc(p.pessoa || '')}: ${esc(p.texto)}`).join('<br>')}
+        ${erros.length > 6 ? `<br>&bull; e mais ${erros.length - 6}.` : ''}` : ''}
+    </div>`;
+
+  btn.textContent = n ? 'Aplicar na grade' : 'Nada para aplicar';
+  btn.disabled = !n;
+  btn.setAttribute('onclick', 'gravarGerado()');
+}
+
+// quando o solver diz que nao existe escala possivel, tenta explicar
+function motivoSemSolucao(status, modelo) {
+  if (/infeasible/i.test(status || '')) {
+    const n = modelo.ativos.length;
+    const porCargo = {};
+    modelo.ativos.forEach(a => { porCargo[a.p.cargo_id] = (porCargo[a.p.cargo_id] || 0) + 1; });
+    const apertado = modelo.diarias.filter(x => (porCargo[x.cargo_id] || 0) < x.minimo + 1);
+    if (apertado.length) {
+      const c = apertado[0];
+      return `nao fecha: ${c.cargo} pede ${c.minimo} por dia e so tem `
+           + `${porCargo[c.cargo_id] || 0} pessoa(s) - sem folga nenhuma nao da`;
+    }
+    return `nao existe escala possivel com ${n} pessoa(s) e as regras de folga `
+         + '(alguem com turno fixo ou lista de turnos curta demais?)';
+  }
+  return 'o resolvedor parou: ' + (status || 'sem resposta');
+}
+
+async function gravarGerado() {
+  if (!GERANDO || !gradeVersao) return;
+  if (!(await garantirSessao())) return;
+  const btn = document.getElementById('g-ok');
+  btn.disabled = true; btn.textContent = 'Gravando...';
+
+  const agora = new Date().toISOString();
+  const linhas = Object.keys(GERANDO.dias).map(k => ({
+    versao_id: gradeVersao.id,
+    funcionario_id: k.slice(0, k.lastIndexOf('|')),
+    data: k.slice(k.lastIndexOf('|') + 1),
+    codigo: GERANDO.dias[k],
+    origem: 'gerador',
+    atualizado_em: agora,
+  }));
+
+  // em lotes, para nao estourar o limite da requisicao
+  for (let i = 0; i < linhas.length; i += 400) {
+    const { error } = await sb.from('escala_dias')
+      .upsert(linhas.slice(i, i + 400), { onConflict: 'versao_id,funcionario_id,data' });
+    if (error) {
+      toast('Nao gravou: ' + error.message, 'erro');
+      btn.disabled = false; btn.textContent = 'Aplicar na grade';
+      return;
+    }
+  }
+
+  const n = linhas.length;
+  GERANDO = null;
+  fecharModal();
+  toast(`${n} dia(s) gravados.`, 'ok');
   carregarGrade();
 }
