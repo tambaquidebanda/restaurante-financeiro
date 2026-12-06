@@ -660,11 +660,14 @@ function abrirGerador() {
       </div>
 
       ${aMao ? `<div class="campo largo">
-        <label>Os ${aMao} dia(s) ja preenchidos de ${dataBR(ini)} a ${dataBR(fim)}</label>
+        <label>O que ja esta preenchido de ${dataBR(ini)} a ${dataBR(fim)}</label>
         <select id="g-manuais">
-          <option value="manter">Manter como estao (o gerador trabalha em volta)</option>
+          <option value="manter">Manter como esta (so preencho o que estiver vazio)</option>
           <option value="refazer">Refazer (nos setores que eu marcar abaixo)</option>
         </select>
+        <div class="sub">Ja ha ${aMao} quadradinho(s) preenchido(s) nesse periodo
+          (cada pessoa x cada dia conta um). Se tudo ja estiver preenchido e voce
+          escolher <em>Manter</em>, nao sobra nada para eu gerar.</div>
       </div>` : ''}
 
       <div class="campo">
@@ -824,7 +827,9 @@ async function rodarGerador() {
 
   alvo.innerHTML += `
     <div class="vazio ${erros.length ? 'aviso' : ''}" style="text-align:left;margin-top:10px">
-      <strong>${n} dia(s) montados.</strong><br>
+      <strong>${n} quadradinho(s) montado(s).</strong><br>
+      ${!n ? `Os setores que voce marcou ja estao preenchidos de ponta a ponta.
+        Para refazer, volte e troque <em>Manter como esta</em> por <em>Refazer</em>.<br>` : ''}
       Conferi com o validador: <strong>${erros.length} erro(s)</strong>,
       ${diag.problemas.length - erros.length} aviso(s) e
       <strong>${totDiarias} diaria(s)</strong> no mes.
@@ -886,6 +891,6 @@ async function gravarGerado() {
   const n = linhas.length;
   GERANDO = null;
   fecharModal();
-  toast(`${n} dia(s) gravados.`, 'ok');
+  toast(`${n} quadradinho(s) gravado(s).`, 'ok');
   carregarGrade();
 }
