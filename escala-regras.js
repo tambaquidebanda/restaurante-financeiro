@@ -148,6 +148,13 @@ const Regras = (function () {
           avisar(10, 'erro', p, iso,
             `${dataBR(iso)}: ${cod} nao esta na lista de turnos dela.`);
         }
+        // sem lista escolhida a mao, o turno do cadastro e o dela.
+        // Fica como aviso: da para por outro turno de proposito num dia.
+        if (!p.turno_fixo && !(lista && lista.length) && p.turno_padrao
+            && !t.especial && cod !== p.turno_padrao) {
+          avisar(10, 'aviso', p, iso,
+            `${dataBR(iso)}: o turno dela no cadastro e ${p.turno_padrao} e recebeu ${cod}.`);
+        }
         if (t.especial && !(lista && lista.includes(cod))) {
           avisar(10, 'erro', p, iso,
             `${dataBR(iso)}: ${cod} (${t.nome}) e de pessoa nomeada, e ela nao esta na lista.`);

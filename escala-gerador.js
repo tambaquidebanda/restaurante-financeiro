@@ -105,11 +105,23 @@ const Gerador = (function () {
         lista = lista.filter(t => t.codigo === p.turno_fixo);
       } else {
         const perm = p.turnos_permitidos;
+        const antes = lista;
         lista = lista.filter(t => {
           if (perm && perm.length) return perm.includes(t.codigo);
           if (t.especial) return false;                 // C, D, L: so quem foi nomeada
-          return !t.tipo_escala || t.tipo_escala === escala;
+          if (t.tipo_escala && t.tipo_escala !== escala) return false;
+          // Sem uma lista escolhida a mao, vale o turno do cadastro dela.
+          // Ninguem e empurrado para um horario que nao e o seu: o que
+          // faltar para fechar a cobertura vira diaria.
+          if (p.turno_padrao) return t.codigo === p.turno_padrao;
+          return true;
         });
+        // se o turno do cadastro nao existe mais, nao deixa a pessoa
+        // sem nenhum turno possivel
+        if (!lista.length && !(perm && perm.length)) {
+          lista = antes.filter(t => !t.especial
+            && (!t.tipo_escala || t.tipo_escala === escala));
+        }
       }
       if (p.hora_limite) {
         const lim = R.hhmmEmMin(p.hora_limite);
