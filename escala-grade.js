@@ -236,6 +236,11 @@ function telaGrade() {
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <button class="btn-mini" onclick="irMes(-1)">&lsaquo; mes anterior</button>
         <button class="btn-mini" onclick="irMes(1)">proximo mes &rsaquo;</button>
+        <span class="chaveiro vistas">
+          <button class="${vistaGrade === 'mes' ? 'on' : ''}" onclick="trocarVista('mes')">Mes</button>
+          <button class="${vistaGrade === 'semana' ? 'on' : ''}" onclick="trocarVista('semana')">Semana</button>
+          <button class="${vistaGrade === 'dia' ? 'on' : ''}" onclick="trocarVista('dia')">Por dia</button>
+        </span>
         ${gradeVersao ? '<button class="btn-sec" onclick="abrirMural()">Imprimir / mural</button>' : ''}
         ${ehAdmin && gradeVersao ? '<button class="btn-sec" onclick="abrirImportar()">Importar semana anterior</button>' : ''}
         ${ehAdmin && gradeVersao ? '<button class="btn-pri" onclick="abrirGerador()">Gerar escala</button>' : ''}
@@ -350,14 +355,14 @@ function telaGrade() {
       <div class="bloco ${emBranco ? 'alerta' : ''}"><div class="n">${emBranco}</div><div class="r">dias em branco</div></div>
     </div>
 
-    ${ehAdmin ? `<div class="filtros">
-      <span class="sub">Pincel:</span>
-      <button class="btn-pinc ${pincel === null ? 'on' : ''}" onclick="trocarPincel(null)">escolher</button>
+    ${ehAdmin && vistaGrade !== 'dia' ? `<div class="filtros">
+      <span class="sub"><strong>O que o clique faz:</strong></span>
+      <button class="btn-pinc ${pincel === null ? 'on' : ''}" onclick="trocarPincel(null)">abre as opcoes</button>
       ${pinceis}
       <button class="btn-pinc ${pincel === 'apagar' ? 'on' : ''}" onclick="trocarPincel('apagar')">apagar</button>
-      <span class="sub">${pincel === null ? 'clique na celula para abrir as opcoes do dia'
-        : pincel === 'apagar' ? 'clicando, a celula fica em branco'
-        : `clicando, a celula vira <strong>${esc(pincel)}</strong>`}</span>
+      <span class="sub">${pincel === null ? 'clicar num dia abre a janela com os turnos daquela pessoa'
+        : pincel === 'apagar' ? 'clicar num dia deixa ele em branco'
+        : `clicar num dia ja marca <strong>${esc(pincel)}</strong>, sem abrir janela`}</span>
     </div>` : ''}
 
     ${(() => {
@@ -367,10 +372,12 @@ function telaGrade() {
         Os dias de ${dataBR(fx.de)} a ${dataBR(fx.ate)} vieram da escala anterior: ficam em cinza,
         nao se editam e servem so para as regras de dias seguidos e de descanso valerem na virada.</div>`;
     })()}
-    <div class="tbox grade"><table>
-      <thead><tr><th class="nome-fixo">&nbsp;</th>${thDias}</tr></thead>
-      <tbody>${corpo}</tbody>
-    </table></div>
+    ${vistaGrade === 'semana' ? vistaSemana(d)
+      : vistaGrade === 'dia' ? vistaPorDia(d)
+      : `<div class="tbox grade"><table>
+          <thead><tr><th class="nome-fixo">&nbsp;</th>${thDias}</tr></thead>
+          <tbody>${corpo}</tbody>
+        </table></div>`}
 
     <div class="chaveiro" style="margin-top:4px">
       <button class="${painel === 'problemas' ? 'on' : ''}" onclick="painel='problemas';pintar()">Problemas (${d.erros.length})</button>

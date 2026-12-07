@@ -137,6 +137,93 @@
     .campo input, .campo select, .campo textarea { min-height: 44px; padding: 8px 12px; border: 1px solid var(--borda2); border-radius: 10px; font-size: 16px; background: #fff; width: 100%; }
     .campo textarea { min-height: 70px; resize: vertical; }
     .campo.largo { grid-column: 1 / -1; }
+    /* ===== vistas: semana e por dia ===== */
+    .vs-barra { display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+      margin: 10px 0 8px; }
+
+    table.vsem { border-collapse: separate; border-spacing: 4px; }
+    .vsem th.vs-pessoa { width: 190px; min-width: 190px; text-align: left;
+      vertical-align: middle; text-transform: none; letter-spacing: 0;
+      white-space: normal; color: var(--tinta); border-bottom: 0;
+      position: sticky; left: 0; top: auto; z-index: 2;
+      background: var(--card); padding: 6px 8px; }
+    .vsem thead th.vs-pessoa { z-index: 4; top: 0; }
+    .vsem th.vs-pessoa.ruim { box-shadow: inset 3px 0 0 var(--erro); }
+    .vs-n { font: 700 14px 'Source Sans 3', sans-serif; color: var(--tinta); }
+    .vs-f { font: 400 12px 'Source Sans 3', sans-serif; color: var(--tinta3);
+      text-transform: none; letter-spacing: 0; }
+    .vsem th.vs-dia { text-align: center; text-transform: none; letter-spacing: 0;
+      padding: 4px; border-bottom: 0; color: var(--tinta); }
+    .vsem th.vs-dia .nd { font-size: 17px; font-weight: 800; }
+    .vsem th.vs-dia .ds { font-size: 12px; color: var(--tinta3); text-transform: uppercase; }
+    .vsem th.vs-dia .fn { font-size: 10px; color: var(--av-txt); white-space: normal; }
+    .vsem th.vs-dia.fer { background: var(--av-bg); }
+    .vsem td.vs-cel { text-align: center; border-radius: 10px; padding: 7px 4px;
+      background: #f4f6f5; border: 1px solid transparent; cursor: pointer;
+      min-width: 96px; line-height: 1.25; vertical-align: middle; }
+    .vsem td.vs-cel.vazia { background: #fff; border: 1px dashed var(--borda2); }
+    .vsem td.vs-cel.fixo { opacity: .65; cursor: default; }
+    .vsem td.vs-cel.ruim { outline: 2px solid var(--erro); outline-offset: 1px; }
+    .vs-cod { display: block; font-weight: 800; font-size: 15px; }
+    .vs-nome { display: block; font-size: 12px; color: var(--tinta2); }
+    .vs-h { display: block; font-size: 12px; font-weight: 600; color: var(--tinta2);
+      font-variant-numeric: tabular-nums; }
+    .vs-vazia { font-size: 11px; color: var(--tinta3); }
+    .vsem tr.vs-setor th { background: var(--tinta); color: #fff; border-radius: 8px;
+      padding: 5px 10px; font-size: 12px; letter-spacing: .06em;
+      position: static; border-bottom: 0; }
+
+    .vd-cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px;
+      margin: 10px 0 16px; }
+    .vd-cal.cabs { margin: 10px 0 4px; }
+    .vd-cds { text-align: center; font-size: 11px; font-weight: 700;
+      letter-spacing: .06em; text-transform: uppercase; color: var(--tinta3); }
+    .vd-dia { border: 1px solid var(--borda2); border-radius: 10px; padding: 6px 8px;
+      cursor: pointer; background: var(--card); }
+    .vd-dia.on { border-color: var(--teal); box-shadow: inset 0 0 0 2px var(--teal); }
+    .vd-dia.fer { background: var(--av-bg); }
+    .vd-dia.fixo { opacity: .6; }
+    .vd-dia.alvo { border-color: var(--teal); background: var(--teal-bg); }
+    .vd-topo { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
+    .vd-n { font-size: 17px; font-weight: 800; }
+    .vd-ds { font-size: 11px; color: var(--tinta3); text-transform: uppercase; }
+    .vd-barra { height: 4px; background: var(--borda); border-radius: 3px; margin: 5px 0 3px; }
+    .vd-barra span { display: block; height: 100%; background: var(--teal); border-radius: 3px; }
+    .vd-qtd { font-size: 11px; color: var(--tinta2); }
+    .vd-fer { font-size: 10px; color: var(--av-txt); }
+
+    .vd-setor { margin-bottom: 16px; }
+    .vd-setor h3 { font: 800 15px Archivo, 'Source Sans 3', sans-serif; margin: 0 0 8px;
+      padding-bottom: 4px; border-bottom: 2px solid var(--borda); }
+    .vd-cargo { margin: 0 0 12px; }
+    .vd-cab { display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+      font-size: 14px; margin-bottom: 5px; }
+    .vd-tag { font-size: 11px; background: var(--borda); border-radius: 20px;
+      padding: 2px 9px; color: var(--tinta2); }
+    .vd-tag.falta { background: var(--erro-bg); color: var(--erro); font-weight: 700; }
+    .vd-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .vd-chip { display: inline-flex; align-items: center; gap: 6px; background: var(--card);
+      border: 1px solid var(--borda2); border-left: 4px solid var(--c, var(--borda2));
+      border-radius: 8px; padding: 3px 6px 3px 8px; font-size: 14px; cursor: grab; }
+    .vd-chip:active { cursor: grabbing; }
+    .vd-sig { font-size: 11px; font-weight: 700; color: #fff; border-radius: 5px;
+      padding: 1px 5px; }
+    .vd-cnome { font-weight: 600; cursor: pointer; }
+    .vd-hora { font-size: 11px; color: var(--tinta3); font-variant-numeric: tabular-nums; }
+    .vd-x { border: 0; background: none; color: var(--tinta3); font-size: 17px;
+      line-height: 1; padding: 0 2px; }
+    .vd-x:hover { color: var(--erro); }
+    .vd-add { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+      gap: 6px; }
+    .vd-add .btn-sec { display: flex; flex-direction: column; align-items: flex-start;
+      gap: 2px; min-height: 48px; padding: 6px 10px; text-align: left; }
+    .vd-add .btn-sec .sub { font-size: 12px; }
+
+    @media (max-width: 760px) {
+      .vd-cal { grid-template-columns: repeat(4, 1fr); }
+      .vsem th.vs-pessoa { width: 130px; min-width: 130px; position: static; }
+    }
+
     /* ===== Etapa 3: mural / folha do mes ===== */
     #mural { position: fixed; inset: 0; z-index: 90; background: var(--fundo, #eef1ef);
              overflow: auto; }
@@ -329,7 +416,8 @@
 <script>
   (function () {
     var v = 'v=' + Date.now();
-    ['escala-regras', 'escala-gerador', 'escala', 'escala-grade', 'escala-saidas'].forEach(function (n) {
+    ['escala-regras', 'escala-gerador', 'escala', 'escala-grade', 'escala-saidas',
+     'escala-vistas'].forEach(function (n) {
       document.write('<scr' + 'ipt src="' + n + '.js?' + v + '"><\/scr' + 'ipt>');
     });
   })();
