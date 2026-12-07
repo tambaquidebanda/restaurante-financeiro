@@ -507,7 +507,10 @@ function abrirPessoa(id) {
               ${esc(t.nome)}${t.especial ? ' <strong>(de pessoa nomeada)</strong>' : ''}</span>
           </label>`).join('')}
         </div>
-        <div class="sub" style="margin-top:4px">Nenhum marcado = todos os turnos normais da escala dela.
+        <div class="sub" style="margin-top:4px">Nenhum marcado = so o <strong>turno padrao</strong>
+          dela, ali em cima. Marque aqui quando ela puder fazer mais de um horario
+          (a aux. de cozinha que cobre a chefe no Intermediario, por exemplo) -
+          e entao marque tambem o horario normal dela, senao ele sai da lista.
           Os turnos <strong>de pessoa nomeada</strong> (C, D, L) so saem para quem estiver marcado
           aqui: marque a aux. de cozinha que cobre a chefe (C), a cozinheira folguista do
           delivery (D) e os despachantes do delivery que cobrem a loja (L).</div>
