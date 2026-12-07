@@ -366,7 +366,10 @@ const Gerador = (function () {
       const L = Linha(); let c = 0;
       domingos.forEach(iso => { c += poe(L, 1, trab(a, diaIdx[iso])); });
       if (L.vazia()) return;
-      if (mesInteiro) por(L, '<= ' + (domingos.length - 1 - c), 'domingo#' + a.idx);
+      // folga presa em dias que nao incluem domingo: a regra 5 nao cabe
+      const podeDom = typeof R.podeFolgarDomingo === 'function'
+        ? R.podeFolgarDomingo(a.p) : true;
+      if (mesInteiro && podeDom) por(L, '<= ' + (domingos.length - 1 - c), 'domingo#' + a.idx);
       // justica: ninguem trabalha mais domingos que o teto comum
       const Lj = Linha(); let cj = 0;
       domingos.forEach(iso => { cj += poe(Lj, 1, trab(a, diaIdx[iso])); });
@@ -643,6 +646,7 @@ const Gerador = (function () {
     const emprestado = {};
     const porPessoaDia = {};            // 'idx|dia' -> [z]  (so 1 emprestimo por dia)
     const zDaExigencia = {};            // 'ci|dia'  -> [z]
+    const qObriga = {};                 // 'idx|dia' -> [q]  (cobertura lancada a mao)
 
     // item 10: 'pessoaId|iso' -> turno pedido (ou null) para cada cargo
     // que ela cobre naquele dia. Uma cobertura e um emprestimo com nome
@@ -684,6 +688,7 @@ const Gerador = (function () {
             por(Lz, '<= 0', 'q-trabalha');
             (zDaExigencia[ci + '|' + d] = zDaExigencia[ci + '|' + d] || []).push(z);
             (porPessoaDia[a.idx + '|' + d] = porPessoaDia[a.idx + '|' + d] || []).push(z);
+            (qObriga[a.idx + '|' + d] = qObriga[a.idx + '|' + d] || []).push(z);
             const ke = a.p.cargo_id + '|' + d;
             (emprestado[ke] = emprestado[ke] || []).push({ z, cod });
           });
@@ -720,6 +725,22 @@ const Gerador = (function () {
           });
         });
       });
+    });
+
+    // Cobertura lancada a mao nao e opcao, e decisao: no dia em que ela
+    // esta cobrindo, se trabalha ela esta no posto que voce escolheu, e
+    // nao no cargo dela. soma(q) = trabalha. Se folgar, nada acontece.
+    Object.keys(qObriga).forEach(k => {
+      const idx = Number(k.split('|')[0]);
+      const d = Number(k.split('|')[1]);
+      const a = ativos[idx];
+      if (!a) return;
+      const t = trab(a, d);
+      if (t.tipo !== 'var') return;             // dia fixo: nada a decidir
+      const L = Linha();
+      qObriga[k].forEach(z => L.add(1, z));
+      L.add(-1, t.nome);
+      por(L, '= 0', 'cobertura-manual#' + idx);
     });
 
     // ninguem cobre dois postos no mesmo dia

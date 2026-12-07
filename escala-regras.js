@@ -105,6 +105,20 @@ const Regras = (function () {
   // semana, entao cabe um a mais.
   const tetoDomingos = (p) => ((p && p.tipo_escala) === '4x3' ? 2 : 1);
 
+  // A lista de dias de folga permitidos so vale quando cabe as folgas da
+  // semana (2 na 5x2, 3 na 4x3); mais curta que isso, o gerador a ignora.
+  function folgaFixaVale(p) {
+    const dp = p && p.dias_folga_permitidos;
+    if (!dp || !dp.length) return false;
+    return new Set(dp).size >= ((p.tipo_escala === '4x3') ? 3 : 2);
+  }
+  // Quem tem folga presa em dias que nao incluem domingo nunca pode
+  // folgar domingo: a regra 5 nao se cobra dela.
+  function podeFolgarDomingo(p) {
+    if (!folgaFixaVale(p)) return true;
+    return p.dias_folga_permitidos.indexOf(0) >= 0;
+  }
+
   // Todo domingo do mes civil de `iso`, ele incluido.
   function domingosDoMes(iso) {
     const [a, m] = iso.split('-').map(Number);
@@ -353,6 +367,7 @@ const Regras = (function () {
       // So cobra de mes CIVIL inteiro dentro do periodo. Numa janela de
       // uma semana a regra nao faz sentido e daria erro falso.
       mesesInteiros(ctx.inicio, ctx.fim).forEach(({ rotulo, domingos }) => {
+        if (!podeFolgarDomingo(p)) return;                         // folga presa fora do domingo
         if (!domingos.every(iso => codigoEm(p.id, iso))) return;   // mes incompleto
         const folgou = domingos.some(iso => !trabalhaEm(p.id, iso));
         if (!folgou) {
@@ -626,6 +641,7 @@ const Regras = (function () {
     NOMES_DIA, LIMITE_11H, LIMITE_35H, MAX_SEGUIDOS,
     CONCEDIDAS, ehConcedida,
     FOLGAS, ehFolga, tetoDomingos, domingosDoMes, mesesTocados,
+    folgaFixaVale, podeFolgarDomingo,
     afastadoEm, foraDoPeriodoTodo,
   };
 })();
