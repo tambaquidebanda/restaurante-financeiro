@@ -1,34 +1,29 @@
 // ===================================================================
 // ESCALA - VISTAS DA GRADE
 // -------------------------------------------------------------------
-// A mesma escala de tres jeitos:
+// A mesma escala, sempre uma semana por vez:
 //
-//   mes    - a grade densa de sempre (fica em escala-grade.js)
-//   semana - 7 colunas, com o nome do turno e o horario escritos
-//   dia    - calendario do mes com quantos trabalham, e embaixo a
-//            lista de quem trabalha no dia escolhido, por setor e
-//            turno, com arrastar para mudar de dia
+//   semana - uma linha por pessoa, 7 colunas, com o nome do turno e
+//            o horario escritos em cada dia
+//   nomes  - por setor: cada coluna e um dia, e dentro dela vem a
+//            lista de quem trabalha, separada por turno
+//   grade  - a grade apertada de siglas, com os contadores de
+//            cobertura por cargo e por dia (fica em escala-grade.js)
 //
+// Em todas elas, quem entra cedo fica perto de quem entra cedo.
 // Editar e sempre o mesmo caminho das funcoes de escala-grade.js
 // (porCodigo / abrirDia), para nao existirem duas formas de gravar.
 // ===================================================================
 
-let vistaGrade = 'mes';      // 'mes' | 'semana' | 'dia'
+let vistaGrade = 'semana';   // 'semana' | 'nomes' | 'grade'
 let semanaVista = null;      // domingo da semana mostrada
-let diaVista = null;         // dia escolhido na vista por dia
 
-// --- garante que semana e dia escolhidos estao dentro do mes ------
+// --- garante que a semana escolhida esta dentro do mes ------------
 function ajustarVista() {
   const doms = semanasDoMes();
   if (!semanaVista || !doms.includes(semanaVista)) {
     const hoje = new Date().toISOString().slice(0, 10);
     semanaVista = doms.includes(domingoDe(hoje)) ? domingoDe(hoje) : doms[0];
-  }
-  const dias = diasDoMes();
-  if (!diaVista || !dias.includes(diaVista)) {
-    const hoje = new Date().toISOString().slice(0, 10);
-    diaVista = dias.includes(hoje) ? hoje : inicioDaEscala();
-    if (!dias.includes(diaVista)) diaVista = dias[0];
   }
 }
 
@@ -38,7 +33,6 @@ function andarVistaSemana(n) {
   const i = doms.indexOf(semanaVista) + n;
   if (i >= 0 && i < doms.length) { semanaVista = doms[i]; pintar(); }
 }
-function escolherDia(iso) { diaVista = iso; pintar(); }
 
 // --- cor de fundo a partir da cor do turno ------------------------
 // clareia sem apagar: o cartao fica colorido e o texto escuro por cima
@@ -92,11 +86,41 @@ function semanasDoMes() {
 }
 
 // ===================================================================
-// O BLOCO DE UMA SEMANA
+// ORDEM DAS PESSOAS: quem entra cedo perto de quem entra cedo
 // -------------------------------------------------------------------
-// E a mesma peca nas duas vistas: na vista Mes vem um bloco atras do
-// outro (Semana 1, Semana 2...), na vista Semana vem um so, com as
-// setas para andar.
+// A hora de entrada que a pessoa mais repete na semana. Quem so folga
+// na semana cai no fim da lista.
+// ===================================================================
+function horaDaSemana(pid, dias) {
+  const contas = {};
+  dias.forEach(iso => {
+    const t = turnoDe(codigoDoDia(pid, iso));
+    if (t && t.trabalha) {
+      const h = hhmm(t.hora_inicio) || '99:99';
+      contas[h] = (contas[h] || 0) + 1;
+    }
+  });
+  const hs = Object.keys(contas);
+  if (!hs.length) return '99:99';
+  return hs.sort((a, b) => contas[b] - contas[a] || a.localeCompare(b))[0];
+}
+
+// a equipe de um setor, ja na ordem: manha junto, noite junto
+function gentedoSetor(st, dias) {
+  const cargos = cargosDaUnidade().filter(c => c.setor_id === st.id);
+  return equipeDaUnidade()
+    .filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista')
+    .filter(p => cargos.some(c => c.id === p.cargo_id))
+    .map(p => ({ p, h: horaDaSemana(p.id, dias),
+                 c: (cargoDe(p.cargo_id) || {}).nome || '' }))
+    .sort((a, b) => a.h.localeCompare(b.h)
+      || a.c.localeCompare(b.c, 'pt-BR')
+      || (a.p.nome || '').localeCompare(b.p.nome || '', 'pt-BR'))
+    .map(x => x.p);
+}
+
+// ===================================================================
+// VISTA SEMANA - uma linha por pessoa
 // ===================================================================
 function blocoSemana(d, dom, comSetas) {
   const doms = semanasDoMes();
@@ -155,12 +179,7 @@ function blocoSemana(d, dom, comSetas) {
   };
 
   const blocos = setoresDaUnidade().map(st => {
-    const cargos = cargosDaUnidade().filter(c => c.setor_id === st.id);
-    const gente = pessoas.filter(p => cargos.some(c => c.id === p.cargo_id))
-      .sort((a, b) => {
-        const ca = (cargoDe(a.cargo_id) || {}).nome || '', cb = (cargoDe(b.cargo_id) || {}).nome || '';
-        return ca.localeCompare(cb, 'pt-BR') || (a.nome || '').localeCompare(b.nome || '', 'pt-BR');
-      });
+    const gente = gentedoSetor(st, dias);
     if (!gente.length) return '';
     return `<tr class="vs-setor"><th colspan="8">${esc(st.nome)}</th></tr>`
       + gente.map(linha).join('');
@@ -186,11 +205,6 @@ function blocoSemana(d, dom, comSetas) {
     </section>`;
 }
 
-// o mes inteiro: uma semana embaixo da outra
-function vistaMes(d) {
-  return semanasDoMes().map(dom => blocoSemana(d, dom, false)).join('');
-}
-
 // uma semana so, com as setas
 function vistaSemana(d) {
   ajustarVista();
@@ -198,102 +212,103 @@ function vistaSemana(d) {
 }
 
 // ===================================================================
-// VISTA POR DIA
+// VISTA NOMES - por setor, cada coluna e um dia
+// -------------------------------------------------------------------
+// Dentro do dia as pessoas vem separadas por turno, na ordem da hora
+// de entrada: o pessoal da manha junto, o da noite junto.
+// ===================================================================
+function vistaNomes(d) {
+  ajustarVista();
+  const doms = semanasDoMes();
+  const i = doms.indexOf(semanaVista);
+  const dias = [];
+  for (let k = 0; k < 7; k++) dias.push(Regras.maisDias(semanaVista, k));
+  const foraDoMes = (iso) => iso < primeiroDia() || iso > ultimoDia();
+
+  const setores = setoresDaUnidade().map(st => {
+    const gente = gentedoSetor(st, dias);
+    if (!gente.length) return '';
+
+    const colunas = dias.map(iso => {
+      const travado = ehFixo(iso) || foraDoMes(iso);
+      const fe = d.feriados[iso];
+
+      // agrupa por turno, na ordem da hora de entrada
+      const grupos = {};
+      gente.forEach(p => {
+        const cod = codigoDoDia(p.id, iso);
+        const t = turnoDe(cod);
+        if (!t || !t.trabalha) return;
+        (grupos[cod] = grupos[cod] || []).push(p);
+      });
+      const codigos = Object.keys(grupos).sort((a, b) => {
+        const ta = turnoDe(a) || {}, tb = turnoDe(b) || {};
+        return String(ta.hora_inicio || '').localeCompare(String(tb.hora_inicio || ''))
+          || a.localeCompare(b);
+      });
+      const quantos = codigos.reduce((n, c) => n + grupos[c].length, 0);
+
+      const corpo = codigos.map(cod => {
+        const t = turnoDe(cod);
+        const cor = corDoTurno(t, cod);
+        const nomes = grupos[cod].map(p => `<span class="vn-nome"
+            style="background:${esc(tomClaro(cor, 0.8))};color:${esc(tomEscuro(cor))}"
+            ${ehAdmin && !travado ? `draggable="true"
+              ondragstart="arrastarPessoa(event,'${p.id}','${iso}')"
+              onclick="abrirDia('${p.id}','${iso}')"` : ''}
+            >${esc(nomeExibido(p.nome))}</span>`).join('');
+        return `<div class="vn-turno">
+          <div class="vn-cab"><span class="vn-pt" style="background:${esc(cor)}"></span>
+            ${esc(t ? t.nome : cod)}
+            <span class="vn-h">${hhmm(t.hora_inicio)} - ${hhmm(t.hora_fim)}</span></div>
+          ${nomes}</div>`;
+      }).join('');
+
+      return `<div class="vn-dia ${fe ? 'fer' : ''} ${foraDoMes(iso) ? 'fora' : ''}"
+          ${ehAdmin && !travado ? `ondragover="arrastarSobre(event)"
+            ondragleave="arrastarSai(event)" ondrop="soltarNoDia(event,'${iso}')"` : ''}>
+        <div class="vn-topo">
+          <span class="vn-d"><strong>${iso.slice(8)}</strong> ${DIAS[Regras.diaSemana(iso)]}</span>
+          <span class="vn-q">${quantos}</span>
+        </div>
+        ${fe ? `<div class="vn-fer">${esc(fe.nome || 'Feriado')}</div>` : ''}
+        ${corpo || '<div class="vn-ninguem">ninguem</div>'}
+        ${ehAdmin && !travado ? `<button class="vn-add"
+          onclick="abrirIncluir('${st.id}','${iso}')">+ incluir</button>` : ''}
+      </div>`;
+    }).join('');
+
+    return `<section class="vn-setor"><h3>${esc(st.nome)}</h3>
+      <div class="vn-grade">${colunas}</div></section>`;
+  }).join('');
+
+  return `
+    <section class="vsem-caixa">
+      <div class="vsem-topo">
+        <strong class="vsem-tit">Semana ${i + 1}</strong>
+        <span class="vsem-nav">
+          <button class="btn-mini" onclick="andarVistaSemana(-1)" ${i <= 0 ? 'disabled' : ''}
+            title="semana anterior">&lsaquo;</button>
+          <span class="vsem-dt">${dataBR(dias[0]).slice(0, 5)} a ${dataBR(dias[6]).slice(0, 5)}</span>
+          <button class="btn-mini" onclick="andarVistaSemana(1)" ${i >= doms.length - 1 ? 'disabled' : ''}
+            title="proxima semana">&rsaquo;</button>
+        </span>
+        <button class="btn-sec" onclick="abrirMural('semana','${semanaVista}')">Baixar / Imprimir</button>
+      </div>
+      ${ehAdmin ? `<div class="sub">Clique num nome para trocar o turno dele.
+        Arraste para outro dia e ele passa a trabalhar la - o dia de origem vira folga.</div>` : ''}
+      ${setores || '<div class="vazio">Nenhuma pessoa nesta unidade.</div>'}
+    </section>`;
+}
+
+// ===================================================================
+// incluir, tirar e arrastar
 // ===================================================================
 function trabalhaNoDia(pid, iso) {
   const t = turnoDe(codigoDoDia(pid, iso));
   return !!(t && t.trabalha);
 }
 
-function vistaPorDia(d) {
-  ajustarVista();
-  const dias = diasDoMes();
-  const pessoas = equipeDaUnidade()
-    .filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista');
-
-  // ---- o calendario do mes, com quantos trabalham em cada dia ----
-  const porDia = {};
-  dias.forEach(iso => { porDia[iso] = pessoas.filter(p => trabalhaNoDia(p.id, iso)).length; });
-  const max = Math.max(1, ...Object.values(porDia));
-
-  const celulas = [];
-  for (let k = 0; k < Regras.diaSemana(dias[0]); k++) celulas.push('<div class="vd-vazio"></div>');
-  dias.forEach(iso => {
-    const n = porDia[iso];
-    const fe = d.feriados[iso];
-    celulas.push(`<div class="vd-dia ${iso === diaVista ? 'on' : ''} ${fe ? 'fer' : ''} ${ehFixo(iso) ? 'fixo' : ''}"
-        onclick="escolherDia('${iso}')"
-        ondragover="arrastarSobre(event)" ondragleave="arrastarSai(event)"
-        ondrop="soltarNoDia(event,'${iso}')">
-      <div class="vd-topo"><span class="vd-n">${iso.slice(8)}</span>
-        <span class="vd-ds">${DIAS[Regras.diaSemana(iso)]}</span></div>
-      <div class="vd-barra"><span style="width:${Math.round(100 * n / max)}%"></span></div>
-      <div class="vd-qtd">${n} pessoa(s)</div>
-      ${fe ? `<div class="vd-fer">${esc(fe.nome || 'Feriado')}</div>` : ''}
-    </div>`);
-  });
-
-  // ---- a lista do dia escolhido ----
-  const iso = diaVista;
-  const fixo = ehFixo(iso);
-  const blocos = setoresDaUnidade().map(st => {
-    const cargos = cargosDaUnidade().filter(c => c.setor_id === st.id);
-    const partes = cargos.map(c => {
-      const gente = pessoas.filter(p => p.cargo_id === c.id);
-      if (!gente.length) return '';
-      const dentro = gente.filter(p => trabalhaNoDia(p.id, iso));
-      const fora = gente.filter(p => !trabalhaNoDia(p.id, iso));
-      const exig = (COBERTURA || []).filter(x => x.cargo_id === c.id
-        && x.dia_semana === Regras.diaSemana(iso));
-      const conta = exig.map(x => {
-        const info = d.porDia[iso]?.[c.id]?.[x.rotulo];
-        const tem = info ? info.tem : 0;
-        return `<span class="vd-tag ${tem < x.minimo ? 'falta' : ''}">${esc(x.rotulo)} ${tem}/${x.minimo}</span>`;
-      }).join('');
-
-      const chip = (p) => {
-        const cod = codigoDoDia(p.id, iso);
-        const t = turnoDe(cod);
-        const cor = corDoTurno(t, cod);
-        return `<span class="vd-chip" style="--c:${esc(cor)}"
-            ${ehAdmin && !fixo ? `draggable="true" ondragstart="arrastarPessoa(event,'${p.id}','${iso}')"` : ''}>
-          <span class="vd-sig" style="background:${esc(cor)}">${esc(cod || '?')}</span>
-          <span class="vd-cnome" onclick="abrirDia('${p.id}','${iso}')">${esc(nomeExibido(p.nome))}</span>
-          <span class="vd-hora">${t && t.trabalha ? hhmm(t.hora_inicio) + '-' + hhmm(t.hora_fim) : ''}</span>
-          ${ehAdmin && !fixo ? `<button class="vd-x" title="tirar deste dia"
-            onclick="tirarDoDia('${p.id}','${iso}')">&times;</button>` : ''}
-        </span>`;
-      };
-
-      return `<div class="vd-cargo">
-        <div class="vd-cab"><strong>${esc(c.nome)}</strong>${conta}
-          ${ehAdmin && !fixo && fora.length ? `<button class="btn-mini"
-            onclick="abrirAdicionar('${c.id}','${iso}')">+ incluir</button>` : ''}</div>
-        <div class="vd-chips">${dentro.map(chip).join('')
-          || '<span class="sub">ninguem neste dia</span>'}</div>
-      </div>`;
-    }).join('');
-    return partes ? `<section class="vd-setor"><h3>${esc(st.nome)}</h3>${partes}</section>` : '';
-  }).join('');
-
-  const cabDias = DIAS.map(n => `<div class="vd-cds">${n}</div>`).join('');
-
-  return `
-    <div class="vd-cal cabs">${cabDias}</div>
-    <div class="vd-cal">${celulas.join('')}</div>
-    <div class="vs-barra">
-      <strong>${DIAS[Regras.diaSemana(iso)]}, ${dataBR(iso)}</strong>
-      <span class="sub">${porDia[iso]} pessoa(s) trabalhando${
-        fixo ? ' &middot; veio da escala anterior, nao se edita' : ''}</span>
-    </div>
-    ${ehAdmin && !fixo ? `<div class="sub">Arraste um nome para outro dia do calendario
-      para mudar o dia de trabalho dele. O dia de origem vira folga.</div>` : ''}
-    ${blocos || '<div class="vazio">Nenhuma pessoa nesta unidade.</div>'}`;
-}
-
-// ===================================================================
-// incluir, tirar e arrastar
-// ===================================================================
 
 // o codigo de folga desta unidade (quase sempre 'F')
 function codigoDeFolga() {
@@ -306,21 +321,24 @@ function tirarDoDia(pid, iso) {
   porCodigo(pid, iso, codigoDeFolga());
 }
 
-function abrirAdicionar(cargoId, iso) {
-  const c = cargoDe(cargoId);
+function abrirIncluir(setorId, iso) {
+  const st = setoresDaUnidade().filter(x => x.id === setorId)[0];
+  const cargos = cargosDaUnidade().filter(c => c.setor_id === setorId);
   const fora = equipeDaUnidade()
-    .filter(p => p.cargo_id === cargoId && p.status !== 'desligado'
-      && p.tipo_contrato !== 'diarista' && !trabalhaNoDia(p.id, iso));
-  if (!fora.length) { toast('Todo mundo deste cargo ja esta no dia.', 'erro'); return; }
+    .filter(p => cargos.some(c => c.id === p.cargo_id) && p.status !== 'desligado'
+      && p.tipo_contrato !== 'diarista' && !trabalhaNoDia(p.id, iso))
+    .sort((a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
+  if (!fora.length) { toast('Todo mundo deste setor ja esta no dia.', 'erro'); return; }
 
-  modal(`Incluir em ${esc((c || {}).nome || '')} &middot; ${dataBR(iso)}`, `
+  modal(`Incluir em ${esc((st || {}).nome || '')} &middot; ${dataBR(iso)}`, `
     <div class="campo largo"><label>Quem esta de fora deste dia</label>
       <div class="vd-add">${fora.map(p => {
         const cod = codigoDoDia(p.id, iso);
         const t = turnoDe(cod);
         return `<button class="btn-sec" onclick="abrirDia('${p.id}','${iso}')">
           ${esc(nomeExibido(p.nome))}
-          <span class="sub">hoje: ${esc(t ? t.nome : (cod || 'em branco'))}</span></button>`;
+          <span class="sub">${esc((cargoDe(p.cargo_id) || {}).nome || '')} &middot;
+            hoje: ${esc(t ? t.nome : (cod || 'em branco'))}</span></button>`;
       }).join('')}</div>
       <div class="sub" style="margin-top:8px">Clicando no nome voce escolhe o turno
         que ela vai fazer neste dia.</div>
@@ -363,6 +381,5 @@ async function soltarNoDia(ev, iso) {
   // primeiro o destino, depois a origem: se o destino falhar, nada se perde
   await porCodigo(a.pid, iso, cod);
   await porCodigo(a.pid, a.de, codigoDeFolga());
-  diaVista = iso;
   pintar();
 }

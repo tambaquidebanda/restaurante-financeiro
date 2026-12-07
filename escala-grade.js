@@ -237,9 +237,8 @@ function telaGrade() {
         <button class="btn-mini" onclick="irMes(-1)">&lsaquo; mes anterior</button>
         <button class="btn-mini" onclick="irMes(1)">proximo mes &rsaquo;</button>
         <span class="chaveiro vistas">
-          <button class="${vistaGrade === 'mes' ? 'on' : ''}" onclick="trocarVista('mes')">Mes</button>
           <button class="${vistaGrade === 'semana' ? 'on' : ''}" onclick="trocarVista('semana')">Semana</button>
-          <button class="${vistaGrade === 'dia' ? 'on' : ''}" onclick="trocarVista('dia')">Por dia</button>
+          <button class="${vistaGrade === 'nomes' ? 'on' : ''}" onclick="trocarVista('nomes')">Quem trabalha</button>
           <button class="${vistaGrade === 'grade' ? 'on' : ''}" onclick="trocarVista('grade')">Cobertura</button>
         </span>
         ${gradeVersao ? '<button class="btn-sec" onclick="abrirMural()">Imprimir / mural</button>' : ''}
@@ -379,13 +378,12 @@ function telaGrade() {
         Os dias de ${dataBR(fx.de)} a ${dataBR(fx.ate)} vieram da escala anterior: ficam em cinza,
         nao se editam e servem so para as regras de dias seguidos e de descanso valerem na virada.</div>`;
     })()}
-    ${vistaGrade === 'semana' ? vistaSemana(d)
-      : vistaGrade === 'dia' ? vistaPorDia(d)
+    ${vistaGrade === 'nomes' ? vistaNomes(d)
       : vistaGrade === 'grade' ? `<div class="tbox grade"><table>
           <thead><tr><th class="nome-fixo">&nbsp;</th>${thDias}</tr></thead>
           <tbody>${corpo}</tbody>
         </table></div>`
-      : vistaMes(d)}
+      : vistaSemana(d)}
 
     <div class="chaveiro" style="margin-top:4px">
       <button class="${painel === 'problemas' ? 'on' : ''}" onclick="painel='problemas';pintar()">Problemas (${d.erros.length})</button>

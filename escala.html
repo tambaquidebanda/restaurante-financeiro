@@ -198,54 +198,52 @@
       padding: 6px 12px; font-size: 12px; letter-spacing: .06em;
       position: static; border-bottom: 0; }
 
-    .vd-cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px;
-      margin: 10px 0 16px; }
-    .vd-cal.cabs { margin: 10px 0 4px; }
-    .vd-cds { text-align: center; font-size: 11px; font-weight: 700;
-      letter-spacing: .06em; text-transform: uppercase; color: var(--tinta3); }
-    .vd-dia { border: 1px solid var(--borda2); border-radius: 10px; padding: 6px 8px;
-      cursor: pointer; background: var(--card); }
-    .vd-dia.on { border-color: var(--teal); box-shadow: inset 0 0 0 2px var(--teal); }
-    .vd-dia.fer { background: var(--av-bg); }
-    .vd-dia.fixo { opacity: .6; }
-    .vd-dia.alvo { border-color: var(--teal); background: var(--teal-bg); }
-    .vd-topo { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
-    .vd-n { font-size: 17px; font-weight: 800; }
-    .vd-ds { font-size: 11px; color: var(--tinta3); text-transform: uppercase; }
-    .vd-barra { height: 4px; background: var(--borda); border-radius: 3px; margin: 5px 0 3px; }
-    .vd-barra span { display: block; height: 100%; background: var(--teal); border-radius: 3px; }
-    .vd-qtd { font-size: 11px; color: var(--tinta2); }
-    .vd-fer { font-size: 10px; color: var(--av-txt); }
+    /* --- vista Quem trabalha: por setor, cada coluna e um dia --- */
+    .vn-setor { margin-top: 16px; }
+    .vn-setor h3 { font: 800 14px Archivo, 'Source Sans 3', sans-serif;
+      text-transform: uppercase; letter-spacing: .06em; color: var(--tinta2);
+      margin: 0 0 8px; }
+    .vn-grade { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 8px; align-items: start; }
+    .vn-dia { border: 1px solid var(--borda); border-radius: 12px; padding: 8px;
+      background: var(--card); min-height: 90px; }
+    .vn-dia.fer { background: var(--av-bg); }
+    .vn-dia.fora { opacity: .45; }
+    .vn-dia.alvo { border-color: var(--teal); box-shadow: inset 0 0 0 2px var(--teal); }
+    .vn-topo { display: flex; justify-content: space-between; align-items: baseline;
+      gap: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--borda); }
+    .vn-d { font-size: 12px; color: var(--tinta2); text-transform: uppercase;
+      letter-spacing: .04em; }
+    .vn-d strong { font-size: 17px; color: var(--tinta); letter-spacing: 0; }
+    .vn-q { font-size: 12px; font-weight: 700; color: var(--tinta3); }
+    .vn-fer { font-size: 11px; font-weight: 700; color: var(--av-txt); margin-top: 5px; }
+    .vn-turno { margin-top: 8px; }
+    .vn-cab { display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+      font-size: 11px; font-weight: 700; color: var(--tinta2);
+      text-transform: uppercase; letter-spacing: .03em; margin-bottom: 4px; }
+    .vn-pt { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+    .vn-h { font-weight: 600; color: var(--tinta3); text-transform: none;
+      letter-spacing: 0; font-variant-numeric: tabular-nums; }
+    .vn-nome { display: block; border-radius: 7px; padding: 4px 8px; margin-bottom: 3px;
+      font-size: 13px; font-weight: 600; cursor: grab; line-height: 1.25; }
+    .vn-nome:active { cursor: grabbing; }
+    .vn-ninguem { font-size: 12px; color: var(--tinta3); margin-top: 8px; }
+    .vn-add { margin-top: 8px; width: 100%; min-height: 30px; border-radius: 8px;
+      border: 1px dashed var(--borda2); background: none; color: var(--tinta3);
+      font-size: 12px; }
+    .vn-add:hover { border-color: var(--teal); color: var(--teal); }
 
-    .vd-setor { margin-bottom: 16px; }
-    .vd-setor h3 { font: 800 15px Archivo, 'Source Sans 3', sans-serif; margin: 0 0 8px;
-      padding-bottom: 4px; border-bottom: 2px solid var(--borda); }
-    .vd-cargo { margin: 0 0 12px; }
-    .vd-cab { display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
-      font-size: 14px; margin-bottom: 5px; }
-    .vd-tag { font-size: 11px; background: var(--borda); border-radius: 20px;
-      padding: 2px 9px; color: var(--tinta2); }
-    .vd-tag.falta { background: var(--erro-bg); color: var(--erro); font-weight: 700; }
-    .vd-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-    .vd-chip { display: inline-flex; align-items: center; gap: 6px; background: var(--card);
-      border: 1px solid var(--borda2); border-left: 4px solid var(--c, var(--borda2));
-      border-radius: 8px; padding: 3px 6px 3px 8px; font-size: 14px; cursor: grab; }
-    .vd-chip:active { cursor: grabbing; }
-    .vd-sig { font-size: 11px; font-weight: 700; color: #fff; border-radius: 5px;
-      padding: 1px 5px; }
-    .vd-cnome { font-weight: 600; cursor: pointer; }
-    .vd-hora { font-size: 11px; color: var(--tinta3); font-variant-numeric: tabular-nums; }
-    .vd-x { border: 0; background: none; color: var(--tinta3); font-size: 17px;
-      line-height: 1; padding: 0 2px; }
-    .vd-x:hover { color: var(--erro); }
     .vd-add { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
       gap: 6px; }
     .vd-add .btn-sec { display: flex; flex-direction: column; align-items: flex-start;
       gap: 2px; min-height: 48px; padding: 6px 10px; text-align: left; }
     .vd-add .btn-sec .sub { font-size: 12px; }
 
+    @media (max-width: 1100px) {
+      .vn-grade { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
     @media (max-width: 760px) {
-      .vd-cal { grid-template-columns: repeat(4, 1fr); }
+      .vn-grade { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .vsem th.vs-pessoa { width: 130px; min-width: 130px; position: static; }
     }
 
