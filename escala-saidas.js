@@ -118,6 +118,7 @@ function pintarMural() {
           <option value="semana" ${MURAL.tipo === 'semana' ? 'selected' : ''}>Semana (mural)</option>
           <option value="mes" ${MURAL.tipo === 'mes' ? 'selected' : ''}>Mes inteiro</option>
           <option value="pessoa" ${MURAL.tipo === 'pessoa' ? 'selected' : ''}>Por pessoa (WhatsApp)</option>
+          <option value="diarias" ${MURAL.tipo === 'diarias' ? 'selected' : ''}>Diarias a chamar</option>
         </select>
         ${MURAL.tipo !== 'mes' ? `
           <button class="btn-mini" onclick="andarSemana(-1)" ${i <= 0 ? 'disabled' : ''}>&lsaquo;</button>
@@ -144,12 +145,52 @@ function pintarMural() {
     <div class="mural-papel">${
       MURAL.tipo === 'mes' ? folhasMes(uni)
         : MURAL.tipo === 'pessoa' ? folhasPessoa()
+        : MURAL.tipo === 'diarias' ? folhasDiarias(uni)
         : folhasSemana(uni)
     }</div>`;
 }
 
+// ===================================================================
+// DIARIAS
+// -------------------------------------------------------------------
+// Tudo que a cobertura minima pediu e ninguem do quadro fechou vira
+// diaria - inclusive nos cargos que nao tem ninguem cadastrado, como
+// a louca. Nao existe linha "a contratar": quando alguem for
+// contratado, a diaria daquele turno simplesmente some.
+// ===================================================================
+
+// como escrever o turno de uma exigencia
+function turnoDaExigencia(turnos) {
+  const ts = (turnos || []).map(c => turnoDe(c)).filter(Boolean);
+  if (!ts.length) return { sigla: '-', faixa: 'qualquer turno' };
+  if (ts.length === 1) return { sigla: ts[0].codigo, faixa: faixaDoTurno(ts[0]) };
+  return { sigla: ts.map(t => t.codigo).join('/'),
+           faixa: ts.map(t => faixaDoTurno(t)).join(' ou ') };
+}
+
+// as diarias de um setor num periodo, agrupadas por cargo + exigencia
+//   -> [{ cargo, rotulo, sigla, faixa, porDia: {iso: n}, total }]
+function diariasDoSetor(setorId, dias) {
+  const dentro = new Set(dias);
+  const linhas = {};
+  ((gradeDiag && gradeDiag.diarias) || []).forEach(x => {
+    if (!dentro.has(x.data)) return;
+    const c = cargoDe(x.cargo_id);
+    if (!c || c.setor_id !== setorId) return;
+    const k = x.cargo_id + '|' + x.rotulo;
+    if (!linhas[k]) {
+      const t = turnoDaExigencia(x.turnos);
+      linhas[k] = { cargo: x.cargo, rotulo: x.rotulo, sigla: t.sigla,
+                    faixa: t.faixa, porDia: {}, total: 0 };
+    }
+    linhas[k].porDia[x.data] = (linhas[k].porDia[x.data] || 0) + x.faltam;
+    linhas[k].total += x.faltam;
+  });
+  return Object.keys(linhas).sort().map(k => linhas[k]);
+}
+
 // --- quem entra na folha, agrupado por setor e cargo --------------
-function blocosDoMural() {
+function blocosDoMural(dias) {
   const pessoas = equipeDaUnidade()
     .filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista');
   return setoresDaUnidade()
@@ -164,9 +205,11 @@ function blocosDoMural() {
         linhas.push({ cargo: c.nome });
         gente.forEach(p => linhas.push({ pessoa: p }));
       });
-      return { st, linhas };
+      const diarias = dias ? diariasDoSetor(st.id, dias) : [];
+      return { st, linhas, diarias };
     })
-    .filter(b => b.linhas.length);
+    // setor sem ninguem cadastrado mas com diaria tambem sai na folha
+    .filter(b => b.linhas.length || b.diarias.length);
 }
 
 function cabecalhoFolha(uni, setor, periodo) {
@@ -198,10 +241,10 @@ function folhasSemana(uni) {
   FERIADOS.filter(f => f.unidade_id === unidadeAtual)
     .forEach(f => { fer[f.data] = f; });
 
-  const blocos = blocosDoMural();
+  const blocos = blocosDoMural(dias);
   if (!blocos.length) return '<div class="folha"><p>Nenhum setor com gente cadastrada.</p></div>';
 
-  return blocos.map(({ st, linhas }) => {
+  return blocos.map(({ st, linhas, diarias }) => {
     const usados = [];
     const thead = dias.map(iso => {
       const f = fer[iso];
@@ -231,10 +274,25 @@ function folhasSemana(uni) {
       return `<tr><th class="n">${esc(nomeExibido(p.nome))}</th>${cels}</tr>`;
     }).join('');
 
+    // ---- as diarias do setor, uma linha por exigencia descoberta ----
+    const totalDiarias = diarias.reduce((n, x) => n + x.total, 0);
+    const corpoDiarias = diarias.length ? `
+      <tr class="lc ld"><td colspan="8">Diarias &middot; ${totalDiarias} na semana</td></tr>
+      ${diarias.map(x => `<tr class="ldl">
+        <th class="n">${esc(x.cargo)}<span class="sub2">${esc(x.rotulo)}</span></th>
+        ${dias.map(iso => {
+          const n = x.porDia[iso] || 0;
+          if (!n) return '<td class="c vazio">&middot;</td>';
+          return `<td class="c diaria"><span class="sigla">${esc(x.sigla)}</span>
+            <span class="h">${esc(x.faixa)}</span>
+            <span class="h i">${n} diaria${n > 1 ? 's' : ''}</span></td>`;
+        }).join('')}
+      </tr>`).join('')}` : '';
+
     return `<section class="folha">
       ${cabecalhoFolha(uni, st.nome, `Semana de ${dataBR(dias[0])} a ${dataBR(dias[6])}`)}
       <table class="tsem"><thead><tr><th class="n">Nome</th>${thead}</tr></thead>
-        <tbody>${corpo}</tbody></table>
+        <tbody>${corpo}${corpoDiarias}</tbody></table>
       ${legendaFolha(usados)}
     </section>`;
   }).join('');
@@ -253,11 +311,11 @@ function folhasMes(uni) {
   FERIADOS.filter(f => f.unidade_id === unidadeAtual)
     .forEach(f => { fer[f.data] = f; });
 
-  const blocos = blocosDoMural();
+  const blocos = blocosDoMural(todos);
   if (!blocos.length) return '<div class="folha"><p>Nenhum setor com gente cadastrada.</p></div>';
 
   const folhas = [];
-  blocos.forEach(({ st, linhas }) => {
+  blocos.forEach(({ st, linhas, diarias }) => {
     metades.forEach((dias, k) => {
       const usados = [];
       const thead = dias.map(iso => {
@@ -281,12 +339,27 @@ function folhasMes(uni) {
         return `<tr><th class="n">${esc(nomeExibido(p.nome))}</th>${cels}</tr>`;
       }).join('');
 
+      const naMetade = diarias
+        .map(x => ({ x, n: dias.reduce((a, iso) => a + (x.porDia[iso] || 0), 0) }))
+        .filter(o => o.n);
+      const corpoDiarias = naMetade.length ? `
+        <tr class="lc ld"><td colspan="${dias.length + 1}">Diarias &middot; ${
+          naMetade.reduce((a, o) => a + o.n, 0)} no periodo</td></tr>
+        ${naMetade.map(({ x }) => `<tr class="ldl">
+          <th class="n">${esc(x.cargo)}<span class="sub2">${esc(x.rotulo)} &middot; ${esc(x.sigla)}</span></th>
+          ${dias.map(iso => {
+            const n = x.porDia[iso] || 0;
+            return `<td class="c ${n ? 'diaria' : 'vazio'} ${Regras.diaSemana(iso) === 0 ? 'dom' : ''}">${
+              n ? `<span class="sigla">${n}</span>` : '&middot;'}</td>`;
+          }).join('')}
+        </tr>`).join('')}` : '';
+
       const titulo = `${MES_NOME[gradeMes]} de ${gradeAno}`
         + (metades.length > 1 ? ` - dias ${dias[0].slice(8)} a ${dias[dias.length - 1].slice(8)}` : '');
       folhas.push(`<section class="folha">
         ${cabecalhoFolha(uni, st.nome, titulo)}
         <table class="tmes"><thead><tr><th class="n">Nome</th>${thead}</tr></thead>
-          <tbody>${corpo}</tbody></table>
+          <tbody>${corpo}${corpoDiarias}</tbody></table>
         ${k === metades.length - 1 ? legendaFolha(usados) : ''}
       </section>`);
     });
@@ -297,6 +370,76 @@ function folhasMes(uni) {
 // ===================================================================
 // folha por pessoa: o que vai pelo WhatsApp
 // ===================================================================
+// ===================================================================
+// RESUMO DE DIARIAS - quantas chamar, por setor, dia e turno
+// ===================================================================
+function tabelaDeDiarias(dias, titulo) {
+  const setores = setoresDaUnidade()
+    .filter(st => !MURAL.setorId || st.id === MURAL.setorId)
+    .map(st => ({ st, linhas: diariasDoSetor(st.id, dias) }))
+    .filter(b => b.linhas.length);
+
+  const totalDia = {};
+  let total = 0;
+  setores.forEach(b => b.linhas.forEach(x => {
+    dias.forEach(iso => {
+      const n = x.porDia[iso] || 0;
+      if (n) { totalDia[iso] = (totalDia[iso] || 0) + n; total += n; }
+    });
+  }));
+
+  if (!total) {
+    return `<h3 class="res-tit">${esc(titulo)}</h3>
+      <p class="res-nada">Nenhuma diaria neste periodo: o quadro fecha a cobertura toda.</p>`;
+  }
+
+  const cab = dias.map(iso => `<th class="d ${Regras.diaSemana(iso) === 0 ? 'dom' : ''}">
+    <div class="ds">${DIAS[Regras.diaSemana(iso)]}</div>
+    <div class="nd">${iso.slice(8)}${dias.length <= 7 ? '/' + iso.slice(5, 7) : ''}</div></th>`).join('');
+
+  const corpo = setores.map(({ st, linhas }) => {
+    const soma = linhas.reduce((a, x) => a + x.total, 0);
+    return `<tr class="lc"><td colspan="${dias.length + 2}">${esc(st.nome)} &middot; ${soma}</td></tr>`
+      + linhas.map(x => `<tr>
+        <th class="n">${esc(x.cargo)}<span class="sub2">${esc(x.rotulo)} &middot;
+          ${esc(x.sigla)} ${esc(x.faixa)}</span></th>
+        ${dias.map(iso => {
+          const n = x.porDia[iso] || 0;
+          return `<td class="c ${n ? 'diaria' : 'vazio'}">${n || '&middot;'}</td>`;
+        }).join('')}
+        <td class="c tot">${x.total}</td>
+      </tr>`).join('');
+  }).join('');
+
+  return `<h3 class="res-tit">${esc(titulo)} &middot; ${total} diaria${total > 1 ? 's' : ''}</h3>
+    <table class="tres"><thead><tr><th class="n">Cargo / exigencia</th>${cab}<th class="d">Total</th></tr></thead>
+      <tbody>${corpo}
+        <tr class="lt"><th class="n">Total do dia</th>
+          ${dias.map(iso => `<td class="c">${totalDia[iso] || '&middot;'}</td>`).join('')}
+          <td class="c tot">${total}</td></tr>
+      </tbody></table>`;
+}
+
+function folhasDiarias(uni) {
+  const semana = [];
+  for (let k = 0; k < 7; k++) semana.push(Regras.maisDias(MURAL.domingo, k));
+  const mes = diasDoMes();
+  const alvo = MURAL.setorId
+    ? (setoresDaUnidade().find(s => s.id === MURAL.setorId) || {}).nome || ''
+    : 'Todos os setores';
+
+  return `<section class="folha">
+    ${cabecalhoFolha(uni, 'Diarias a chamar', `${MES_NOME[gradeMes]} de ${gradeAno}`)}
+    <p class="res-nota">${esc(alvo)}. Cada diaria e um turno da cobertura minima que
+      o quadro nao fechou. Contratando alguem para aquele turno, a diaria some sozinha.</p>
+    ${tabelaDeDiarias(semana, `Semana de ${dataBR(semana[0])} a ${dataBR(semana[6])}`)}
+  </section>
+  <section class="folha">
+    ${cabecalhoFolha(uni, 'Diarias a chamar', `${MES_NOME[gradeMes]} de ${gradeAno}`)}
+    ${tabelaDeDiarias(mes, 'Mes inteiro')}
+  </section>`;
+}
+
 function soDigitos(t) { return String(t || '').replace(/\D+/g, ''); }
 
 // o numero do WhatsApp: 55 + DDD + numero. Sem telefone na ficha, o
