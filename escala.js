@@ -1374,7 +1374,18 @@ function telaCobertura() {
                       ex.extra_so_na_folga !== false ? ', so na folga' : ', qualquer dia'}${
                       acum.length === 7 ? ', acumulando'
                         : acum.length ? ', acumulando ' + esc(acum.join(' ')) : ''}</div>` : ''}</td>
-                <td>${selosTurnos(ex.turnos)}${(() => {
+                <td>${(() => {
+                  // o turno pode contar so em alguns dias: mostra o que vale
+                  // sempre, e embaixo o que e so de alguns dias
+                  const ls = DIAS.map((_, d) => pega(rot, d)?.turnos || []);
+                  const fixo = (ex.turnos || []).filter(c => ls.every(l => l.indexOf(c) >= 0));
+                  const soAlguns = [...new Set([].concat(...ls))].filter(c => fixo.indexOf(c) < 0);
+                  if (!soAlguns.length) return selosTurnos(ex.turnos);
+                  const quais = DIAS.map((d, i) => soAlguns.some(c => ls[i].indexOf(c) >= 0) ? d : null)
+                    .filter(Boolean);
+                  return selosTurnos(fixo)
+                    + `<div class="sub" style="font-size:13px">${selosTurnos(soAlguns)} so ${esc(quais.join(' '))}</div>`;
+                })()}${(() => {
                   const tetos = DIAS.map((_, d) => pega(rot, d)?.maximo)
                     .filter(x => x !== null && x !== undefined);
                   if (!tetos.length) return '';
@@ -1477,7 +1488,19 @@ function abrirExigencia(cargoId, rotulo) {
   const linhas = COBERTURA.filter(c => c.cargo_id === cargoId && c.rotulo === rotulo);
   const base = linhas[0];
   const trab = TURNOS.filter(t => t.unidade_id === unidadeAtual && t.trabalha);
-  const marcados = new Set(base?.turnos || []);
+  // Os turnos sempre foram por dia da semana no banco. Aqui a janela
+  // le os sete dias e separa em duas listas: o que conta TODO dia
+  // (base) e o que conta so em alguns (extras). E assim que o
+  // intermediario passa a valer pela manha e pela noite na sexta e no
+  // sabado, sem valer no resto da semana.
+  const listas = DIAS.map((_, i) =>
+    (linhas.find(x => x.dia_semana === i) || {}).turnos || []);
+  const marcados = new Set(trab.map(t => t.codigo)
+    .filter(c => listas.every(l => l.indexOf(c) >= 0)));
+  const extraT = new Set(trab.map(t => t.codigo)
+    .filter(c => !marcados.has(c) && listas.some(l => l.indexOf(c) >= 0)));
+  const extraD = new Set(DIAS.map((_, i) => i)
+    .filter(i => [...extraT].some(c => listas[i].indexOf(c) >= 0)));
   // Quem mais pode cobrir: qualquer cargo da unidade que o cadastro
   // deixe cobrir. Os do mesmo setor vem primeiro, porque sao o caso
   // comum; os de fora precisam do nome do setor para nao confundir.
@@ -1505,6 +1528,30 @@ function abrirExigencia(cargoId, rotulo) {
           </label>`).join('')}
         </div>
         <div class="sub" style="margin-top:6px">Nenhum marcado = qualquer turno de trabalho conta.</div>
+
+        <label style="margin-top:14px;display:block">Tambem contam, so nestes dias</label>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;padding-top:4px">
+          ${trab.map(t => `<label class="check" style="font-size:15px">
+            <input type="checkbox" class="x-turno-x" value="${esc(t.codigo)}" ${extraT.has(t.codigo) ? 'checked' : ''}>
+            <span><span class="cod" style="background:${esc(t.cor)}">${esc(t.codigo)}</span> ${esc(t.nome)}</span>
+          </label>`).join('')}
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px">
+          ${DIAS.map((d, i) => `<label style="text-align:center;cursor:pointer">
+            <div class="sub" style="font-size:13px">${d}</div>
+            <input type="checkbox" class="x-dia-x" value="${i}" ${extraD.has(i) ? 'checked' : ''}
+                   style="width:22px;height:22px;margin-top:4px">
+          </label>`).join('')}
+        </div>
+        <div class="sub" style="margin-top:6px">Serve para o turno que atravessa dois
+          servicos. O <strong>Intermediario</strong> (11:36 as 22:00) pega o fim do almoco e
+          o jantar: marcado aqui na <strong>Manha</strong> e na <strong>Noite</strong> da
+          aux. de cozinha, nos dias sexta e sabado, quem entrar nele conta nas duas
+          exigencias daquele dia &mdash; uma pessoa no lugar de duas diarias.
+          <br>So vale quem tiver esse turno liberado na ficha dela (<em>Turnos que ela pode
+          receber</em>): e por ai que voce escolhe QUEM pode fazer o horario esticado.
+          Deixe em branco para nao usar. Se nada estiver marcado la em cima, isto aqui e
+          ignorado, porque "qualquer turno" ja inclui tudo.</div>
       </div>
       ${irmaos.length ? `<div class="campo largo">
         <label>Quem mais pode cobrir</label>
@@ -1599,6 +1646,10 @@ async function salvarExigencia(cargoId, rotuloAntigo) {
   const rotulo = document.getElementById('x-rotulo').value.trim();
   if (!rotulo) { toast('De um nome a exigencia.', 'erro'); return; }
   const turnos = [...document.querySelectorAll('.x-turno')].filter(i => i.checked).map(i => i.value);
+  // turno que so conta em alguns dias da semana
+  const turnosEx = [...document.querySelectorAll('.x-turno-x')].filter(i => i.checked).map(i => i.value);
+  const diasEx = new Set([...document.querySelectorAll('.x-dia-x')]
+    .filter(i => i.checked).map(i => Number(i.value)));
   const extras = [...document.querySelectorAll('.x-cobre')].filter(i => i.checked).map(i => i.value);
   // so vale nomear gente dos cargos que ficaram marcados
   const nomeadas = [...document.querySelectorAll('.x-pessoa')]
@@ -1607,7 +1658,11 @@ async function salvarExigencia(cargoId, rotuloAntigo) {
     cargo_id: cargoId,
     dia_semana: Number(i.dataset.dia),
     rotulo,
-    turnos: turnos.length ? turnos : null,
+    turnos: (() => {
+      if (!turnos.length) return null;            // qualquer turno ja inclui tudo
+      const d = Number(i.dataset.dia);
+      return [...new Set(turnos.concat(diasEx.has(d) ? turnosEx : []))];
+    })(),
     cargos_extra: extras,
     extra_pessoas: nomeadas.length ? nomeadas : null,
     extra_so_na_folga: _marcadoX('x-so-folga', true),
