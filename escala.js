@@ -1038,13 +1038,12 @@ function abrirTurno(id) {
       ${t ? '' : `<div class="campo"><label>Codigo</label>
         <input id="t-codigo" maxlength="4" placeholder="ex.: IB" style="text-transform:uppercase"></div>`}
       <div class="campo ${t ? 'largo' : ''}"><label>Nome</label><input id="t-nome" value="${esc(t?.nome || '')}"></div>
-      ${t ? '' : `<div class="campo largo"><label>O que e este codigo</label>
+      <div class="campo largo"><label>O que e este codigo</label>
         <select id="t-trabalha" onchange="document.getElementById('t-horas').style.display = this.value === '1' ? '' : 'none'">
-          <option value="1">Turno de trabalho (tem hora de entrada e saida)</option>
-          <option value="0">Folga ou ausencia (nao trabalha nesse dia)</option>
-        </select></div>`}
+          <option value="1" ${trab ? 'selected' : ''}>Turno de trabalho (tem hora de entrada e saida)</option>
+          <option value="0" ${trab ? '' : 'selected'}>Folga ou ausencia (nao trabalha nesse dia)</option>
+        </select></div>
       <div id="t-horas" class="campos" style="display:${trab ? '' : 'none'}">
-      ${trab || !t ? `
       <div class="campo"><label>Entrada</label><input type="time" id="t-ini" value="${hhmm(t?.hora_inicio)}"></div>
       <div class="campo"><label>Saida</label><input type="time" id="t-fim" value="${hhmm(t?.hora_fim)}"></div>
       <div class="campo"><label>Intervalo (minutos)</label>
@@ -1053,7 +1052,7 @@ function abrirTurno(id) {
         <select id="t-escala">
           <option value="5x2" ${(t?.tipo_escala || '5x2') === '5x2' ? 'selected' : ''}>5x2</option>
           <option value="4x3" ${t?.tipo_escala === '4x3' ? 'selected' : ''}>4x3</option>
-        </select></div>` : ''}
+        </select></div>
       </div>
       <div class="campo"><label>Cor na grade</label><input type="color" id="t-cor" value="${esc(t?.cor || '#0e6b68')}"></div>
       <div class="campo largo"><label class="check">
@@ -1108,12 +1107,27 @@ async function salvarTurno(id) {
     cor: document.getElementById('t-cor').value,
     ativo: document.getElementById('t-ativo').checked,
   };
-  const trab = t ? t.trabalha : document.getElementById('t-trabalha').value === '1';
+  const trab = document.getElementById('t-trabalha').value === '1';
+  dados.trabalha = trab;
   if (trab) {
     dados.hora_inicio = document.getElementById('t-ini').value || null;
     dados.hora_fim = document.getElementById('t-fim').value || null;
     dados.intervalo_min = Number(document.getElementById('t-int').value || 0);
     dados.tipo_escala = document.getElementById('t-escala')?.value || null;
+  } else {
+    // codigo de ausencia nao tem horario: limpa o que tiver sobrado
+    dados.hora_inicio = null; dados.hora_fim = null;
+    dados.intervalo_min = null; dados.tipo_escala = null;
+  }
+  // virar um codigo que ja esta em uso de trabalho para folga (ou o
+  // contrario) muda a escala inteira de quem usa: pede confirmacao
+  if (t && t.trabalha !== trab) {
+    const { pessoas, cobs } = usosDoTurno(t.codigo);
+    if (pessoas.length || cobs.length) {
+      const o = trab ? 'folga/ausencia para turno de trabalho' : 'turno de trabalho para folga/ausencia';
+      if (!confirm(`O codigo ${t.codigo} esta em uso por ${pessoas.length} pessoa(s)`
+        + ` e ${cobs.length} cobertura(s). Mudar de ${o} muda a escala de todo mundo que usa. Continuar?`)) return;
+    }
   }
   if (!t) {
     const cod = document.getElementById('t-codigo').value.trim().toUpperCase();
@@ -1121,7 +1135,7 @@ async function salvarTurno(id) {
     if (TURNOS.some(x => x.unidade_id === unidadeAtual && x.codigo === cod)) {
       toast(`Ja existe o turno ${cod} nesta unidade.`, 'erro'); return;
     }
-    Object.assign(dados, { unidade_id: unidadeAtual, codigo: cod, trabalha: trab,
+    Object.assign(dados, { unidade_id: unidadeAtual, codigo: cod,
                            ordem: Math.max(0, ...TURNOS.map(x => x.ordem || 0)) + 1 });
   }
   const r = t
