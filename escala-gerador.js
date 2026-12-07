@@ -273,7 +273,19 @@ const Gerador = (function () {
         // um dia de trabalho a menos, senao o gerador tentaria repor o
         // dia e sobraria so uma folga F.
         const fg = dias.filter(d => R.ehConcedida(fixo(a.p.id, datas[d]))).length;
-        const alvo = Math.max(0, trabAlvo - fg);
+
+        // Ausencia ja lancada no dia - ferias, atestado, falta, banco de
+        // horas - tambem cumpre o dia. O validador sempre contou assim
+        // ("trab + ausencias + concedidas = devidos"); aqui nao, e por
+        // isso a semana de volta das ferias pedia 5 dias trabalhados em
+        // 2 dias livres e o setor inteiro saia inviavel.
+        const ausFixas = dias.filter(d => {
+          const cod = fixo(a.p.id, datas[d]);
+          if (!cod || cod === 'F' || R.ehConcedida(cod)) return false;
+          const t = turnoPor[cod];
+          return !!(t && !t.trabalha);
+        }).length;
+        const alvo = Math.max(0, trabAlvo - fg - ausFixas);
 
         const L = Linha(); let c = 0;
         dias.forEach(d => { c += poe(L, 1, trab(a, d)); });
@@ -290,6 +302,11 @@ const Gerador = (function () {
         }
 
         // ---- pares de folga seguidas dentro da semana ----
+        // Semana partida por ferias ou atestado nao tem "duas folgas
+        // coladas": os proprios dias parados ja aparecem colados, e na
+        // 4x3 o "exatamente um par" viraria contradicao. O validador
+        // tambem nao cobra a semana nesse caso.
+        if (ausFixas) return;
         const pares = [];
         for (let j = 0; j < 6; j++) {
           const t1 = trab(a, dias[j]), t2 = trab(a, dias[j + 1]);
