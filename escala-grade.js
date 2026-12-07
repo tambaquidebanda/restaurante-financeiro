@@ -10,7 +10,7 @@
    cargoDe, setorDe, turnoDe, ehAdmin, garantirSessao, dataBR, DIAS.
    =================================================================== */
 
-let gradeAno = null, gradeMes = null;     // mes aberto
+let gradeIni = null, gradeFim = null;     // janela aberta (AAAA-MM-DD)
 let gradeVersao = null;                   // linha de escala_versoes
 let GRADE = {};                           // 'pessoaId|AAAA-MM-DD' -> codigo
 let PREFIXO = {};                         // dias do mes anterior, so leitura
@@ -27,39 +27,95 @@ const CORES_AUSENCIA = {
 };
 
 // -------------------------------------------------------------------
-// mes aberto
+// a janela aberta
 // -------------------------------------------------------------------
-function mesPadrao() {
-  // A escala nova comeca no domingo 13/12/2026. Antes disso, abre
-  // dezembro; depois, o mes corrente.
-  const h = new Date();
-  return { ano: h.getFullYear(), mes: h.getMonth() + 1 };
-}
-
-function primeiroDia() { return `${gradeAno}-${String(gradeMes).padStart(2, '0')}-01`; }
-function ultimoDia() {
-  const u = new Date(Date.UTC(gradeAno, gradeMes, 0)).getUTCDate();
-  return `${gradeAno}-${String(gradeMes).padStart(2, '0')}-${String(u).padStart(2, '0')}`;
-}
-function diasDoMes() { return Regras.listaDeDatas(primeiroDia(), ultimoDia()); }
+// A escala nao e mais presa ao mes civil: ela e uma JANELA que comeca
+// num domingo e dura N semanas (4 por padrao, mudavel em
+// Configuracoes). Assim uma escala pode comecar em dezembro e terminar
+// em janeiro, que e como a casa trabalha.
+//
+// A janela fica em escala_versoes.data_inicio / .data_fim. As colunas
+// ano e mes continuam gravadas, so para nao quebrar nada antigo.
 
 const MES_NOME = ['', 'janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho',
                   'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
+function hojeISO() {
+  const h = new Date();
+  return `${h.getFullYear()}-${String(h.getMonth() + 1).padStart(2, '0')}-${String(h.getDate()).padStart(2, '0')}`;
+}
+function domingoDaSemana(iso) { return Regras.maisDias(iso, -Regras.diaSemana(iso)); }
+
+// de quantas semanas e cada escala nova desta unidade
+function semanasPadrao() {
+  const c = (CONFIG_ESCALA || []).find(x => x.unidade_id === unidadeAtual);
+  return Math.max(1, Math.min(12, Number(c?.semanas_padrao) || 4));
+}
+
+// janela sugerida quando ainda nao existe versao nenhuma: o domingo
+// desta semana, pelo numero de semanas configurado
+function janelaPadrao() {
+  const ini = domingoDaSemana(hojeISO());
+  return { ini, fim: Regras.maisDias(ini, semanasPadrao() * 7 - 1) };
+}
+
+function primeiroDia() { return gradeIni; }
+function ultimoDia() { return gradeFim; }
+function diasDoPeriodo() { return Regras.listaDeDatas(primeiroDia(), ultimoDia()); }
+function diasDoMes() { return diasDoPeriodo(); }      // nome antigo, ainda usado
+
+// quantas semanas inteiras a janela tem (0 se nao fecha em semanas)
+function semanasDaJanela() {
+  const n = Regras.listaDeDatas(gradeIni, gradeFim).length;
+  return n % 7 === 0 ? n / 7 : 0;
+}
+
+function rotuloPeriodo() {
+  if (!gradeIni) return 'escala';
+  const sem = semanasDaJanela();
+  return `${dataBR(gradeIni)} a ${dataBR(gradeFim)}`
+    + (sem ? ` &middot; ${sem} semana${sem > 1 ? 's' : ''}` : '');
+}
+function rotuloPeriodoCurto() {
+  return gradeIni ? `${dataBR(gradeIni)} a ${dataBR(gradeFim)}` : '';
+}
+
 // -------------------------------------------------------------------
 // carga
 // -------------------------------------------------------------------
-async function carregarGrade(ano, mes) {
-  if (ano) { gradeAno = ano; gradeMes = mes; }
-  if (!gradeAno) { const p = mesPadrao(); gradeAno = p.ano; gradeMes = p.mes; }
-
+// alvo: 'hoje' (padrao), uma data dentro da janela, ou {ini, fim} para
+// abrir uma janela que ainda nao tem versao criada
+async function carregarGrade(alvo) {
   gradeCarregando = true; gradeErro = null; pintar();
   try {
-    const { data: vs, error: e1 } = await sb.from('escala_versoes').select('*')
-      .eq('unidade_id', unidadeAtual).eq('ano', gradeAno).eq('mes', gradeMes)
-      .neq('status', 'arquivada').limit(1);
-    if (e1) throw e1;
-    gradeVersao = (vs && vs[0]) || null;
+    let v = null;
+    if (alvo && alvo.ini) {
+      // janela pedida na mao: procura versao que comece nela
+      const { data, error } = await sb.from('escala_versoes').select('*')
+        .eq('unidade_id', unidadeAtual).eq('data_inicio', alvo.ini)
+        .neq('status', 'arquivada').limit(1);
+      if (error) throw error;
+      v = (data && data[0]) || null;
+      gradeIni = alvo.ini; gradeFim = alvo.fim;
+    } else {
+      // abre a janela que contem a data pedida (ou hoje); se nao
+      // houver, a ultima que existe
+      const dia = (typeof alvo === 'string' && alvo) || hojeISO();
+      const { data, error } = await sb.from('escala_versoes').select('*')
+        .eq('unidade_id', unidadeAtual).neq('status', 'arquivada')
+        .lte('data_inicio', dia).gte('data_fim', dia).limit(1);
+      if (error) throw error;
+      v = (data && data[0]) || null;
+      if (!v) {
+        const { data: ult } = await sb.from('escala_versoes').select('*')
+          .eq('unidade_id', unidadeAtual).neq('status', 'arquivada')
+          .order('data_inicio', { ascending: false }).limit(1);
+        v = (ult && ult[0]) || null;
+      }
+      if (v) { gradeIni = v.data_inicio; gradeFim = v.data_fim; }
+      else { const j = janelaPadrao(); gradeIni = j.ini; gradeFim = j.fim; }
+    }
+    gradeVersao = v;
 
     GRADE = {}; IMPORTADOS = {};
     if (gradeVersao) {
@@ -75,10 +131,10 @@ async function carregarGrade(ano, mes) {
     // Os 7 dias antes do mes, para as regras 4, 6 e 7 valerem na virada.
     PREFIXO = {};
     const antes = Regras.maisDias(primeiroDia(), -7);
-    const ant = new Date(Date.UTC(gradeAno, gradeMes - 1, 0));
     const { data: vsA } = await sb.from('escala_versoes').select('id')
-      .eq('unidade_id', unidadeAtual).eq('ano', ant.getUTCFullYear())
-      .eq('mes', ant.getUTCMonth() + 1).neq('status', 'arquivada').limit(1);
+      .eq('unidade_id', unidadeAtual).neq('status', 'arquivada')
+      .lt('data_fim', primeiroDia())
+      .order('data_fim', { ascending: false }).limit(1);
     if (vsA && vsA[0]) {
       const ds = await sel('escala_dias', 'funcionario_id,data,codigo',
         q => q.eq('versao_id', vsA[0].id).gte('data', antes)
@@ -115,7 +171,7 @@ function faixaImportada() {
 }
 
 function revalidar() {
-  if (!gradeAno) return;
+  if (!gradeIni) return;
   gradeDiag = Regras.validar({
     pessoas: equipeDaUnidade(),
     turnos: TURNOS.filter(t => t.unidade_id === unidadeAtual),
@@ -127,16 +183,146 @@ function revalidar() {
   });
 }
 
+// -------------------------------------------------------------------
+// andar de uma escala para a outra
+// -------------------------------------------------------------------
+// Procura primeiro a versao vizinha de verdade (a escala anterior pode
+// ter tamanho diferente desta). So se nao existir e que mostra a
+// janela vazia do tamanho padrao, com o botao de criar.
+async function irPeriodo(n) {
+  gradeCarregando = true; pintar();
+  try {
+    const q = sb.from('escala_versoes').select('*')
+      .eq('unidade_id', unidadeAtual).neq('status', 'arquivada');
+    const { data } = n < 0
+      ? await q.lt('data_fim', gradeIni).order('data_fim', { ascending: false }).limit(1)
+      : await q.gt('data_inicio', gradeFim).order('data_inicio', { ascending: true }).limit(1);
+    if (data && data[0]) { await carregarGrade(data[0].data_inicio); return; }
+    const sem = semanasPadrao();
+    const ini = n < 0 ? Regras.maisDias(gradeIni, -sem * 7) : Regras.maisDias(gradeFim, 1);
+    await carregarGrade({ ini, fim: Regras.maisDias(ini, sem * 7 - 1) });
+  } catch (e) {
+    gradeErro = e.message || String(e);
+    gradeCarregando = false; pintar();
+  }
+}
+
+// -------------------------------------------------------------------
+// criar o rascunho
+// -------------------------------------------------------------------
+function abrirCriarVersao() {
+  if (!ehAdmin) return;
+  const ini = Regras.diaSemana(gradeIni) === 0 ? gradeIni : domingoDaSemana(gradeIni);
+  modal('Nova escala', `
+    <div class="campos">
+      <div class="campo"><label>Comeca em (domingo)</label>
+        <input type="date" id="nv-ini" value="${ini}"
+          oninput="document.getElementById('nv-fim').textContent = previsaoFimDaEscala()"></div>
+      <div class="campo"><label>Quantas semanas</label>
+        <input type="number" min="1" max="12" id="nv-sem" value="${semanasPadrao()}"
+          oninput="document.getElementById('nv-fim').textContent = previsaoFimDaEscala()"></div>
+    </div>
+    <p class="sub">Vai de ${dataBR(ini)} ate <strong id="nv-fim">${dataBR(Regras.maisDias(ini, semanasPadrao() * 7 - 1))}</strong>.
+      A escala nao precisa caber num mes: ela pode comecar em dezembro e terminar em janeiro.
+      O padrao de semanas se muda em Cadastro &rsaquo; Configuracoes.</p>
+  `, `
+    <span></span>
+    <div style="display:flex;gap:10px">
+      <button class="btn-sec" onclick="fecharModal()">Cancelar</button>
+      <button class="btn-pri" onclick="criarVersao()">Criar o rascunho</button>
+    </div>
+  `);
+}
+
+// Mudar a janela de uma escala que ja existe. Serve para esticar a
+// escala de dezembro ate 09/01 sem perder o que ja esta preenchido.
+// Os dias que ficarem FORA da janela nova continuam gravados, mas
+// param de aparecer e de ser validados.
+function abrirEditarVersao() {
+  if (!ehAdmin || !gradeVersao) return;
+  const sem = semanasDaJanela() || 4;
+  modal('Periodo desta escala', `
+    <div class="campos">
+      <div class="campo"><label>Comeca em (domingo)</label>
+        <input type="date" id="nv-ini" value="${gradeIni}"
+          oninput="document.getElementById('nv-fim').textContent = previsaoFimDaEscala()"></div>
+      <div class="campo"><label>Quantas semanas</label>
+        <input type="number" min="1" max="12" id="nv-sem" value="${sem}"
+          oninput="document.getElementById('nv-fim').textContent = previsaoFimDaEscala()"></div>
+    </div>
+    <p class="sub">Hoje vai de ${dataBR(gradeIni)} a ${dataBR(gradeFim)}.
+      Vai passar a ir ate <strong id="nv-fim">${dataBR(Regras.maisDias(gradeIni, sem * 7 - 1))}</strong>.
+      Nada do que ja esta preenchido se perde: dia que ficar fora da janela nova
+      so para de aparecer, e volta se voce esticar de novo.</p>
+  `, `
+    <span></span>
+    <div style="display:flex;gap:10px">
+      <button class="btn-sec" onclick="fecharModal()">Cancelar</button>
+      <button class="btn-pri" onclick="salvarPeriodoVersao()">Salvar o periodo</button>
+    </div>
+  `);
+}
+
+async function salvarPeriodoVersao() {
+  if (!(await garantirSessao()) || !gradeVersao) return;
+  const ini = document.getElementById('nv-ini').value;
+  const sem = Math.max(1, Math.min(12, Number(document.getElementById('nv-sem').value) || 1));
+  if (!ini) { toast('Escolha o dia em que a escala comeca.', 'erro'); return; }
+  const fim = Regras.maisDias(ini, sem * 7 - 1);
+
+  const { data: bate } = await sb.from('escala_versoes').select('data_inicio,data_fim')
+    .eq('unidade_id', unidadeAtual).neq('status', 'arquivada').neq('id', gradeVersao.id)
+    .lte('data_inicio', fim).gte('data_fim', ini).limit(1);
+  if (bate && bate[0]) {
+    toast(`Bate com a escala de ${dataBR(bate[0].data_inicio)} a ${dataBR(bate[0].data_fim)}.`, 'erro');
+    return;
+  }
+
+  const [a, m] = ini.split('-');
+  const { error } = await sb.from('escala_versoes')
+    .update({ data_inicio: ini, data_fim: fim, ano: Number(a), mes: Number(m) })
+    .eq('id', gradeVersao.id);
+  if (error) { toast('Nao salvou: ' + error.message, 'erro'); return; }
+  fecharModal();
+  toast('Periodo salvo.', 'ok');
+  await carregarGrade(ini);
+}
+
+function previsaoFimDaEscala() {
+  const ini = document.getElementById('nv-ini').value;
+  const sem = Math.max(1, Math.min(12, Number(document.getElementById('nv-sem').value) || 1));
+  return ini ? dataBR(Regras.maisDias(ini, sem * 7 - 1)) : '-';
+}
+
 async function criarVersao() {
   if (!(await garantirSessao())) return;
+  const ini = document.getElementById('nv-ini')?.value || gradeIni;
+  const sem = Math.max(1, Math.min(12, Number(document.getElementById('nv-sem')?.value) || semanasPadrao()));
+  if (!ini) { toast('Escolha o dia em que a escala comeca.', 'erro'); return; }
+  if (Regras.diaSemana(ini) !== 0
+      && !confirm('A escala nao esta comecando num domingo. A semana da escala vai de domingo a sabado,'
+        + ' entao a primeira e a ultima semana ficam partidas. Criar assim mesmo?')) return;
+  const fim = Regras.maisDias(ini, sem * 7 - 1);
+
+  // nao deixa duas escalas da mesma unidade se sobreporem
+  const { data: bate } = await sb.from('escala_versoes').select('data_inicio,data_fim')
+    .eq('unidade_id', unidadeAtual).neq('status', 'arquivada')
+    .lte('data_inicio', fim).gte('data_fim', ini).limit(1);
+  if (bate && bate[0]) {
+    toast(`Ja existe escala de ${dataBR(bate[0].data_inicio)} a ${dataBR(bate[0].data_fim)} nesta unidade.`, 'erro');
+    return;
+  }
+
+  const [a, m] = ini.split('-');
   const { data, error } = await sb.from('escala_versoes')
-    .insert({ unidade_id: unidadeAtual, ano: gradeAno, mes: gradeMes,
+    .insert({ unidade_id: unidadeAtual, ano: Number(a), mes: Number(m),
+              data_inicio: ini, data_fim: fim,
               status: 'rascunho', criado_por: user?.id })
     .select().single();
   if (error) { toast('Nao criou: ' + error.message, 'erro'); return; }
-  gradeVersao = data;
+  fecharModal();
   toast('Rascunho criado.', 'ok');
-  pintar();
+  await carregarGrade(ini);
 }
 
 // -------------------------------------------------------------------
@@ -165,7 +351,7 @@ function turnosDaPessoa(p) {
 // -------------------------------------------------------------------
 async function porCodigo(pid, iso, cod) {
   if (!ehAdmin) return;
-  if (!gradeVersao) { toast('Crie o rascunho do mes primeiro.', 'erro'); return; }
+  if (!gradeVersao) { toast('Crie a escala deste periodo primeiro.', 'erro'); return; }
   const k = pid + '|' + iso;
   const antes = GRADE[k];
   if (antes === cod) return;
@@ -229,19 +415,20 @@ function abrirDia(pid, iso) {
 // -------------------------------------------------------------------
 function telaGrade() {
   if (gradeCarregando) return '<div class="vazio">Carregando a grade...</div>';
-  if (!gradeAno) { const p = mesPadrao(); gradeAno = p.ano; gradeMes = p.mes; }
+  if (!gradeIni) { const j = janelaPadrao(); gradeIni = j.ini; gradeFim = j.fim; }
 
   const cabecalho = `
     <div class="linha-tit">
-      <h2 class="disp">Escala de ${MES_NOME[gradeMes]} de ${gradeAno}</h2>
+      <h2 class="disp">Escala de ${rotuloPeriodo()}</h2>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <button class="btn-mini" onclick="irMes(-1)">&lsaquo; mes anterior</button>
-        <button class="btn-mini" onclick="irMes(1)">proximo mes &rsaquo;</button>
+        <button class="btn-mini" onclick="irPeriodo(-1)">&lsaquo; anterior</button>
+        <button class="btn-mini" onclick="irPeriodo(1)">proxima &rsaquo;</button>
         <span class="chaveiro vistas">
           <button class="${vistaGrade === 'semana' ? 'on' : ''}" onclick="trocarVista('semana')">Semana</button>
           <button class="${vistaGrade === 'nomes' ? 'on' : ''}" onclick="trocarVista('nomes')">Quem trabalha</button>
           <button class="${vistaGrade === 'grade' ? 'on' : ''}" onclick="trocarVista('grade')">Cobertura</button>
         </span>
+        ${ehAdmin && gradeVersao ? '<button class="btn-mini" onclick="abrirEditarVersao()">periodo</button>' : ''}
         ${gradeVersao ? '<button class="btn-sec" onclick="abrirMural()">Imprimir / mural</button>' : ''}
         ${ehAdmin && gradeVersao ? '<button class="btn-sec" onclick="abrirImportar()">Importar semana anterior</button>' : ''}
         ${ehAdmin && gradeVersao ? '<button class="btn-pri" onclick="abrirGerador()">Gerar escala</button>' : ''}
@@ -253,10 +440,10 @@ function telaGrade() {
   }
   if (!gradeVersao) {
     return cabecalho + `<div class="vazio" style="text-align:left">
-      <strong>Nao existe escala para ${MES_NOME[gradeMes]} de ${gradeAno} nesta unidade.</strong><br><br>
+      <strong>Nao existe escala de ${dataBR(gradeIni)} a ${dataBR(gradeFim)} nesta unidade.</strong><br><br>
       O rascunho comeca vazio e voce preenche dia a dia. Nada fica publicado
       enquanto estiver como rascunho.<br><br>
-      ${ehAdmin ? '<button class="btn-pri" onclick="criarVersao()">Criar o rascunho deste mes</button>'
+      ${ehAdmin ? '<button class="btn-pri" onclick="abrirCriarVersao()">Criar escala</button>'
                 : 'Peca ao administrador para criar.'}</div>`;
   }
 
@@ -351,7 +538,7 @@ function telaGrade() {
     <div class="placar">
       <div class="bloco ${d.erros.length ? 'alerta' : ''}"><div class="n">${d.erros.length}</div><div class="r">problemas</div></div>
       <div class="bloco"><div class="n">${d.avisos.length}</div><div class="r">avisos</div></div>
-      <div class="bloco ${d.diarias.length ? 'alerta' : ''}"><div class="n">${d.diarias.reduce((a, x) => a + x.faltam, 0)}</div><div class="r">diarias no mes</div></div>
+      <div class="bloco ${d.diarias.length ? 'alerta' : ''}"><div class="n">${d.diarias.reduce((a, x) => a + x.faltam, 0)}</div><div class="r">diarias no periodo</div></div>
       <div class="bloco"><div class="n">${Object.keys(GRADE).length}</div><div class="r">dias preenchidos</div></div>
       <div class="bloco ${emBranco ? 'alerta' : ''}"><div class="n">${emBranco}</div><div class="r">dias em branco</div></div>
     </div>
@@ -375,7 +562,7 @@ function telaGrade() {
     ${(() => {
       const fx = faixaImportada();
       if (!fx) return '';
-      return `<div class="sub">A escala deste mes comeca em <strong>${dataBR(inicioDaEscala())}</strong>.
+      return `<div class="sub">Esta escala comeca em <strong>${dataBR(inicioDaEscala())}</strong>.
         Os dias de ${dataBR(fx.de)} a ${dataBR(fx.ate)} vieram da escala anterior: ficam em cinza,
         nao se editam e servem so para as regras de dias seguidos e de descanso valerem na virada.</div>`;
     })()}
@@ -430,7 +617,7 @@ function painelDiarias(d) {
   return `<div class="sub" style="margin-top:10px">Isto nao e erro: sao os postos que o quadro
       contratado nao cobre e que entram como <strong>diaria</strong>.</div>
     <div class="tbox" style="margin-top:8px"><table>
-      <thead><tr><th>Cargo</th><th>Exigencia</th><th class="num">Diarias no mes</th></tr></thead>
+      <thead><tr><th>Cargo</th><th>Exigencia</th><th class="num">Diarias no periodo</th></tr></thead>
       <tbody>${Object.keys(porCargo).sort().map(k => {
         const [c, r] = k.split(' | ');
         return `<tr><td><strong>${esc(c)}</strong></td><td>${esc(r)}</td>
@@ -449,13 +636,6 @@ function alternarPincel() {
   pincelAberto = !pincelAberto;
   if (!pincelAberto) pincel = null;
   pintar();
-}
-
-function irMes(n) {
-  let m = gradeMes + n, a = gradeAno;
-  if (m < 1) { m = 12; a--; }
-  if (m > 12) { m = 1; a++; }
-  carregarGrade(a, m);
 }
 
 /* ===================================================================
@@ -538,7 +718,7 @@ function lerColagem(texto, domingo) {
 
 function abrirImportar() {
   if (!ehAdmin) return;
-  if (!gradeVersao) { toast('Crie o rascunho do mes primeiro.', 'erro'); return; }
+  if (!gradeVersao) { toast('Crie a escala deste periodo primeiro.', 'erro'); return; }
   // domingo sugerido: o da semana anterior ao inicio da escala
   const ini = inicioDaEscala();
   let dom = ini;
@@ -675,7 +855,7 @@ function abrirGerador() {
           Vou montar <strong>${dataBR(ini)} a ${dataBR(fim)}</strong>, um setor por vez,
           respeitando as mesmas regras que o validador cobra: folgas da semana,
           no maximo 6 dias seguidos, 11h entre turnos, 35h em volta da folga unica,
-          domingo de folga no mes e os turnos permitidos de cada pessoa.
+          domingo de folga no periodo e os turnos permitidos de cada pessoa.
           ${faixa ? `Os dias de ${dataBR(faixa.de)} a ${dataBR(faixa.ate)} vieram da
             escala anterior e nao sao tocados.` : ''}
           Onde nao houver gente suficiente, <strong>a falta vira diaria</strong> em vez de erro.
@@ -855,7 +1035,7 @@ async function rodarGerador() {
         Para refazer, volte e troque <em>Manter como esta</em> por <em>Refazer</em>.<br>` : ''}
       Conferi com o validador: <strong>${erros.length} erro(s)</strong>,
       ${diag.problemas.length - erros.length} aviso(s) e
-      <strong>${totDiarias} diaria(s)</strong> no mes.
+      <strong>${totDiarias} diaria(s)</strong> no periodo.
       ${erros.length ? `<br><br>${erros.slice(0, 6).map(p =>
         `&bull; ${esc(p.pessoa || '')}: ${esc(p.texto)}`).join('<br>')}
         ${erros.length > 6 ? `<br>&bull; e mais ${erros.length - 6}.` : ''}` : ''}

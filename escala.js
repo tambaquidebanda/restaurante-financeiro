@@ -31,7 +31,7 @@ const APELIDO_UNIDADE = {
 // Menu em dois niveis: em cima o assunto, em baixo a tela.
 const MENUS = [
   { id: 'escala', rotulo: 'Escala', abas: [
-      { id: 'grade', rotulo: 'Grade do mes' },
+      { id: 'grade', rotulo: 'Grade' },
   ]},
   { id: 'cadastro', rotulo: 'Cadastro', abas: [
       { id: 'equipe',    rotulo: 'Equipe' },
@@ -40,6 +40,7 @@ const MENUS = [
       { id: 'turnos',    rotulo: 'Turnos' },
       { id: 'cobertura', rotulo: 'Cobertura' },
       { id: 'feriados',  rotulo: 'Feriados' },
+      { id: 'config',    rotulo: 'Configuracoes' },
   ]},
 ];
 
@@ -47,6 +48,7 @@ let menuAtual = 'cadastro';
 let abaAtual = 'equipe';
 let unidadeAtual = UNIDADES_ESCALA[0];
 let UNIDADES = [], SETORES = [], CARGOS = [], TURNOS = [], COBERTURA = [], FERIADOS = [], EQUIPE = [];
+let CONFIG_ESCALA = [];                   // escala_config, uma linha por unidade
 let filtro = { texto: '', cargo: '', setor: '', status: 'ativos' };
 
 // ── util ────────────────────────────────────────────────────────
@@ -157,7 +159,7 @@ async function carregar() {
     const { data: perfil } = await sb.from('perfis').select('is_admin').eq('id', user.id).maybeSingle();
     ehAdmin = perfil?.is_admin === true;
 
-    [UNIDADES, SETORES, CARGOS, TURNOS, COBERTURA, FERIADOS, EQUIPE] = await Promise.all([
+    [UNIDADES, SETORES, CARGOS, TURNOS, COBERTURA, FERIADOS, EQUIPE, CONFIG_ESCALA] = await Promise.all([
       sel('unidades', 'id,nome', q => q.in('id', UNIDADES_ESCALA)),
       sel('escala_setores', '*', q => q.order('ordem')),
       sel('escala_cargos', '*', q => q.order('ordem')),
@@ -165,6 +167,7 @@ async function carregar() {
       sel('escala_cobertura', '*'),
       sel('escala_feriados', '*', q => q.order('data')),
       sel('rh_funcionarios', '*', q => q.order('nome')),
+      sel('escala_config', '*').catch(() => []),
     ]);
 
     const selU = document.getElementById('sel-unidade');
@@ -216,7 +219,8 @@ function abrirAba() {
 
 function pintar() {
   const f = { equipe: telaEquipe, setores: telaSetores, cargos: telaCargos, turnos: telaTurnos,
-              cobertura: telaCobertura, feriados: telaFeriados, grade: telaGrade }[abaAtual];
+              cobertura: telaCobertura, feriados: telaFeriados, config: telaConfig,
+              grade: telaGrade }[abaAtual];
   document.getElementById('corpo').innerHTML = f();
 }
 
@@ -1457,6 +1461,50 @@ async function excluirFeriado(id) {
   if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
   FERIADOS = FERIADOS.filter(x => x.id !== id);
   fecharModal(); pintar(); toast('Excluido.', 'ok');
+}
+
+// ════════════════════════════════════════════════════════════════
+// CONFIGURACOES
+// ════════════════════════════════════════════════════════════════
+// Por enquanto so o tamanho da escala. A escala nao e presa ao mes
+// civil: ela e uma janela que comeca num domingo e dura N semanas,
+// entao pode comecar em dezembro e terminar em janeiro.
+
+function configDaUnidade() {
+  return (CONFIG_ESCALA || []).find(c => c.unidade_id === unidadeAtual) || null;
+}
+
+function telaConfig() {
+  const c = configDaUnidade();
+  const sem = Number(c?.semanas_padrao) || 4;
+  const uni = esc(APELIDO_UNIDADE[unidadeAtual] || (UNIDADES.find(u => u.id === unidadeAtual) || {}).nome || '');
+  return `
+    <div class="linha-tit"><h2 class="disp">Configuracoes &middot; ${uni}</h2></div>
+    <div class="tbox" style="padding:18px;max-width:720px">
+      <div class="campos">
+        <div class="campo"><label>De quantas semanas e cada escala</label>
+          <input type="number" min="1" max="12" id="cfg-semanas" value="${sem}"
+            ${ehAdmin ? '' : 'disabled'}></div>
+      </div>
+      <p class="sub">A escala comeca sempre num domingo e vai por semanas inteiras.
+        Com ${sem} semana${sem > 1 ? 's' : ''} ela cobre ${sem * 7} dias e pode atravessar
+        a virada do mes - uma escala de 13/12 a 09/01, por exemplo.
+        Este numero e so a sugestao: na hora de criar cada escala da para mudar.</p>
+      ${ehAdmin ? `<div style="margin-top:14px">
+        <button class="btn-pri" onclick="salvarConfig()">Salvar</button></div>` : ''}
+    </div>`;
+}
+
+async function salvarConfig() {
+  if (!(await garantirSessao())) return;
+  const sem = Math.max(1, Math.min(12, Number(document.getElementById('cfg-semanas').value) || 4));
+  const { data, error } = await sb.from('escala_config')
+    .upsert({ unidade_id: unidadeAtual, semanas_padrao: sem, atualizado_em: new Date().toISOString() },
+            { onConflict: 'unidade_id' })
+    .select().single();
+  if (error) { toast('Nao salvou: ' + error.message, 'erro'); return; }
+  CONFIG_ESCALA = (CONFIG_ESCALA || []).filter(x => x.unidade_id !== unidadeAtual).concat(data);
+  pintar(); toast('Salvo.', 'ok');
 }
 
 // ── modal ───────────────────────────────────────────────────────

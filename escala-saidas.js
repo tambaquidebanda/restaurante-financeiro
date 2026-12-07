@@ -58,7 +58,7 @@ function horarioDoTurno(t) {
 // abrir e fechar
 // ===================================================================
 function abrirMural(tipo, dom0) {
-  if (!gradeVersao) { toast('Nao existe escala neste mes.', 'erro'); return; }
+  if (!gradeVersao) { toast('Nao existe escala neste periodo.', 'erro'); return; }
   const hoje = new Date().toISOString().slice(0, 10);
   const doms = domingosDoMes();
   // comeca na semana de hoje, se ela estiver no mes; senao na primeira
@@ -116,7 +116,7 @@ function pintarMural() {
       <div class="mural-ctrl">
         <select id="m-tipo" onchange="mudouMural()">
           <option value="semana" ${MURAL.tipo === 'semana' ? 'selected' : ''}>Semana (mural)</option>
-          <option value="mes" ${MURAL.tipo === 'mes' ? 'selected' : ''}>Mes inteiro</option>
+          <option value="mes" ${MURAL.tipo === 'mes' ? 'selected' : ''}>Periodo inteiro</option>
           <option value="pessoa" ${MURAL.tipo === 'pessoa' ? 'selected' : ''}>Por pessoa (WhatsApp)</option>
           <option value="diarias" ${MURAL.tipo === 'diarias' ? 'selected' : ''}>Diarias a chamar</option>
         </select>
@@ -354,8 +354,9 @@ function folhasMes(uni) {
           }).join('')}
         </tr>`).join('')}` : '';
 
-      const titulo = `${MES_NOME[gradeMes]} de ${gradeAno}`
-        + (metades.length > 1 ? ` - dias ${dias[0].slice(8)} a ${dias[dias.length - 1].slice(8)}` : '');
+      const titulo = metades.length > 1
+        ? `${dataBR(dias[0])} a ${dataBR(dias[dias.length - 1])}`
+        : rotuloPeriodoCurto();
       folhas.push(`<section class="folha">
         ${cabecalhoFolha(uni, st.nome, titulo)}
         <table class="tmes"><thead><tr><th class="n">Nome</th>${thead}</tr></thead>
@@ -429,14 +430,14 @@ function folhasDiarias(uni) {
     : 'Todos os setores';
 
   return `<section class="folha">
-    ${cabecalhoFolha(uni, 'Diarias a chamar', `${MES_NOME[gradeMes]} de ${gradeAno}`)}
+    ${cabecalhoFolha(uni, 'Diarias a chamar', rotuloPeriodoCurto())}
     <p class="res-nota">${esc(alvo)}. Cada diaria e um turno da cobertura minima que
       o quadro nao fechou. Contratando alguem para aquele turno, a diaria some sozinha.</p>
     ${tabelaDeDiarias(semana, `Semana de ${dataBR(semana[0])} a ${dataBR(semana[6])}`)}
   </section>
   <section class="folha">
-    ${cabecalhoFolha(uni, 'Diarias a chamar', `${MES_NOME[gradeMes]} de ${gradeAno}`)}
-    ${tabelaDeDiarias(mes, 'Mes inteiro')}
+    ${cabecalhoFolha(uni, 'Diarias a chamar', rotuloPeriodoCurto())}
+    ${tabelaDeDiarias(mes, 'Periodo inteiro')}
   </section>`;
 }
 
@@ -519,7 +520,7 @@ function linhasDaPlanilha() {
 function nomeDoArquivo(ext) {
   const uni = ((UNIDADES.find(u => u.id === unidadeAtual) || {}).nome || 'escala')
     .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-');
-  return `escala-${uni}-${gradeAno}-${String(gradeMes).padStart(2, '0')}.${ext}`;
+  return `escala-${uni}-${primeiroDia()}-a-${ultimoDia()}.${ext}`;
 }
 
 function baixarArquivo(nome, conteudo, tipo) {
