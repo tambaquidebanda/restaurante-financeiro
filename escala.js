@@ -1340,7 +1340,7 @@ function abrirExigencia(cargoId, rotulo) {
       </div>
       ${irmaos.length ? `<div class="campo largo">
         <label>Quem mais pode cobrir</label>
-        <div style="display:flex;flex-wrap:wrap;gap:12px;padding-top:4px">
+        <div class="grade-check">
           ${irmaos.map(c => `<label class="check" style="font-size:15px">
             <input type="checkbox" class="x-cobre" value="${c.id}" ${cobrem.has(c.id) ? 'checked' : ''}>
             <span>${esc(c.nome)}${c.fora

@@ -325,7 +325,7 @@
       font-size: 12px; }
     .vn-add:hover { border-color: var(--teal); color: var(--teal); }
 
-    .vd-add { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    .vd-add { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
       gap: 6px; }
     .vd-add .btn-sec { display: flex; flex-direction: column; align-items: flex-start;
       gap: 2px; min-height: 48px; padding: 6px 10px; text-align: left; }
@@ -441,6 +441,12 @@
     .campo .dica { font-size: 12px; font-weight: 400; color: var(--tinta2); line-height: 1.35; text-transform: none; letter-spacing: 0; }
     .check { display: flex; align-items: center; gap: 9px; font-size: 16px; }
     .check input { width: 22px; height: 22px; }
+    /* varias caixinhas de duas linhas (nome + setor): em colunas de verdade,
+       senao o flex-wrap deixa cada quadrado numa altura e largura diferente */
+    .grade-check { display: grid; gap: 10px 14px; padding-top: 6px;
+      grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); }
+    .grade-check .check { align-items: start; }
+    .grade-check .check input { flex: 0 0 auto; margin-top: 1px; }
 
 
     /* ---------------- grade do mes ---------------- */
