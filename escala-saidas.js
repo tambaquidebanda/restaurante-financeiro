@@ -220,6 +220,35 @@ function diariasDoSetor(setorId, dias) {
   return Object.keys(linhas).sort().map(k => linhas[k]);
 }
 
+// --- as vagas de diarista de um cargo, uma linha cada --------------
+// No papel a diaria vale mais como VAGA do que como numero: "Diaria 1"
+// e "Diaria 2" sao duas pessoas a chamar, com o horario escrito do
+// lado. Se a mesma vaga aparece em varios dias da semana, e uma linha
+// so, marcada nos dias em que ela falta.
+function vagasDoCargo(cargoId, dias) {
+  const dentro = new Set(dias || []);
+  const exig = {};
+  ((gradeDiag && gradeDiag.diarias) || []).forEach(x => {
+    if (!dentro.has(x.data) || x.cargo_id !== cargoId) return;
+    if (!exig[x.rotulo]) {
+      const t = turnoDaExigencia(x.turnos);
+      exig[x.rotulo] = { rotulo: x.rotulo, sigla: t.sigla, faixa: t.faixa, porDia: {} };
+    }
+    exig[x.rotulo].porDia[x.data] = (exig[x.rotulo].porDia[x.data] || 0) + x.faltam;
+  });
+  const out = [];
+  Object.keys(exig).sort().forEach(k => {
+    const e = exig[k];
+    const pico = Math.max(0, ...Object.keys(e.porDia).map(iso => e.porDia[iso]));
+    for (let i = 0; i < pico; i++) {
+      const quais = Object.keys(e.porDia).filter(iso => e.porDia[iso] > i);
+      out.push({ rotulo: e.rotulo, sigla: e.sigla, faixa: e.faixa,
+                 n: i + 1, dias: new Set(quais) });
+    }
+  });
+  return out;
+}
+
 // --- quem entra na folha, agrupado por setor e cargo --------------
 function blocosDoMural(dias) {
   const pessoas = equipeDaUnidade()
@@ -229,18 +258,22 @@ function blocosDoMural(dias) {
     .map(st => {
       const cargos = cargosDaUnidade().filter(c => c.setor_id === st.id);
       const linhas = [];
+      let diarias = 0;
       cargos.forEach(c => {
         const gente = pessoas.filter(p => p.cargo_id === c.id)
           .sort((a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
-        if (!gente.length) return;
-        linhas.push({ cargo: c.nome });
+        // cargo sem ninguem cadastrado tambem sai, se tiver vaga aberta
+        const vagas = dias ? vagasDoCargo(c.id, dias) : [];
+        if (!gente.length && !vagas.length) return;
+        const n = vagas.reduce((a, v) => a + v.dias.size, 0);
+        diarias += n;
+        linhas.push({ cargo: c.nome, diarias: n });
         gente.forEach(p => linhas.push({ pessoa: p }));
+        vagas.forEach(v => linhas.push({ vaga: v }));
       });
-      const diarias = dias ? diariasDoSetor(st.id, dias) : [];
       return { st, linhas, diarias };
     })
-    // setor sem ninguem cadastrado mas com diaria tambem sai na folha
-    .filter(b => b.linhas.length || b.diarias.length);
+    .filter(b => b.linhas.length);
 }
 
 function cabecalhoFolha(uni, setor, periodo) {
@@ -275,7 +308,7 @@ function folhasSemana(uni) {
   const blocos = blocosDoMural(dias);
   if (!blocos.length) return '<div class="folha"><p>Nenhum setor com gente cadastrada.</p></div>';
 
-  return blocos.map(({ st, linhas, diarias }) => {
+  return blocos.map(({ st, linhas }) => {
     const usados = [];
     const thead = dias.map(iso => {
       const f = fer[iso];
@@ -286,7 +319,16 @@ function folhasSemana(uni) {
     }).join('');
 
     const corpo = linhas.map(l => {
-      if (l.cargo) return `<tr class="lc"><td colspan="8">${esc(l.cargo)}</td></tr>`;
+      if (l.cargo) return `<tr class="lc"><td colspan="8">${esc(l.cargo)}${
+        l.diarias ? ` &middot; ${l.diarias} diaria${l.diarias > 1 ? 's' : ''} na semana` : ''}</td></tr>`;
+      if (l.vaga) {
+        const v = l.vaga;
+        return `<tr class="ldl"><th class="n">Diaria ${v.n}<span class="sub2">${esc(v.rotulo)}</span></th>
+          ${dias.map(iso => v.dias.has(iso)
+            ? `<td class="c diaria"><span class="sigla">${esc(v.sigla)}</span>
+               <span class="h">${esc(v.faixa)}</span></td>`
+            : '<td class="c vazio">&middot;</td>').join('')}</tr>`;
+      }
       const p = l.pessoa;
       const cels = dias.map(iso => {
         const cod = codigoDoDia(p.id, iso);
@@ -307,25 +349,10 @@ function folhasSemana(uni) {
       return `<tr><th class="n">${esc(nomeExibido(p.nome))}</th>${cels}</tr>`;
     }).join('');
 
-    // ---- as diarias do setor, uma linha por exigencia descoberta ----
-    const totalDiarias = diarias.reduce((n, x) => n + x.total, 0);
-    const corpoDiarias = diarias.length ? `
-      <tr class="lc ld"><td colspan="8">Diarias &middot; ${totalDiarias} na semana</td></tr>
-      ${diarias.map(x => `<tr class="ldl">
-        <th class="n">${esc(x.cargo)}<span class="sub2">${esc(x.rotulo)}</span></th>
-        ${dias.map(iso => {
-          const n = x.porDia[iso] || 0;
-          if (!n) return '<td class="c vazio">&middot;</td>';
-          return `<td class="c diaria"><span class="sigla">${esc(x.sigla)}</span>
-            <span class="h">${esc(x.faixa)}</span>
-            <span class="h i">${n} diaria${n > 1 ? 's' : ''}</span></td>`;
-        }).join('')}
-      </tr>`).join('')}` : '';
-
     return `<section class="folha">
       ${cabecalhoFolha(uni, st.nome, `Semana de ${dataBR(dias[0])} a ${dataBR(dias[6])}`)}
       <table class="tsem"><thead><tr><th class="n">Nome</th>${thead}</tr></thead>
-        <tbody>${corpo}${corpoDiarias}</tbody></table>
+        <tbody>${corpo}</tbody></table>
       ${legendaFolha(usados)}
     </section>`;
   }).join('');
@@ -348,7 +375,7 @@ function folhasMes(uni) {
   if (!blocos.length) return '<div class="folha"><p>Nenhum setor com gente cadastrada.</p></div>';
 
   const folhas = [];
-  blocos.forEach(({ st, linhas, diarias }) => {
+  blocos.forEach(({ st, linhas }) => {
     metades.forEach((dias, k) => {
       const usados = [];
       const thead = dias.map(iso => {
@@ -359,7 +386,19 @@ function folhasMes(uni) {
       }).join('');
 
       const corpo = linhas.map(l => {
-        if (l.cargo) return `<tr class="lc"><td colspan="${dias.length + 1}">${esc(l.cargo)}</td></tr>`;
+        if (l.cargo) return `<tr class="lc"><td colspan="${dias.length + 1}">${esc(l.cargo)}${
+          l.diarias ? ` &middot; ${l.diarias} diaria${l.diarias > 1 ? 's' : ''} no periodo` : ''}</td></tr>`;
+        if (l.vaga) {
+          const v = l.vaga;
+          // vaga que nao cai nesta metade do periodo nao ocupa linha
+          if (!dias.some(iso => v.dias.has(iso))) return '';
+          return `<tr class="ldl"><th class="n">Diaria ${v.n}<span class="sub2">${
+            esc(v.rotulo)} &middot; ${esc(v.sigla)}</span></th>
+            ${dias.map(iso => `<td class="c ${v.dias.has(iso) ? 'diaria' : 'vazio'} ${
+              Regras.diaSemana(iso) === 0 ? 'dom' : ''}">${
+              v.dias.has(iso) ? `<span class="sigla">${esc(v.sigla)}</span>` : '&middot;'}</td>`).join('')}
+          </tr>`;
+        }
         const p = l.pessoa;
         const cels = dias.map(iso => {
           const cod = codigoDoDia(p.id, iso);
@@ -372,28 +411,13 @@ function folhasMes(uni) {
         return `<tr><th class="n">${esc(nomeExibido(p.nome))}</th>${cels}</tr>`;
       }).join('');
 
-      const naMetade = diarias
-        .map(x => ({ x, n: dias.reduce((a, iso) => a + (x.porDia[iso] || 0), 0) }))
-        .filter(o => o.n);
-      const corpoDiarias = naMetade.length ? `
-        <tr class="lc ld"><td colspan="${dias.length + 1}">Diarias &middot; ${
-          naMetade.reduce((a, o) => a + o.n, 0)} no periodo</td></tr>
-        ${naMetade.map(({ x }) => `<tr class="ldl">
-          <th class="n">${esc(x.cargo)}<span class="sub2">${esc(x.rotulo)} &middot; ${esc(x.sigla)}</span></th>
-          ${dias.map(iso => {
-            const n = x.porDia[iso] || 0;
-            return `<td class="c ${n ? 'diaria' : 'vazio'} ${Regras.diaSemana(iso) === 0 ? 'dom' : ''}">${
-              n ? `<span class="sigla">${n}</span>` : '&middot;'}</td>`;
-          }).join('')}
-        </tr>`).join('')}` : '';
-
       const titulo = metades.length > 1
         ? `${dataBR(dias[0])} a ${dataBR(dias[dias.length - 1])}`
         : rotuloPeriodoCurto();
       folhas.push(`<section class="folha">
         ${cabecalhoFolha(uni, st.nome, titulo)}
         <table class="tmes"><thead><tr><th class="n">Nome</th>${thead}</tr></thead>
-          <tbody>${corpo}${corpoDiarias}</tbody></table>
+          <tbody>${corpo}</tbody></table>
         ${k === metades.length - 1 ? legendaFolha(usados) : ''}
       </section>`);
     });
@@ -540,6 +564,7 @@ function linhasDaPlanilha() {
     let cargo = '';
     ls.forEach(l => {
       if (l.cargo) { cargo = l.cargo; return; }
+      if (!l.pessoa) return;              // vaga de diarista nao entra na planilha
       const p = l.pessoa;
       const cods = dias.map(iso => codigoDoDia(p.id, iso) || '');
       const trab = cods.filter(c => { const t = turnoDe(c); return t && t.trabalha; }).length;
