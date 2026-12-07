@@ -1362,11 +1362,18 @@ function telaCobertura() {
             ${rotulos.map(rot => {
               const ex = pega(rot, 0) || linhas.find(c => c.rotulo === rot);
               const extras = (ex.cargos_extra || []).map(id => cargoDe(id)?.nome).filter(Boolean);
+              // acumula agora e dia a dia: a linha resume em que dias vale
+              const acum = DIAS.map((d, i) => pega(rot, i)?.extra_acumula ? d : null).filter(Boolean);
+              const quemEx = (ex.extra_pessoas || [])
+                .map(id => EQUIPE.find(p => p.id === id)).filter(Boolean)
+                .map(p => nomeExibido(p.nome));
               return `<tr>
                 <td><strong>${esc(rot)}</strong>${extras.length
-                  ? `<div class="sub" style="font-size:13px">ou ${esc(extras.join(', '))}${
+                  ? `<div class="sub" style="font-size:13px">ou ${esc(
+                      quemEx.length ? quemEx.join(', ') : extras.join(', '))}${
                       ex.extra_so_na_folga !== false ? ', so na folga' : ', qualquer dia'}${
-                      ex.extra_acumula ? ', acumulando' : ''}</div>` : ''}</td>
+                      acum.length === 7 ? ', acumulando'
+                        : acum.length ? ', acumulando ' + esc(acum.join(' ')) : ''}</div>` : ''}</td>
                 <td>${selosTurnos(ex.turnos)}${(() => {
                   const tetos = DIAS.map((_, d) => pega(rot, d)?.maximo)
                     .filter(x => x !== null && x !== undefined);
@@ -1483,7 +1490,6 @@ function abrirExigencia(cargoId, rotulo) {
       || a.nome.localeCompare(b.nome, 'pt-BR'));
   const cobrem = new Set(base?.cargos_extra || []);
   const soFolga = base ? base.extra_so_na_folga !== false : true;
-  const acumula = !!base?.extra_acumula;
   const nomeadas = new Set(base?.extra_pessoas || []);
 
   modal(rotulo ? `Exigencia: ${esc(rotulo)}` : 'Nova exigencia', `
@@ -1515,10 +1521,22 @@ function abrirExigencia(cargoId, rotulo) {
           <input type="checkbox" id="x-so-folga" ${soFolga ? 'checked' : ''}>
           <span>So quando o <strong>${esc(dono?.nome || 'cargo dono')}</strong> estiver de folga</span>
         </label>
-        <label class="check" style="margin-top:10px">
-          <input type="checkbox" id="x-acumula" ${acumula ? 'checked' : ''}>
-          <span><strong>Acumula</strong> &mdash; responde por este posto sem sair do dela</span>
-        </label>
+        <div style="margin-top:12px">
+          <label style="font-size:13px;color:var(--tinta2);text-transform:uppercase;
+            letter-spacing:.04em;font-weight:700">Acumula &mdash; responde por este posto
+            sem sair do dela</label>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">
+            ${DIAS.map((d, i) => {
+              const l = linhas.find(x => x.dia_semana === i);
+              return `<label style="text-align:center;cursor:pointer">
+                <div class="sub" style="font-size:13px">${d}</div>
+                <input type="checkbox" class="x-acum" data-dia="${i}"
+                       ${l?.extra_acumula ? 'checked' : ''}
+                       style="width:22px;height:22px;margin-top:4px">
+              </label>`;
+            }).join('')}
+          </div>
+        </div>
         <div class="sub" style="margin-top:6px">A exigencia e do <strong>${esc(dono?.nome || 'cargo')}</strong>.
           Marque quem tambem resolve, para o sistema nao acusar falta.
           <br>Com a primeira caixa marcada (o normal), o substituto so conta no dia em que ninguem do
@@ -1529,7 +1547,10 @@ function abrirExigencia(cargoId, rotulo) {
           tem gente sobrando. <strong>Marcado</strong>: ela faz os dois no mesmo dia e continua
           contando nos dois &mdash; serve quando o posto e so responsabilidade, como a
           recepcionista que responde pela supervisao sem deixar a recepcao. Marque so quando
-          as duas funcoes realmente couberem na mesma pessoa, no mesmo horario.</div>
+          as duas funcoes realmente couberem na mesma pessoa, no mesmo horario.
+          <br>E dia a dia porque o movimento nao e igual todo dia: na Supervisao ela acumula
+          de segunda a sabado e no domingo sai mesmo, porque domingo a casa enche e um
+          nao da conta dos dois postos.</div>
       </div>` : ''}
       <div class="campo largo">
         <label>Minimo por dia</label>
@@ -1590,7 +1611,10 @@ async function salvarExigencia(cargoId, rotuloAntigo) {
     cargos_extra: extras,
     extra_pessoas: nomeadas.length ? nomeadas : null,
     extra_so_na_folga: _marcadoX('x-so-folga', true),
-    extra_acumula: _marcadoX('x-acumula', false),
+    extra_acumula: (() => {
+      const cx = document.querySelector(`.x-acum[data-dia="${i.dataset.dia}"]`);
+      return cx ? cx.checked : false;
+    })(),
     minimo: Math.max(0, Number(i.value) || 0),
     maximo: (() => {
       const campo = document.querySelector(`.x-max[data-dia="${i.dataset.dia}"]`);
