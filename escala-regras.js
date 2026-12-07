@@ -70,6 +70,8 @@ const Regras = (function () {
   //   cobertura [{cargo_id,dia_semana,rotulo,turnos,minimo,cargos_extra,
   //               extra_so_na_folga}]
   //   feriados  [{data,tipo}]
+  //   coberturas [{funcionario_id,cargo_id,data_inicio,data_fim,
+  //                dias_semana,turno,ativo}]   quem cobre quem (item 10)
   //   dias      { 'pessoaId|AAAA-MM-DD': 'M' }   o mes sendo montado
   //   prefixo   { 'pessoaId|AAAA-MM-DD': 'M' }   dias ja fechados antes do mes
   //   inicio,fim 'AAAA-MM-DD'
@@ -308,6 +310,28 @@ const Regras = (function () {
       (genteDoCargo[p.cargo_id] = genteDoCargo[p.cargo_id] || []).push(p);
     });
 
+    // ---- item 10: quem cobre quem -------------------------------
+    // No dia da cobertura a pessoa conta no cargo coberto e SAI da
+    // contagem do cargo dela. As regras de descanso dela ja foram
+    // cobradas acima, sem mudanca: cobrir nao muda a jornada.
+    const cobrePara = {};     // 'pessoaId|iso' -> {cargo_id, turno}
+    const quemCobre = {};     // 'cargoId|iso'  -> [{pessoa, turno}]
+    (ctx.coberturas || []).forEach(cb => {
+      if (cb.ativo === false) return;
+      const p = pessoas.find(x => x.id === cb.funcionario_id);
+      if (!p || !cb.cargo_id) return;
+      const de = cb.data_inicio > ctx.inicio ? cb.data_inicio : ctx.inicio;
+      const ate = cb.data_fim < ctx.fim ? cb.data_fim : ctx.fim;
+      if (de > ate) return;
+      listaDeDatas(de, ate).forEach(iso => {
+        if (cb.dias_semana && cb.dias_semana.length
+            && cb.dias_semana.indexOf(diaSemana(iso)) < 0) return;
+        cobrePara[p.id + '|' + iso] = { cargo_id: cb.cargo_id, turno: cb.turno || null };
+        (quemCobre[cb.cargo_id + '|' + iso] = quemCobre[cb.cargo_id + '|' + iso] || [])
+          .push({ pessoa: p, turno: cb.turno || null });
+      });
+    });
+
     datas.forEach(iso => {
       const ds = diaSemana(iso);
       porDia[iso] = {};
@@ -319,8 +343,18 @@ const Regras = (function () {
           return (c.turnos && c.turnos.length) ? c.turnos.includes(cod) : true;
         };
 
-        const donos = genteDoCargo[c.cargo_id] || [];
-        const noTurno = donos.filter(p => aceita(codigoEm(p.id, iso))).length;
+        // quem e do cargo e NAO saiu para cobrir outro cargo hoje
+        const donos = (genteDoCargo[c.cargo_id] || [])
+          .filter(p => !cobrePara[p.id + '|' + iso]);
+        let noTurno = donos.filter(p => aceita(codigoEm(p.id, iso))).length;
+
+        // mais quem veio de fora cobrir este cargo hoje
+        (quemCobre[c.cargo_id + '|' + iso] || []).forEach(x => {
+          const cod = codigoEm(x.pessoa.id, iso);
+          if (!aceita(cod)) return;
+          if (x.turno && x.turno !== cod) return;    // cobertura presa a um turno
+          noTurno++;
+        });
 
         // quantos do cargo dono estao disponiveis hoje (trabalhando em
         // qualquer turno). So entra substituto no lugar de quem falta.
@@ -333,6 +367,7 @@ const Regras = (function () {
             : Math.max(0, c.minimo - disponiveis);
           const candidatos = c.cargos_extra
             .flatMap(id => genteDoCargo[id] || [])
+            .filter(p => !cobrePara[p.id + '|' + iso])
             .filter(p => aceita(codigoEm(p.id, iso))).length;
           doExtra = Math.min(vagas, candidatos);
         }

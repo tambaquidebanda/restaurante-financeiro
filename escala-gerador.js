@@ -77,20 +77,26 @@ const Gerador = (function () {
 
   // ---------------------------------------------------------------
   //  ctx = {
-  //    pessoas, turnos, cargos, cobertura, feriados,  (como no validador)
+  //    pessoas, turnos, cargos, cobertura, feriados, coberturas,
+  //                                                 (como no validador)
   //    fixos,   { 'pessoaId|AAAA-MM-DD': 'M' }  tudo que ja esta decidido:
   //             a semana importada, os meses anteriores e os dias que o
   //             usuario ja preencheu e quer manter
   //    inicio, fim                               janela a gerar
   //  }
   // ---------------------------------------------------------------
+  // setorId pode ser um setor so ou uma LISTA de setores. Quando uma
+  // cobertura do item 10 leva gente de um setor para outro, os dois
+  // param de fechar sozinhos e tem de ser resolvidos juntos - quem
+  // chama agrupa, aqui so recebe a lista pronta.
   function montar(ctx, setorId) {
     const R = Regras;
+    const setorIds = Array.isArray(setorId) ? setorId : [setorId];
     const turnoPor = {};
     (ctx.turnos || []).forEach(t => { turnoPor[t.codigo] = t; });
     const trabalhaveis = (ctx.turnos || []).filter(t => t.trabalha);
 
-    const cargos = (ctx.cargos || []).filter(c => c.setor_id === setorId);
+    const cargos = (ctx.cargos || []).filter(c => setorIds.indexOf(c.setor_id) >= 0);
     const idsCargo = new Set(cargos.map(c => c.id));
     const cargoPor = {};
     cargos.forEach(c => { cargoPor[c.id] = c; });
@@ -518,10 +524,53 @@ const Gerador = (function () {
     const porPessoaDia = {};            // 'idx|dia' -> [z]  (so 1 emprestimo por dia)
     const zDaExigencia = {};            // 'ci|dia'  -> [z]
 
+    // item 10: 'pessoaId|iso' -> turno pedido (ou null) para cada cargo
+    // que ela cobre naquele dia. Uma cobertura e um emprestimo com nome
+    // e data: entra na mesma maquinaria dos cargos_extra.
+    const cobreCargo = {};          // 'cargoId|iso' -> [{pessoa_id, turno}]
+    const saiuParaCobrir = {};      // 'pessoaId|iso' -> true
+    (ctx.coberturas || []).forEach(cb => {
+      if (cb.ativo === false || !cb.cargo_id) return;
+      const de = cb.data_inicio > ctx.inicio ? cb.data_inicio : ctx.inicio;
+      const ate = cb.data_fim < ctx.fim ? cb.data_fim : ctx.fim;
+      if (de > ate) return;
+      R.listaDeDatas(de, ate).forEach(iso => {
+        if (cb.dias_semana && cb.dias_semana.length
+            && cb.dias_semana.indexOf(R.diaSemana(iso)) < 0) return;
+        saiuParaCobrir[cb.funcionario_id + '|' + iso] = true;
+        (cobreCargo[cb.cargo_id + '|' + iso] = cobreCargo[cb.cargo_id + '|' + iso] || [])
+          .push({ pessoa_id: cb.funcionario_id, turno: cb.turno || null });
+      });
+    });
+
     exigencias.forEach((c, ci) => {
-      if (!c.cargos_extra || !c.cargos_extra.length) return;
       const aceita = aceitaDe(c);
       const cods = trabalhaveis.filter(t => aceita(t.codigo)).map(t => t.codigo);
+
+      // ---- as coberturas lancadas a mao (item 10) ----
+      datas.forEach((iso, d) => {
+        if (R.diaSemana(iso) !== c.dia_semana) return;
+        (cobreCargo[c.cargo_id + '|' + iso] || []).forEach(x => {
+          const a = porIdPessoa[x.pessoa_id];
+          if (!a) return;                           // nao esta neste bloco de setores
+          const lista = x.turno ? [x.turno] : cods;
+          lista.forEach(cod => {
+            if (cods.indexOf(cod) < 0) return;      // turno que a exigencia nao aceita
+            const t = trabT(a, d, cod);
+            if (t.tipo !== 'var') return;
+            const z = `q${ci}_${d}_${a.idx}_${cod}`;
+            bin.add(z);
+            const Lz = Linha(); Lz.add(1, z); Lz.add(-1, t.nome);
+            por(Lz, '<= 0', 'q-trabalha');
+            (zDaExigencia[ci + '|' + d] = zDaExigencia[ci + '|' + d] || []).push(z);
+            (porPessoaDia[a.idx + '|' + d] = porPessoaDia[a.idx + '|' + d] || []).push(z);
+            const ke = a.p.cargo_id + '|' + d;
+            (emprestado[ke] = emprestado[ke] || []).push({ z, cod });
+          });
+        });
+      });
+
+      if (!c.cargos_extra || !c.cargos_extra.length) return;
 
       datas.forEach((iso, d) => {
         if (R.diaSemana(iso) !== c.dia_semana) return;
@@ -529,6 +578,7 @@ const Gerador = (function () {
           (pessoasDoCargo[origem] || []).forEach(p => {
             const a = porIdPessoa[p.id];
             if (!a) return;                         // pessoa fixa o mes todo: nao empresta
+            if (saiuParaCobrir[p.id + '|' + iso]) return;   // ja esta cobrindo outro cargo
             cods.forEach(cod => {
               const t = trabT(a, d, cod);
               if (t.tipo !== 'var') return;
@@ -664,7 +714,7 @@ const Gerador = (function () {
     lp.push('End');
 
     return {
-      setor_id: setorId,
+      setor_id: setorIds.length === 1 ? setorIds[0] : setorIds,
       lp: lp.join('\n'),
       ativos, parados, datas, diarias, fixo, estrut,
       nVars: bin.size + ger.size,

@@ -170,6 +170,16 @@ function faixaImportada() {
   return d.length ? { de: d[0], ate: d[d.length - 1] } : null;
 }
 
+// As coberturas que tocam a janela aberta. A pessoa que cobre tem de
+// ser desta unidade: cobertura entre unidades ainda nao entra na
+// contagem (a grade da outra unidade nao esta carregada aqui).
+function coberturasDoPeriodo() {
+  return (QUEM_COBRE || []).filter(c => c.ativo !== false
+    && c.unidade_id === unidadeAtual
+    && (EQUIPE.find(p => p.id === c.funcionario_id) || {}).unidade_id === unidadeAtual
+    && c.data_inicio <= ultimoDia() && c.data_fim >= primeiroDia());
+}
+
 function revalidar() {
   if (!gradeIni) return;
   gradeDiag = Regras.validar({
@@ -178,6 +188,7 @@ function revalidar() {
     cargos: cargosDaUnidade(),
     cobertura: COBERTURA.filter(c => cargosDaUnidade().some(g => g.id === c.cargo_id)),
     feriados: FERIADOS.filter(f => f.unidade_id === unidadeAtual),
+    coberturas: coberturasDoPeriodo(),
     dias: GRADE, prefixo: PREFIXO,
     inicio: inicioDaEscala(), fim: ultimoDia(),
   });
@@ -938,8 +949,40 @@ function contextoGerador(manuais, marcados) {
     cargos: cargosU,
     cobertura: COBERTURA.filter(c => cargosU.some(g => g.id === c.cargo_id)),
     feriados: FERIADOS.filter(f => f.unidade_id === unidadeAtual),
+    coberturas: coberturasDoPeriodo(),
     fixos, inicio: ini, fim,
   };
+}
+
+// Setor a setor so funciona enquanto cada setor fecha sozinho. Uma
+// cobertura do item 10 que leva gente de um setor para outro amarra os
+// dois: a mesma pessoa aparece nas duas contas, e resolver separado
+// deixaria ela trabalhando em dois lugares no mesmo dia. Entao os
+// setores ligados por cobertura viram UM bloco so.
+function agruparSetores(setores, ctx) {
+  const idDoSetor = {};
+  (ctx.cargos || []).forEach(c => { idDoSetor[c.id] = c.setor_id; });
+  const pai = {};
+  setores.forEach(st => { pai[st.id] = st.id; });
+  const raiz = (x) => { while (pai[x] !== x) x = pai[x]; return x; };
+  const juntar = (a, b) => {
+    if (!(a in pai) || !(b in pai)) return;
+    const ra = raiz(a), rb = raiz(b);
+    if (ra !== rb) pai[rb] = ra;
+  };
+
+  (ctx.coberturas || []).forEach(cb => {
+    const p = (ctx.pessoas || []).find(x => x.id === cb.funcionario_id);
+    if (!p) return;
+    juntar(idDoSetor[p.cargo_id], idDoSetor[cb.cargo_id]);
+  });
+
+  const blocos = {};
+  setores.forEach(st => { (blocos[raiz(st.id)] = blocos[raiz(st.id)] || []).push(st); });
+  return Object.keys(blocos).map(k => {
+    const grupo = blocos[k];
+    return { ids: grupo.map(x => x.id), nome: grupo.map(x => x.nome).join(' + ') };
+  });
 }
 
 async function rodarGerador() {
@@ -956,7 +999,7 @@ async function rodarGerador() {
     btn.textContent = 'Gerar'; return; }
 
   const ctx = contextoGerador(manuais, marcados);
-  const setores = setoresDaUnidade().filter(st => marcados.has(st.id));
+  const setores = agruparSetores(setoresDaUnidade().filter(st => marcados.has(st.id)), ctx);
   GERANDO = { setores: [], dias: {}, parando: false, ctx };
 
   const pintarAndamento = () => {
@@ -979,7 +1022,7 @@ async function rodarGerador() {
     if (!GERANDO || GERANDO.parando) return;
     let modelo;
     try {
-      modelo = Gerador.montar(ctx, st.id);
+      modelo = Gerador.montar(ctx, st.ids);
     } catch (e) {
       GERANDO.setores.push({ nome: st.nome, pessoas: 0, erro: 'nao montou: ' + e.message });
       pintarAndamento(); continue;

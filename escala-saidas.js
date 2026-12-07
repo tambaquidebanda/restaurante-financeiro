@@ -25,6 +25,23 @@ function domingosDoMes() {
   return out;
 }
 
+// --- item 10: a cobertura que vale para esta pessoa neste dia ------
+// Devolve o texto curto que vai embaixo do codigo na folha impressa:
+// "cobre Copeiro Louca" ou "cobre a ZENILDA".
+function coberturaDoDia(pid, iso) {
+  const c = (typeof QUEM_COBRE === 'undefined' ? [] : QUEM_COBRE).find(x =>
+    x.ativo !== false && x.funcionario_id === pid
+    && x.data_inicio <= iso && x.data_fim >= iso
+    && (!x.dias_semana || !x.dias_semana.length
+        || x.dias_semana.indexOf(Regras.diaSemana(iso)) >= 0));
+  if (!c) return null;
+  if (c.turno && c.turno !== codigoDoDia(pid, iso)) return null;
+  const coberto = c.coberto_id && EQUIPE.find(p => p.id === c.coberto_id);
+  if (coberto) return 'cobre ' + nomeExibido(coberto.nome);
+  const cargo = CARGOS.find(x => x.id === c.cargo_id);
+  return 'cobre ' + (cargo ? cargo.nome : 'outro cargo');
+}
+
 // --- o codigo do dia, venha da escala do mes ou da semana importada
 function codigoDoDia(pid, iso) {
   const k = pid + '|' + iso;
@@ -267,9 +284,11 @@ function folhasSemana(uni) {
             <span class="h">${esc(t ? t.nome : '')}</span></td>`;
         }
         const iv = intervaloDoTurno(t);
-        return `<td class="c"><span class="sigla">${esc(cod)}</span>
+        const cob = coberturaDoDia(p.id, iso);
+        return `<td class="c ${cob ? 'cobrindo' : ''}"><span class="sigla">${esc(cod)}</span>
           <span class="h">${esc(faixaDoTurno(t))}</span>
-          ${iv ? `<span class="h i">${esc(iv)}</span>` : ''}</td>`;
+          ${iv ? `<span class="h i">${esc(iv)}</span>` : ''}
+          ${cob ? `<span class="h cob">${esc(cob)}</span>` : ''}</td>`;
       }).join('');
       return `<tr><th class="n">${esc(nomeExibido(p.nome))}</th>${cels}</tr>`;
     }).join('');

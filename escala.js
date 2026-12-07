@@ -39,6 +39,7 @@ const MENUS = [
       { id: 'cargos',    rotulo: 'Cargos' },
       { id: 'turnos',    rotulo: 'Turnos' },
       { id: 'cobertura', rotulo: 'Cobertura' },
+      { id: 'quemcobre', rotulo: 'Quem cobre quem' },
       { id: 'feriados',  rotulo: 'Feriados' },
       { id: 'config',    rotulo: 'Configuracoes' },
   ]},
@@ -49,6 +50,8 @@ let abaAtual = 'equipe';
 let unidadeAtual = UNIDADES_ESCALA[0];
 let UNIDADES = [], SETORES = [], CARGOS = [], TURNOS = [], COBERTURA = [], FERIADOS = [], EQUIPE = [];
 let CONFIG_ESCALA = [];                   // escala_config, uma linha por unidade
+let QUEM_COBRE = [];                      // escala_coberturas (nao confundir com COBERTURA,
+                                          // que e a cobertura MINIMA por cargo e dia)
 let filtro = { texto: '', cargo: '', setor: '', status: 'ativos' };
 
 // ── util ────────────────────────────────────────────────────────
@@ -159,7 +162,8 @@ async function carregar() {
     const { data: perfil } = await sb.from('perfis').select('is_admin').eq('id', user.id).maybeSingle();
     ehAdmin = perfil?.is_admin === true;
 
-    [UNIDADES, SETORES, CARGOS, TURNOS, COBERTURA, FERIADOS, EQUIPE, CONFIG_ESCALA] = await Promise.all([
+    [UNIDADES, SETORES, CARGOS, TURNOS, COBERTURA, FERIADOS, EQUIPE, CONFIG_ESCALA,
+     QUEM_COBRE] = await Promise.all([
       sel('unidades', 'id,nome', q => q.in('id', UNIDADES_ESCALA)),
       sel('escala_setores', '*', q => q.order('ordem')),
       sel('escala_cargos', '*', q => q.order('ordem')),
@@ -168,6 +172,7 @@ async function carregar() {
       sel('escala_feriados', '*', q => q.order('data')),
       sel('rh_funcionarios', '*', q => q.order('nome')),
       sel('escala_config', '*').catch(() => []),
+      sel('escala_coberturas', '*', q => q.order('data_inicio')).catch(() => []),
     ]);
 
     const selU = document.getElementById('sel-unidade');
@@ -219,7 +224,8 @@ function abrirAba() {
 
 function pintar() {
   const f = { equipe: telaEquipe, setores: telaSetores, cargos: telaCargos, turnos: telaTurnos,
-              cobertura: telaCobertura, feriados: telaFeriados, config: telaConfig,
+              cobertura: telaCobertura, quemcobre: telaQuemCobre,
+              feriados: telaFeriados, config: telaConfig,
               grade: telaGrade }[abaAtual];
   document.getElementById('corpo').innerHTML = f();
 }
@@ -917,6 +923,11 @@ function abrirCargo(id) {
         <input type="number" min="0" id="s-ordem" value="${c?.ordem ?? 99}"></div>
       <div class="campo largo"><label class="check">
         <input type="checkbox" id="s-ativo" ${c?.ativo !== false ? 'checked' : ''}><span>Cargo ativo</span></label></div>
+      <div class="campo largo"><label class="check">
+        <input type="checkbox" id="s-cobre" ${c?.pode_cobrir !== false ? 'checked' : ''}>
+        <span>Pode cobrir outro cargo</span></label>
+        <span class="sub2">Desmarcado, a pessoa deste cargo nao aparece na tela "Quem cobre quem".
+          E o caso do garcom, que ganha comissao sobre as proprias vendas.</span></div>
     </div>
   `, `
     ${c ? `<button class="btn-mini btn-perigo" onclick="excluirCargo('${c.id}')">Excluir</button>` : '<span></span>'}
@@ -958,6 +969,7 @@ async function salvarCargo(id) {
     pessoas_previstas: prev === '' ? null : Number(prev),
     ordem: Number(document.getElementById('s-ordem').value || 99),
     ativo: document.getElementById('s-ativo').checked,
+    pode_cobrir: document.getElementById('s-cobre').checked,
   };
   const r = id
     ? await sb.from('escala_cargos').update(dados).eq('id', id).select().single()
@@ -1461,6 +1473,221 @@ async function excluirFeriado(id) {
   if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
   FERIADOS = FERIADOS.filter(x => x.id !== id);
   fecharModal(); pintar(); toast('Excluido.', 'ok');
+}
+
+// ════════════════════════════════════════════════════════════════
+// QUEM COBRE QUEM  (escala_coberturas)
+// ════════════════════════════════════════════════════════════════
+// Lancamento manual do supervisor: nos dias marcados, a pessoa conta
+// no cargo coberto e SAI da contagem do cargo dela. As regras de
+// descanso dela continuam valendo normalmente.
+//
+// Nao confundir com a aba Cobertura, que e a exigencia minima de cada
+// cargo por dia da semana.
+
+const MOTIVOS_COBERTURA = [
+  ['folga', 'Folga'], ['ferias', 'Ferias'], ['falta', 'Falta'], ['outro', 'Outro'],
+];
+const DIAS_CURTO = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sab'];
+
+function pessoaDe(id) { return EQUIPE.find(p => p.id === id); }
+
+// as coberturas que interessam a esta unidade: as que acontecem aqui,
+// mais as que levam gente daqui para outra unidade
+function coberturasDaUnidade() {
+  return (QUEM_COBRE || []).filter(c =>
+    c.unidade_id === unidadeAtual || pessoaDe(c.funcionario_id)?.unidade_id === unidadeAtual);
+}
+
+function nomeUnidade(id) {
+  return APELIDO_UNIDADE[id] || (UNIDADES.find(u => u.id === id) || {}).nome || '?';
+}
+
+function textoDosDias(c) {
+  if (!c.dias_semana || !c.dias_semana.length) return 'todos os dias';
+  return c.dias_semana.slice().sort((a, b) => a - b).map(d => DIAS_CURTO[d]).join(', ');
+}
+
+function telaQuemCobre() {
+  const lista = coberturasDaUnidade()
+    .sort((a, b) => a.data_inicio.localeCompare(b.data_inicio));
+
+  const linhas = lista.map(c => {
+    const p = pessoaDe(c.funcionario_id);
+    const cargo = CARGOS.find(x => x.id === c.cargo_id);
+    const coberto = c.coberto_id ? pessoaDe(c.coberto_id) : null;
+    const fora = p && p.unidade_id !== c.unidade_id;
+    return `<tr class="${c.ativo === false ? 'desl' : ''}">
+      <td><strong>${esc(p ? nomeExibido(p.nome) : '?')}</strong>
+        <span class="sub2">${esc(cargoDe(p?.cargo_id)?.nome || '')}</span></td>
+      <td>${esc(cargo?.nome || '(cargo apagado)')}
+        ${coberto ? `<span class="sub2">no lugar de ${esc(nomeExibido(coberto.nome))}</span>` : ''}</td>
+      <td>${esc(nomeUnidade(c.unidade_id))}
+        ${fora ? '<span class="tag t-av">outra unidade</span>' : ''}</td>
+      <td>${dataBR(c.data_inicio)} a ${dataBR(c.data_fim)}
+        <span class="sub2">${esc(textoDosDias(c))}</span></td>
+      <td>${esc(c.turno || 'qualquer turno')}</td>
+      <td>${esc((MOTIVOS_COBERTURA.find(m => m[0] === c.motivo) || [,'-'])[1])}</td>
+      <td style="text-align:right">${ehAdmin
+        ? `<button class="btn-mini" onclick="abrirQuemCobre('${c.id}')">Editar</button>` : ''}</td>
+    </tr>`;
+  }).join('');
+
+  return `
+    <div class="linha-tit">
+      <h2 class="disp">Quem cobre quem</h2>
+      ${ehAdmin ? '<button class="btn-pri" onclick="abrirQuemCobre()">+ Nova cobertura</button>' : ''}
+    </div>
+    <div class="sub">Nos dias marcados a pessoa conta no cargo coberto e sai da contagem do cargo dela.
+      As regras de descanso dela continuam valendo. Cargo marcado como "nao pode cobrir" na tela de
+      Cargos nao aparece aqui - e o caso do garcom, que ganha comissao sobre as proprias vendas.</div>
+    ${lista.length ? `<div class="tbox"><table>
+      <thead><tr><th>Quem cobre</th><th>Cobre o cargo</th><th>Onde</th>
+        <th>Quando</th><th>Turno</th><th>Motivo</th><th></th></tr></thead>
+      <tbody>${linhas}</tbody></table></div>`
+      : '<div class="vazio">Nenhuma cobertura lancada.</div>'}`;
+}
+
+// quem pode ser escalado para cobrir: gente ativa cujo cargo deixa cobrir
+function candidatosACobrir() {
+  return EQUIPE.filter(p => p.status !== 'desligado' && p.tipo_contrato !== 'diarista'
+      && cargoDe(p.cargo_id)?.pode_cobrir !== false)
+    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+
+function abrirQuemCobre(id) {
+  if (!ehAdmin) return;
+  const c = id ? QUEM_COBRE.find(x => x.id === id) : null;
+  const hoje = new Date().toISOString().slice(0, 10);
+  const gente = candidatosACobrir();
+  const marcados = new Set(c?.dias_semana || []);
+  const trab = TURNOS.filter(t => t.unidade_id === (c?.unidade_id || unidadeAtual) && t.trabalha);
+
+  modal(c ? 'Cobertura' : 'Nova cobertura', `
+    <div class="campos">
+      <div class="campo largo"><label>Quem cobre</label>
+        <select id="qc-quem">${gente.map(p => `<option value="${p.id}"
+          ${c?.funcionario_id === p.id ? 'selected' : ''}>${esc(nomeExibido(p.nome))}
+          &mdash; ${esc(cargoDe(p.cargo_id)?.nome || '')} (${esc(nomeUnidade(p.unidade_id))})</option>`).join('')}</select></div>
+
+      <div class="campo"><label>Unidade onde vai cobrir</label>
+        <select id="qc-uni" onchange="recarregarCargosDaCobertura()">
+          ${UNIDADES.map(u => `<option value="${u.id}"
+            ${(c?.unidade_id || unidadeAtual) === u.id ? 'selected' : ''}>${esc(nomeUnidade(u.id))}</option>`).join('')}
+        </select></div>
+      <div class="campo"><label>Cargo coberto</label>
+        <select id="qc-cargo">${cargosParaCobrir(c?.unidade_id || unidadeAtual, c?.cargo_id)}</select></div>
+
+      <div class="campo largo"><label>No lugar de quem (opcional)</label>
+        <select id="qc-coberto"><option value="">-- so o cargo, sem nomear pessoa --</option>
+          ${EQUIPE.filter(p => p.status !== 'desligado').map(p => `<option value="${p.id}"
+            ${c?.coberto_id === p.id ? 'selected' : ''}>${esc(nomeExibido(p.nome))}
+            &mdash; ${esc(cargoDe(p.cargo_id)?.nome || '')}</option>`).join('')}</select></div>
+
+      <div class="campo"><label>De</label>
+        <input type="date" id="qc-de" value="${c?.data_inicio || hoje}"></div>
+      <div class="campo"><label>Ate</label>
+        <input type="date" id="qc-ate" value="${c?.data_fim || hoje}"></div>
+
+      <div class="campo largo"><label>Em quais dias da semana</label>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;padding-top:4px">
+          ${DIAS_CURTO.map((d, i) => `<label class="check" style="font-size:15px">
+            <input type="checkbox" class="qc-dia" value="${i}" ${marcados.has(i) ? 'checked' : ''}>
+            <span>${d}</span></label>`).join('')}
+        </div>
+        <span class="sub2">Marque so os dias em que a cobertura acontece de verdade.
+          No dia marcado a pessoa sai do cargo dela - se marcar todos, o cargo dela
+          fica descoberto todos os dias. Nenhum marcado = todos os dias do periodo.</span></div>
+
+      <div class="campo"><label>Turno</label>
+        <select id="qc-turno"><option value="">Qualquer turno que sirva</option>
+          ${trab.map(t => `<option value="${esc(t.codigo)}" ${c?.turno === t.codigo ? 'selected' : ''}>
+            ${esc(t.codigo)} &mdash; ${esc(t.nome)}</option>`).join('')}</select></div>
+      <div class="campo"><label>Motivo</label>
+        <select id="qc-motivo">${MOTIVOS_COBERTURA.map(([v, r]) => `<option value="${v}"
+          ${(c?.motivo || 'folga') === v ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
+
+      <div class="campo largo"><label>Observacao</label>
+        <input id="qc-obs" value="${esc(c?.observacao || '')}"></div>
+      <div class="campo largo"><label class="check">
+        <input type="checkbox" id="qc-ativo" ${c?.ativo !== false ? 'checked' : ''}>
+        <span>Cobertura em vigor</span></label></div>
+    </div>
+  `, `
+    ${c ? `<button class="btn-mini btn-perigo" onclick="excluirQuemCobre('${c.id}')">Excluir</button>` : '<span></span>'}
+    <div style="display:flex;gap:10px">
+      <button class="btn-sec" onclick="fecharModal()">Cancelar</button>
+      <button class="btn-pri" onclick="salvarQuemCobre(${c ? `'${c.id}'` : 'null'})">Salvar</button>
+    </div>
+  `);
+}
+
+function cargosParaCobrir(unidadeId, escolhido) {
+  const setores = SETORES.filter(s => s.unidade_id === unidadeId).map(s => s.id);
+  return CARGOS.filter(c => setores.includes(c.setor_id))
+    .map(c => `<option value="${c.id}" ${escolhido === c.id ? 'selected' : ''}>
+      ${esc(setorDe(c.setor_id)?.nome || '')} &rsaquo; ${esc(c.nome)}</option>`).join('');
+}
+
+function recarregarCargosDaCobertura() {
+  const u = document.getElementById('qc-uni').value;
+  document.getElementById('qc-cargo').innerHTML = cargosParaCobrir(u, null);
+}
+
+async function salvarQuemCobre(id) {
+  if (!(await garantirSessao())) return;
+  const de = document.getElementById('qc-de').value;
+  const ate = document.getElementById('qc-ate').value;
+  if (!de || !ate) { toast('Preencha o periodo.', 'erro'); return; }
+  if (ate < de) { toast('A data final e antes da inicial.', 'erro'); return; }
+
+  const quem = document.getElementById('qc-quem').value;
+  const cargoId = document.getElementById('qc-cargo').value;
+  if (!quem || !cargoId) { toast('Escolha quem cobre e o cargo coberto.', 'erro'); return; }
+
+  const p = pessoaDe(quem);
+  if (cargoDe(p?.cargo_id)?.pode_cobrir === false) {
+    toast(`${cargoDe(p.cargo_id).nome} nao pode cobrir outro cargo.`, 'erro'); return;
+  }
+  if (p?.cargo_id === cargoId) {
+    toast('Essa pessoa ja e desse cargo - nao precisa de cobertura.', 'erro'); return;
+  }
+
+  const dias = [...document.querySelectorAll('.qc-dia')].filter(i => i.checked).map(i => Number(i.value));
+  const dados = {
+    unidade_id: document.getElementById('qc-uni').value,
+    funcionario_id: quem,
+    cargo_id: cargoId,
+    coberto_id: document.getElementById('qc-coberto').value || null,
+    data_inicio: de, data_fim: ate,
+    dias_semana: dias.length ? dias : null,
+    turno: document.getElementById('qc-turno').value || null,
+    motivo: document.getElementById('qc-motivo').value,
+    observacao: document.getElementById('qc-obs').value.trim() || null,
+    ativo: document.getElementById('qc-ativo').checked,
+  };
+  const r = id
+    ? await sb.from('escala_coberturas').update(dados).eq('id', id).select().single()
+    : await sb.from('escala_coberturas').insert(dados).select().single();
+  if (r.error) { toast('Nao salvou: ' + r.error.message, 'erro'); return; }
+  QUEM_COBRE = id ? QUEM_COBRE.map(x => x.id === id ? r.data : x) : QUEM_COBRE.concat(r.data);
+  fecharModal();
+  if (typeof revalidar === 'function') revalidar();
+  pintar(); toast('Salvo.', 'ok');
+}
+
+async function excluirQuemCobre(id) {
+  const c = QUEM_COBRE.find(x => x.id === id);
+  if (!c) return;
+  const p = pessoaDe(c.funcionario_id);
+  if (!confirm(`Excluir a cobertura de ${p ? p.nome : '?'} de ${dataBR(c.data_inicio)} a ${dataBR(c.data_fim)}?`)) return;
+  if (!(await garantirSessao())) return;
+  const { error } = await sb.from('escala_coberturas').delete().eq('id', id);
+  if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
+  QUEM_COBRE = QUEM_COBRE.filter(x => x.id !== id);
+  fecharModal();
+  if (typeof revalidar === 'function') revalidar();
+  pintar(); toast('Excluido.', 'ok');
 }
 
 // ════════════════════════════════════════════════════════════════
