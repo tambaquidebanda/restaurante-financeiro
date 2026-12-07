@@ -1154,7 +1154,14 @@ function telaCobertura() {
                 <td><strong>${esc(rot)}</strong>${extras.length
                   ? `<div class="sub" style="font-size:13px">ou ${esc(extras.join(', '))}${
                       ex.extra_so_na_folga !== false ? ', so na folga' : ', qualquer dia'}</div>` : ''}</td>
-                <td>${selosTurnos(ex.turnos)}</td>
+                <td>${selosTurnos(ex.turnos)}${(() => {
+                  const tetos = DIAS.map((_, d) => pega(rot, d)?.maximo)
+                    .filter(x => x !== null && x !== undefined);
+                  if (!tetos.length) return '';
+                  const min = Math.min(...tetos), max = Math.max(...tetos);
+                  return `<div class="sub" style="font-size:13px">teto ${
+                    min === max ? min : min + ' a ' + max} por dia</div>`;
+                })()}</td>
                 ${DIAS.map((_, d) => {
                   const c = pega(rot, d);
                   if (!c) return '<td class="num">—</td>';
@@ -1258,6 +1265,25 @@ function abrirExigencia(cargoId, rotulo) {
             </div>`;
           }).join('')}
         </div>
+        <div class="sub" style="margin-top:4px">Quanta gente o dia precisa, no minimo.
+          Menos que isso vira diaria.</div>
+      </div>
+      <div class="campo largo">
+        <label>Maximo por dia (teto)</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${DIAS.map((d, i) => {
+            const c = linhas.find(x => x.dia_semana === i);
+            return `<div style="text-align:center">
+              <div class="sub" style="font-size:13px">${d}</div>
+              <input type="number" min="0" class="x-max" data-dia="${i}"
+                     value="${c?.maximo ?? ''}" placeholder="-"
+                     style="width:56px;text-align:center;min-height:42px;padding:4px;border:1px solid var(--borda2);border-radius:8px">
+            </div>`;
+          }).join('')}
+        </div>
+        <div class="sub" style="margin-top:4px">Em branco = sem teto, o gerador poe quanta
+          gente sobrar. Com teto, a sobra vai para os dias de teto maior - e assim voce
+          escolhe onde ela cai (sexta, sabado e domingo, por exemplo).</div>
       </div>
     </div>
   `, `
@@ -1283,6 +1309,11 @@ async function salvarExigencia(cargoId, rotuloAntigo) {
     cargos_extra: extras,
     extra_so_na_folga: _marcadoX('x-so-folga', true),
     minimo: Math.max(0, Number(i.value) || 0),
+    maximo: (() => {
+      const campo = document.querySelector(`.x-max[data-dia="${i.dataset.dia}"]`);
+      const v = campo ? campo.value.trim() : '';
+      return v === '' ? null : Math.max(0, Number(v) || 0);
+    })(),
   }));
 
   if (rotuloAntigo && rotuloAntigo !== rotulo) {

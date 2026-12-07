@@ -31,6 +31,9 @@ const Gerador = (function () {
   // aceita um buraco quando nao existe gente para tapar.
   const PESO = {
     diaria: 1000,     // faltou alguem para a cobertura minima
+    diaria2: 10000,   // o SEGUNDO buraco do mesmo cargo no mesmo dia:
+                      // melhor um setor com um furo do que um setor vazio
+    excesso: 200,     // passou do teto de gente que o cargo aceita no dia
     separada: 12,     // 5x2 com as duas folgas separadas
     junto: 25,        // destoou do dia de folga do seu grupo
     troca: 4,         // trabalhou fora do turno de costume
@@ -477,6 +480,7 @@ const Gerador = (function () {
 
     // ---- passo 2: a conta da cobertura, ja descontando quem saiu ----
     const diarias = [];
+    const buracoDoCargo = {};           // 'cargo|dia' -> [s]
     exigencias.forEach((c, ci) => {
       const aceita = aceitaDe(c);
       const cods = trabalhaveis.filter(t => aceita(t.codigo)).map(t => t.codigo);
@@ -515,15 +519,54 @@ const Gerador = (function () {
         }
 
         const s = `s${ci}_${d}`;
-        ger.add(s); obj.add(PESO.diaria, s);
+        ger.add(s);
         L.add(1, s);
+        (buracoDoCargo[c.cargo_id + '|' + d] = buracoDoCargo[c.cargo_id + '|' + d] || []).push(s);
         diarias.push({
           nome: s, data: iso, cargo_id: c.cargo_id,
           cargo: (cargoPor[c.cargo_id] || {}).nome || '?',
           rotulo: c.rotulo, turnos: c.turnos, minimo: c.minimo || 0,
         });
         por(L, '>= ' + ((c.minimo || 0) - c0), 'cobertura');
+
+        // ---- teto: quanta gente o cargo aceita neste dia ----
+        // E solto de proposito: se nao der para respeitar, o gerador
+        // passa do teto e paga o preco, em vez de travar.
+        const teto = (c.maximo === null || c.maximo === undefined || c.maximo === '')
+          ? null : Math.max(Number(c.maximo), c.minimo || 0);
+        if (teto !== null) {
+          const Lt = Linha(); let ct = 0;
+          (pessoasDoCargo[c.cargo_id] || []).forEach(p => {
+            const a = porIdPessoa[p.id];
+            if (!a) { ct += aceita(fixo(p.id, iso)) ? 1 : 0; return; }
+            cods.forEach(cod => { ct += poe(Lt, 1, trabT(a, d, cod)); });
+          });
+          (emprestado[c.cargo_id + '|' + d] || []).forEach(e => {
+            if (aceita(e.cod)) Lt.add(-1, e.z);
+          });
+          (zDaExigencia[ci + '|' + d] || []).forEach(z => Lt.add(1, z));
+          const ex = `ex${ci}_${d}`;
+          ger.add(ex); obj.add(PESO.excesso, ex);
+          Lt.add(-1, ex);
+          por(Lt, '<= ' + (teto - ct), 'teto');
+        }
       });
+    });
+
+    // ---- o primeiro buraco do cargo no dia custa 1; os outros, 10 ----
+    // Assim o gerador espalha os furos em vez de deixar um setor
+    // inteiro sem ninguem num dia.
+    Object.keys(buracoDoCargo).forEach(k => {
+      const ss = buracoDoCargo[k];
+      const h1 = 'h1_' + k.replace(/[^A-Za-z0-9]/g, '');
+      const h2 = 'h2_' + k.replace(/[^A-Za-z0-9]/g, '');
+      bin.add(h1); ger.add(h2);
+      obj.add(PESO.diaria, h1);
+      obj.add(PESO.diaria2, h2);
+      const L = Linha();
+      ss.forEach(x => L.add(1, x));
+      L.add(-1, h1); L.add(-1, h2);
+      por(L, '<= 0', 'buraco');
     });
 
     // =============================================================

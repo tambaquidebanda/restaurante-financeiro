@@ -322,8 +322,19 @@ const Regras = (function () {
         const tem = noTurno + doExtra;
         const falta = Math.max(0, (c.minimo || 0) - tem);
 
+        const teto = (c.maximo === null || c.maximo === undefined || c.maximo === '')
+          ? null : Math.max(Number(c.maximo), c.minimo || 0);
+        const sobra = teto === null ? 0 : Math.max(0, tem - teto);
+
         porDia[iso][c.cargo_id] = porDia[iso][c.cargo_id] || {};
-        porDia[iso][c.cargo_id][c.rotulo] = { minimo: c.minimo, tem, falta, turnos: c.turnos };
+        porDia[iso][c.cargo_id][c.rotulo] = {
+          minimo: c.minimo, tem, falta, turnos: c.turnos, maximo: teto, sobra,
+        };
+        if (sobra) {
+          avisar(8, 'aviso', null, iso,
+            `${dataBR(iso)}: ${(cargoPor[c.cargo_id] || {}).nome || '?'}`
+            + ` - ${c.rotulo} tem ${tem} e o teto do dia e ${teto}.`);
+        }
 
         if (falta) {
           diarias.push({
