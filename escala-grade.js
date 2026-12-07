@@ -1123,21 +1123,72 @@ async function rodarGerador() {
 }
 
 // quando o solver diz que nao existe escala possivel, tenta explicar
-function motivoSemSolucao(status, modelo) {
-  if (/infeasible/i.test(status || '')) {
-    const n = modelo.ativos.length;
-    const porCargo = {};
-    modelo.ativos.forEach(a => { porCargo[a.p.cargo_id] = (porCargo[a.p.cargo_id] || 0) + 1; });
-    const apertado = modelo.diarias.filter(x => (porCargo[x.cargo_id] || 0) < x.minimo + 1);
-    if (apertado.length) {
-      const c = apertado[0];
-      return `nao fecha: ${c.cargo} pede ${c.minimo} por dia e so tem `
-           + `${porCargo[c.cargo_id] || 0} pessoa(s) - sem folga nenhuma nao da`;
-    }
-    return `nao existe escala possivel com ${n} pessoa(s) e as regras de folga `
-         + '(alguem com turno fixo ou lista de turnos curta demais?)';
+// Procura uma restricao que seja impossivel SOZINHA, comparando o menor
+// e o maior valor que o lado esquerdo pode alcancar com o limite dela.
+// Nao chuta: ou acha a linha, ou devolve null.
+function linhaImpossivel(modelo) {
+  const topo = modelo.topo || {};
+  const lim = {};
+  (topo.bin || []).forEach(n => { lim[n] = 1; });
+  (topo.ger || []).forEach(n => { lim[n] = 99; });
+  (topo.cont || []).forEach(n => { lim[n] = 99; });
+  const E = 1e-9;
+  for (const r of (modelo.estrut || [])) {
+    let min = 0, max = 0;
+    (r.termos || []).forEach(([c, n]) => {
+      const u = lim[n] === undefined ? 99 : lim[n];
+      if (c > 0) max += c * u; else min += c * u;
+    });
+    const ruim = r.sinal === '<=' ? min > r.rhs + E
+               : r.sinal === '>=' ? max < r.rhs - E
+               : (r.rhs < min - E || r.rhs > max + E);
+    if (ruim) return r;
   }
-  return 'o resolvedor parou: ' + (status || 'sem resposta');
+  return null;
+}
+
+// Traduz a marca da restricao. A marca termina em '#indice da pessoa'
+// quando a regra e de uma pessoa so.
+function explicaMarca(marca, modelo) {
+  const corte = String(marca || '').split('#');
+  const tag = corte[0];
+  const a = corte.length > 1 ? (modelo.ativos || [])[Number(corte[1])] : null;
+  const quem = a && a.p ? a.p.nome : null;
+  const q = quem ? quem : 'alguem';
+  const mapa = {
+    'semana': `a semana de ${q} nao fecha: os dias ja travados na grade nao`
+            + ' deixam ela cumprir os dias de trabalho da escala dela',
+    'folga4x3': `as folgas seguidas da 4x3 de ${q} nao cabem nos dias que sobraram`,
+    'folga-permitida': `${q} so pode folgar nos dias marcados em "Pode folgar em",`
+            + ' e nesses dias ela esta travada na grade',
+    'domingo-teto': `${q} ja tem mais domingos de folga do que o teto do mes`,
+    'domingo': `${q} nao consegue folgar nenhum domingo do mes`,
+    'cobertura-manual': `a cobertura lancada em "Quem cobre quem" para ${q} nao cabe:`
+            + ' o turno pedido nao e aceito pelo posto, ou o dia esta travado',
+    'z-so-na-folga': 'a conta de quem cobre um posto ficou impossivel',
+    'turno-fixo': `o turno fixo de ${q} nao e aceito por nenhum posto do cargo dela`,
+  };
+  return mapa[tag] || ('a regra "' + marca + '" nao tem solucao');
+}
+
+function motivoSemSolucao(status, modelo) {
+  if (!/infeasible/i.test(status || '')) {
+    return 'o resolvedor parou: ' + (status || 'sem resposta');
+  }
+  const r = linhaImpossivel(modelo);
+  if (r) return 'nao fecha: ' + explicaMarca(r.marca, modelo);
+
+  // Nenhuma regra e impossivel sozinha: e a combinacao delas. Em vez de
+  // chutar um culpado, lista o que esta apertando este bloco.
+  const presos = (modelo.ativos || []).filter(a => a.p && (a.p.turno_fixo
+    || (a.p.dias_folga_permitidos || []).length
+    || (a.p.turnos_permitidos || []).length));
+  const nomes = presos.slice(0, 4).map(a => a.p.nome).join(', ');
+  return 'nao fecha: nenhuma regra e impossivel sozinha, e a combinacao delas.'
+       + ' O que mais aperta sao turno fixo, lista de turnos e dias de folga'
+       + (nomes ? ' - confira ' + nomes + (presos.length > 4
+            ? ' e mais ' + (presos.length - 4) : '') : '')
+       + ', e as coberturas lancadas a mao.';
 }
 
 async function gravarGerado() {

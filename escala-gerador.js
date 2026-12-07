@@ -793,6 +793,13 @@ const Gerador = (function () {
             if (!a) { cv += aceita(fixo(p.id, iso)) ? 1 : 0; return; }
             cods.forEach(cod => { cv += poe(Lv, 1, trabT(a, d, cod)); });
           });
+          // ...menos os donos que hoje estao emprestados para outro posto.
+          // Quem saiu nao ocupa a propria vaga: sem isso, uma cobertura
+          // obrigatoria (o Victor no Despacho) deixava o cargo de origem
+          // sem solucao, porque ele contava nos dois lugares.
+          (emprestado[c.cargo_id + '|' + d] || []).forEach(e => {
+            if (aceita(e.cod)) Lv.add(-1, e.z);
+          });
           por(Lv, '<= ' + ((c.minimo || 0) - cv), 'z-so-na-folga');
         }
 
@@ -870,6 +877,9 @@ const Gerador = (function () {
       setor_id: setorIds.length === 1 ? setorIds[0] : setorIds,
       lp: lp.join('\n'),
       ativos, parados, datas, diarias, fixo, estrut,
+      // limites de cada variavel, para o diagnostico conferir se alguma
+      // restricao e impossivel sozinha em vez de chutar a causa
+      topo: { bin: [...bin], ger: [...ger], cont: [...cont] },
       nVars: bin.size + ger.size + cont.size,
       nRestr: restr.length,
       vx, vw,
