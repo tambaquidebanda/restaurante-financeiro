@@ -476,9 +476,27 @@ function linhaPessoa(f, opc = {}) {
   </tr>`;
 }
 
+// Os cargos de uma unidade, para o select do cadastro. Fora daqui a
+// pessoa so se via na unidade aberta na tela, e nao havia como mover
+// ninguem de uma loja para a outra.
+function cargosParaPessoa(unidadeId, escolhido) {
+  const setores = SETORES.filter(s => s.unidade_id === unidadeId).map(s => s.id);
+  return '<option value="">&mdash; sem cargo &mdash;</option>'
+    + CARGOS.filter(c => setores.includes(c.setor_id))
+      .map(c => `<option value="${c.id}" ${escolhido === c.id ? 'selected' : ''}>
+        ${esc(setorDe(c.setor_id)?.nome || '')} &rsaquo; ${esc(c.nome)}</option>`).join('');
+}
+
+function mudouUnidadeDaPessoa() {
+  const u = document.getElementById('p-unidade').value;
+  document.getElementById('p-cargo').innerHTML = cargosParaPessoa(u, null);
+  const av = document.getElementById('p-aviso-uni');
+  if (av) av.style.display = (u === unidadeAtual) ? 'none' : 'block';
+}
+
 function abrirPessoa(id) {
   const f = id ? EQUIPE.find(x => x.id === id) : null;
-  const cargos = cargosDaUnidade();
+  const uniDela = f?.unidade_id || unidadeAtual;
   const turnosTrab = TURNOS.filter(t => t.unidade_id === unidadeAtual && t.trabalha);
 
   modal(f ? esc(nomeExibido(f.nome)) : 'Nova pessoa', `
@@ -488,11 +506,21 @@ function abrirPessoa(id) {
         <input id="p-nome" value="${esc(f?.nome || '')}" placeholder="como esta na carteira">
       </div>
       <div class="campo">
-        <label>Cargo</label>
-        <select id="p-cargo">
-          <option value="">— sem cargo —</option>
-          ${cargos.map(c => `<option value="${c.id}" ${f?.cargo_id === c.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}
+        <label>Unidade</label>
+        <select id="p-unidade" onchange="mudouUnidadeDaPessoa()">
+          ${UNIDADES.map(u => `<option value="${u.id}" ${uniDela === u.id ? 'selected' : ''}>${esc(nomeUnidade(u.id))}</option>`).join('')}
         </select>
+      </div>
+      <div class="campo">
+        <label>Cargo</label>
+        <select id="p-cargo">${cargosParaPessoa(uniDela, f?.cargo_id)}</select>
+      </div>
+      <div class="campo largo" id="p-aviso-uni"
+           style="display:${uniDela === unidadeAtual ? 'none' : 'block'}">
+        <div class="vazio aviso" style="text-align:left">Esta pessoa fica em
+          <strong>outra unidade</strong>, nao na que voce tem aberta. Ao salvar ela sai
+          desta tela e passa a aparecer la. A escala ja feita nao se mexe: dia lancado
+          continua no banco.</div>
       </div>
       <div class="campo">
         <label>Tipo de contrato</label>
@@ -637,7 +665,7 @@ async function salvarPessoa(id) {
   let _avisoTurno = null;
   const dados = {
     nome,
-    unidade_id: unidadeAtual,
+    unidade_id: v('p-unidade') || unidadeAtual,
     cargo_id: v('p-cargo') || null,
     tipo_contrato: contrato,
     status: v('p-status'),
