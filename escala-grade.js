@@ -900,6 +900,15 @@ function abrirGerador() {
       </div>` : ''}
 
       <div class="campo">
+        <label>Gerar a partir de</label>
+        <input type="date" id="g-de" value="${ini}" min="${ini}" max="${fim}">
+        <div class="sub">Dia em que eu comeco a decidir. Tudo que estiver
+          <strong>antes</strong> dessa data fica como esta, mesmo em <em>Refazer</em> -
+          mas continua valendo para as regras (folga da semana, teto de domingo,
+          nao repetir o dia da folga).</div>
+      </div>
+
+      <div class="campo">
         <label>Tempo maximo por setor</label>
         <select id="g-tempo">
           <option value="10">10 segundos (rapido)</option>
@@ -939,15 +948,19 @@ function fecharGerador() {
 
 // marcados = ids dos setores que o usuario mandou gerar. "Refazer" so vale
 // para a gente desses setores; quem ficou de fora continua intocado.
-function contextoGerador(manuais, marcados) {
+function contextoGerador(manuais, marcados, de) {
   const ini = inicioDaEscala(), fim = ultimoDia();
+  // dia a partir do qual o gerador pode decidir; antes disso, o que esta
+  // na grade e lei - serve para travar a semana montada a mao
+  const aPartirDe = (de && de >= ini && de <= fim) ? de : ini;
   const cargosU = cargosDaUnidade();
   const setorDaPessoa = {};
   equipeDaUnidade().forEach(p => {
     const c = cargosU.find(g => g.id === p.cargo_id);
     setorDaPessoa[p.id] = c ? c.setor_id : null;
   });
-  const vaiRefazer = (pid) => manuais === 'refazer'
+  const vaiRefazer = (pid, iso) => manuais === 'refazer'
+    && iso >= aPartirDe
     && (!marcados || marcados.has(setorDaPessoa[pid]));
 
   // tudo que o gerador NAO pode mexer
@@ -956,7 +969,7 @@ function contextoGerador(manuais, marcados) {
     const corte = k.lastIndexOf('|');
     const iso = k.slice(corte + 1);
     if (iso < ini || iso > fim) return;
-    if (!vaiRefazer(k.slice(0, corte))) fixos[k] = GRADE[k];
+    if (!vaiRefazer(k.slice(0, corte), iso)) fixos[k] = GRADE[k];
   });
   // Ferias e afastamento vencem tudo: o dia do periodo ja chega decidido,
   // e nem o "refazer" nem o que estava na grade mudam isso.
@@ -1022,6 +1035,7 @@ async function rodarGerador() {
   const btn = document.getElementById('g-ok');
   const alvo = document.getElementById('g-andamento');
   const manuais = (document.getElementById('g-manuais') || {}).value || 'manter';
+  const de = (document.getElementById('g-de') || {}).value || inicioDaEscala();
   const segundos = Number((document.getElementById('g-tempo') || {}).value || 30);
   btn.disabled = true;
   btn.textContent = 'Gerando...';
@@ -1031,7 +1045,7 @@ async function rodarGerador() {
   if (!marcados.size) { toast('Marque ao menos um setor.', 'erro'); btn.disabled = false;
     btn.textContent = 'Gerar'; return; }
 
-  const ctx = contextoGerador(manuais, marcados);
+  const ctx = contextoGerador(manuais, marcados, de);
   const setores = agruparSetores(setoresDaUnidade().filter(st => marcados.has(st.id)), ctx);
   GERANDO = { setores: [], dias: {}, parando: false, ctx };
 
