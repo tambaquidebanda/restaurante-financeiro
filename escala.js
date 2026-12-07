@@ -571,6 +571,7 @@ async function salvarPessoa(id) {
 
   const contrato = v('p-contrato');
   const diar = contrato === 'diarista';
+  let _avisoTurno = null;
   const dados = {
     nome,
     unidade_id: unidadeAtual,
@@ -613,7 +614,10 @@ async function salvarPessoa(id) {
   EQUIPE.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   fecharModal();
   pintar();
-  toast('Salvo.', 'ok');
+  toast(_avisoTurno
+    ? `Salvo. Marquei tambem o turno ${_avisoTurno}, que e o padrao dela: sem ele,`
+      + ' ela sairia do horario de sempre.'
+    : 'Salvo.', 'ok');
 }
 
 async function excluirPessoa(id) {
