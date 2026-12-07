@@ -588,6 +588,11 @@ const Gerador = (function () {
               const Lz = Linha(); Lz.add(1, z); Lz.add(-1, t.nome);
               por(Lz, '<= 0', 'z-trabalha');
               (zDaExigencia[ci + '|' + d] = zDaExigencia[ci + '|' + d] || []).push(z);
+              // Acumula: ela responde por este posto SEM sair do dela -
+              // nao desconta do cargo de origem e nao ocupa a vaga de
+              // "um posto por dia". E o caso da recepcionista que
+              // responde pela supervisao sem deixar a recepcao.
+              if (c.extra_acumula) return;
               (porPessoaDia[a.idx + '|' + d] = porPessoaDia[a.idx + '|' + d] || []).push(z);
               const ke = origem + '|' + d;
               (emprestado[ke] = emprestado[ke] || []).push({ z, cod });
@@ -632,14 +637,20 @@ const Gerador = (function () {
         (zDaExigencia[ci + '|' + d] || []).forEach(z => L.add(1, z));
 
         // o substituto so ocupa a vaga que o dono deixou:
-        // soma(substitutos) + soma(donos trabalhando hoje) <= minimo
+        // soma(substitutos) + soma(donos que atendem ESTA exigencia) <= minimo
+        //
+        // Conta so os donos nos turnos desta exigencia, nao os do cargo
+        // inteiro. Um cargo partido por turno (supervisao manha x noite)
+        // tem uma vaga em cada: quem esta na noite nao tapa o buraco da
+        // manha, e antes disso bastava ele estar trabalhando para o
+        // substituto nunca entrar.
         if (c.extra_so_na_folga !== false && (zDaExigencia[ci + '|' + d] || []).length) {
           const Lv = Linha(); let cv = 0;
           (zDaExigencia[ci + '|' + d]).forEach(z => Lv.add(1, z));
           (pessoasDoCargo[c.cargo_id] || []).forEach(p => {
             const a = porIdPessoa[p.id];
-            if (!a) { cv += trabalhaFixo(p.id, iso) ? 1 : 0; return; }
-            cv += poe(Lv, 1, trab(a, d));
+            if (!a) { cv += aceita(fixo(p.id, iso)) ? 1 : 0; return; }
+            cods.forEach(cod => { cv += poe(Lv, 1, trabT(a, d, cod)); });
           });
           por(Lv, '<= ' + ((c.minimo || 0) - cv), 'z-so-na-folga');
         }

@@ -68,7 +68,7 @@ const Regras = (function () {
   //               trabalha,especial}]
   //   cargos    [{id,nome,setor_id,pessoas_previstas}]
   //   cobertura [{cargo_id,dia_semana,rotulo,turnos,minimo,cargos_extra,
-  //               extra_so_na_folga}]
+  //               extra_so_na_folga,extra_acumula}]
   //   feriados  [{data,tipo}]
   //   coberturas [{funcionario_id,cargo_id,data_inicio,data_fim,
   //                dias_semana,turno,ativo}]   quem cobre quem (item 10)
@@ -332,20 +332,55 @@ const Regras = (function () {
       });
     });
 
+    // quais turnos atendem uma exigencia
+    const aceitaDe = (c) => (cod) => {
+      const t = turnoPor[cod];
+      if (!t || !t.trabalha) return false;
+      return (c.turnos && c.turnos.length) ? c.turnos.includes(cod) : true;
+    };
+
     datas.forEach(iso => {
       const ds = diaSemana(iso);
       porDia[iso] = {};
+      const doDia = (ctx.cobertura || []).filter(c => c.dia_semana === ds);
 
-      (ctx.cobertura || []).filter(c => c.dia_semana === ds).forEach(c => {
-        const aceita = (cod) => {
-          const t = turnoPor[cod];
-          if (!t || !t.trabalha) return false;
-          return (c.turnos && c.turnos.length) ? c.turnos.includes(cod) : true;
-        };
+      // ---- pre-passo: quem do "quem mais pode cobrir" sai do posto hoje
+      // O gerador desconta a pessoa do cargo dela (emprestado). Aqui tem
+      // que ser igual, senao a tela mostra ela nos dois lugares e esconde
+      // uma diaria que o gerador nao resolveu. Com "acumula" marcado ela
+      // responde pelo posto SEM sair do dela, e nao entra nesta conta.
+      const chaveEx = (c) => c.cargo_id + '|' + c.rotulo;
+      const destino = {};            // pessoaId -> chave da exigencia que ela cobre
+      doDia.forEach(c => {
+        if (!c.cargos_extra || !c.cargos_extra.length) return;
+        if (c.extra_acumula) return;
+        const aceita = aceitaDe(c);
+        const donos = (genteDoCargo[c.cargo_id] || [])
+          .filter(p => !cobrePara[p.id + '|' + iso]);
+        const disponiveis = donos.filter(p => aceita(codigoEm(p.id, iso))).length;
+        let vagas = c.extra_so_na_folga === false
+          ? (c.minimo || 0)
+          : Math.max(0, (c.minimo || 0) - disponiveis);
+        if (vagas <= 0) return;
+        c.cargos_extra.forEach(origem => {
+          (genteDoCargo[origem] || []).forEach(p => {
+            if (vagas <= 0) return;
+            if (cobrePara[p.id + '|' + iso]) return;
+            if (destino[p.id]) return;            // um posto por dia, so
+            if (!aceita(codigoEm(p.id, iso))) return;
+            destino[p.id] = chaveEx(c);
+            vagas--;
+          });
+        });
+      });
+
+      doDia.forEach(c => {
+        const aceita = aceitaDe(c);
 
         // quem e do cargo e NAO saiu para cobrir outro cargo hoje
         const donos = (genteDoCargo[c.cargo_id] || [])
-          .filter(p => !cobrePara[p.id + '|' + iso]);
+          .filter(p => !cobrePara[p.id + '|' + iso])
+          .filter(p => !destino[p.id]);
         let noTurno = donos.filter(p => aceita(codigoEm(p.id, iso))).length;
 
         // mais quem veio de fora cobrir este cargo hoje
@@ -356,20 +391,30 @@ const Regras = (function () {
           noTurno++;
         });
 
-        // quantos do cargo dono estao disponiveis hoje (trabalhando em
-        // qualquer turno). So entra substituto no lugar de quem falta.
-        const disponiveis = donos.filter(p => trabalhaEm(p.id, iso)).length;
+        // quantos do cargo dono atendem ESTA exigencia hoje. So entra
+        // substituto na vaga que ficou vazia. Conta por turno da
+        // exigencia, nao pelo cargo inteiro: num cargo partido em manha
+        // e noite, quem esta na noite nao tapa o buraco da manha.
+        const disponiveis = donos.filter(p => aceita(codigoEm(p.id, iso))).length;
 
         let doExtra = 0;
         if (c.cargos_extra && c.cargos_extra.length) {
-          const vagas = c.extra_so_na_folga === false
-            ? c.minimo
-            : Math.max(0, c.minimo - disponiveis);
-          const candidatos = c.cargos_extra
-            .flatMap(id => genteDoCargo[id] || [])
-            .filter(p => !cobrePara[p.id + '|' + iso])
-            .filter(p => aceita(codigoEm(p.id, iso))).length;
-          doExtra = Math.min(vagas, candidatos);
+          if (c.extra_acumula) {
+            // acumula: responde pelo posto e continua contando no dela
+            const vagas = c.extra_so_na_folga === false
+              ? c.minimo
+              : Math.max(0, c.minimo - disponiveis);
+            const candidatos = c.cargos_extra
+              .flatMap(id => genteDoCargo[id] || [])
+              .filter(p => !cobrePara[p.id + '|' + iso])
+              .filter(p => !destino[p.id])
+              .filter(p => aceita(codigoEm(p.id, iso))).length;
+            doExtra = Math.min(vagas, candidatos);
+          } else {
+            // sai do posto: ja decidido no pre-passo, pessoa por pessoa
+            const meu = chaveEx(c);
+            doExtra = Object.keys(destino).filter(pid => destino[pid] === meu).length;
+          }
         }
 
         const tem = noTurno + doExtra;

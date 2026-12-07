@@ -1247,7 +1247,8 @@ function telaCobertura() {
               return `<tr>
                 <td><strong>${esc(rot)}</strong>${extras.length
                   ? `<div class="sub" style="font-size:13px">ou ${esc(extras.join(', '))}${
-                      ex.extra_so_na_folga !== false ? ', so na folga' : ', qualquer dia'}</div>` : ''}</td>
+                      ex.extra_so_na_folga !== false ? ', so na folga' : ', qualquer dia'}${
+                      ex.extra_acumula ? ', acumulando' : ''}</div>` : ''}</td>
                 <td>${selosTurnos(ex.turnos)}${(() => {
                   const tetos = DIAS.map((_, d) => pega(rot, d)?.maximo)
                     .filter(x => x !== null && x !== undefined);
@@ -1309,11 +1310,19 @@ function abrirExigencia(cargoId, rotulo) {
   const base = linhas[0];
   const trab = TURNOS.filter(t => t.unidade_id === unidadeAtual && t.trabalha);
   const marcados = new Set(base?.turnos || []);
-  // Quem mais pode cobrir: os outros cargos do mesmo setor.
+  // Quem mais pode cobrir: qualquer cargo da unidade que o cadastro
+  // deixe cobrir. Os do mesmo setor vem primeiro, porque sao o caso
+  // comum; os de fora precisam do nome do setor para nao confundir.
   const dono = cargoDe(cargoId);
-  const irmaos = cargosDaUnidade().filter(c => c.id !== cargoId && c.setor_id === dono?.setor_id);
+  const irmaos = cargosDaUnidade()
+    .filter(c => c.id !== cargoId && c.pode_cobrir !== false)
+    .map(c => ({ ...c, fora: c.setor_id !== dono?.setor_id }))
+    .sort((a, b) => (a.fora - b.fora)
+      || (setorDe(a.setor_id)?.nome || '').localeCompare(setorDe(b.setor_id)?.nome || '', 'pt-BR')
+      || a.nome.localeCompare(b.nome, 'pt-BR'));
   const cobrem = new Set(base?.cargos_extra || []);
   const soFolga = base ? base.extra_so_na_folga !== false : true;
+  const acumula = !!base?.extra_acumula;
 
   modal(rotulo ? `Exigencia: ${esc(rotulo)}` : 'Nova exigencia', `
     <div class="campos">
@@ -1334,18 +1343,29 @@ function abrirExigencia(cargoId, rotulo) {
         <div style="display:flex;flex-wrap:wrap;gap:12px;padding-top:4px">
           ${irmaos.map(c => `<label class="check" style="font-size:15px">
             <input type="checkbox" class="x-cobre" value="${c.id}" ${cobrem.has(c.id) ? 'checked' : ''}>
-            <span>${esc(c.nome)}</span>
+            <span>${esc(c.nome)}${c.fora
+              ? `<span class="sub2">${esc(setorDe(c.setor_id)?.nome || 'outro setor')}</span>` : ''}</span>
           </label>`).join('')}
         </div>
         <label class="check" style="margin-top:10px">
           <input type="checkbox" id="x-so-folga" ${soFolga ? 'checked' : ''}>
           <span>So quando o <strong>${esc(dono?.nome || 'cargo dono')}</strong> estiver de folga</span>
         </label>
+        <label class="check" style="margin-top:10px">
+          <input type="checkbox" id="x-acumula" ${acumula ? 'checked' : ''}>
+          <span><strong>Acumula</strong> &mdash; responde por este posto sem sair do dela</span>
+        </label>
         <div class="sub" style="margin-top:6px">A exigencia e do <strong>${esc(dono?.nome || 'cargo')}</strong>.
           Marque quem tambem resolve, para o sistema nao acusar falta.
-          <br>Com a caixa marcada (o normal), o substituto so conta no dia em que ninguem do
+          <br>Com a primeira caixa marcada (o normal), o substituto so conta no dia em que ninguem do
           cargo dono esta disponivel: no Bar, o intermediario e do chefe, e o auxiliar so
-          entra na folga dele. Desmarcada, qualquer um dos dois resolve em qualquer dia.</div>
+          entra na folga dele. Desmarcada, qualquer um dos dois resolve em qualquer dia.
+          <br><strong>Acumula desmarcado</strong> (o normal): a pessoa troca de posto, sai da
+          conta do cargo dela e o buraco muda de lugar &mdash; serve quando o cargo de origem
+          tem gente sobrando. <strong>Marcado</strong>: ela faz os dois no mesmo dia e continua
+          contando nos dois &mdash; serve quando o posto e so responsabilidade, como a
+          recepcionista que responde pela supervisao sem deixar a recepcao. Marque so quando
+          as duas funcoes realmente couberem na mesma pessoa, no mesmo horario.</div>
       </div>` : ''}
       <div class="campo largo">
         <label>Minimo por dia</label>
@@ -1402,6 +1422,7 @@ async function salvarExigencia(cargoId, rotuloAntigo) {
     turnos: turnos.length ? turnos : null,
     cargos_extra: extras,
     extra_so_na_folga: _marcadoX('x-so-folga', true),
+    extra_acumula: _marcadoX('x-acumula', false),
     minimo: Math.max(0, Number(i.value) || 0),
     maximo: (() => {
       const campo = document.querySelector(`.x-max[data-dia="${i.dataset.dia}"]`);

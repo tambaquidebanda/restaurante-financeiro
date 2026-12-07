@@ -959,6 +959,10 @@ function contextoGerador(manuais, marcados) {
 // dois: a mesma pessoa aparece nas duas contas, e resolver separado
 // deixaria ela trabalhando em dois lugares no mesmo dia. Entao os
 // setores ligados por cobertura viram UM bloco so.
+//
+// O mesmo vale para o "quem mais pode cobrir" (cargos_extra) quando o
+// substituto vem de outro setor: a recepcionista que responde pela
+// supervisao aparece nas duas contas.
 function agruparSetores(setores, ctx) {
   const idDoSetor = {};
   (ctx.cargos || []).forEach(c => { idDoSetor[c.id] = c.setor_id; });
@@ -975,6 +979,12 @@ function agruparSetores(setores, ctx) {
     const p = (ctx.pessoas || []).find(x => x.id === cb.funcionario_id);
     if (!p) return;
     juntar(idDoSetor[p.cargo_id], idDoSetor[cb.cargo_id]);
+  });
+
+  (ctx.cobertura || []).forEach(c => {
+    (c.cargos_extra || []).forEach(origem => {
+      juntar(idDoSetor[c.cargo_id], idDoSetor[origem]);
+    });
   });
 
   const blocos = {};
