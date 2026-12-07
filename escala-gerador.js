@@ -251,16 +251,23 @@ const Gerador = (function () {
         const dias = semanas[dom];
         const inteira = dias.length === 7;
 
+        // regra 11: FG - folga concedida. Se o supervisor ja marcou uma
+        // FG nessa semana, o dia esta cumprido: a semana passa a pedir
+        // um dia de trabalho a menos, senao o gerador tentaria repor o
+        // dia e sobraria so uma folga F.
+        const fg = dias.filter(d => R.ehConcedida(fixo(a.p.id, datas[d]))).length;
+        const alvo = Math.max(0, trabAlvo - fg);
+
         const L = Linha(); let c = 0;
         dias.forEach(d => { c += poe(L, 1, trab(a, d)); });
         if (L.vazia()) return;                         // semana toda fixa
 
         if (inteira) {
-          por(L, '= ' + (trabAlvo - c), 'semana#' + a.idx);
+          por(L, '= ' + (alvo - c), 'semana#' + a.idx);
         } else {
           // semana cortada pela janela: nao cobra o numero exato, so nao
           // deixa passar do ritmo nem virar semana inteira de folga
-          por(L, '<= ' + (Math.min(trabAlvo, dias.length) - c), 'semana-parcial#' + a.idx);
+          por(L, '<= ' + (Math.min(alvo, dias.length) - c), 'semana-parcial#' + a.idx);
           por(L, '>= ' + (Math.max(0, dias.length - folgas) - c), 'semana-parcial#' + a.idx);
           return;
         }

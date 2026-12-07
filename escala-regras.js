@@ -79,6 +79,21 @@ const Regras = (function () {
   const LIMITE_35H = 35 * 60;
   const MAX_SEGUIDOS = 6;
 
+  // ---------------------------------------------------------------
+  // FG - folga concedida (regra 11)
+  // -------------------------------------------------------------
+  // Quando sobra gente num dia (o salao tem 40 turnos para 35
+  // necessarios), o supervisor pode dar um dia a mais de folga. E
+  // RODIZIO MANUAL: o gerador nunca poe FG sozinho.
+  //
+  // Ela NAO e falta e NAO e desconto: vale como dia cumprido para a
+  // conta da semana. Mas tambem NAO entra nas folgas obrigatorias -
+  // as 2 folgas (ou 3, no 4x3) continuam sendo F. Entao a semana de
+  // quem recebeu uma FG fica 4 trabalhados + 1 FG + 2 F.
+  // ---------------------------------------------------------------
+  const CONCEDIDAS = ['FG'];
+  const ehConcedida = (cod) => CONCEDIDAS.indexOf(cod) >= 0;
+
   function validar(ctx) {
     const turnoPor = {};
     (ctx.turnos || []).forEach(t => { turnoPor[t.codigo] = t; });
@@ -220,7 +235,7 @@ const Regras = (function () {
         const semana = [];
         for (let i = 0; i < 7; i++) semana.push(maisDias(dom, i));
 
-        let trab = 0, folgasF = [], ausencias = 0, branco = 0;
+        let trab = 0, folgasF = [], ausencias = 0, concedidas = 0, branco = 0;
         semana.forEach((iso, i) => {
           const cod = codigoEm(p.id, iso);
           if (!cod) { branco++; return; }
@@ -228,6 +243,7 @@ const Regras = (function () {
           if (!t) return;
           if (t.trabalha) trab++;
           else if (cod === 'F') folgasF.push(i);
+          else if (ehConcedida(cod)) concedidas++;  // FG: dia cumprido
           else ausencias++;                       // FE, AT, FT, FC, BH
         });
         if (branco) return;                       // semana incompleta: nao cobra
@@ -236,9 +252,11 @@ const Regras = (function () {
         const folgasDevidas = escala === '4x3' ? 3 : 2;
         const regra = escala === '4x3' ? 3 : 2;
 
-        if (trab + ausencias !== devidos) {
+        if (trab + ausencias + concedidas !== devidos) {
+          const extra = (ausencias ? ` + ${ausencias} de ausencia` : '')
+            + (concedidas ? ` + ${concedidas} de folga concedida` : '');
           avisar(regra, 'erro', p, dom,
-            `semana de ${dataBR(dom)}: ${trab} dia(s) de trabalho${ausencias ? ` + ${ausencias} de ausencia` : ''}, a ${escala} pede ${devidos}.`);
+            `semana de ${dataBR(dom)}: ${trab} dia(s) de trabalho${extra}, a ${escala} pede ${devidos}.`);
         }
         if (folgasF.length !== folgasDevidas) {
           avisar(regra, 'erro', p, dom,
@@ -425,6 +443,7 @@ const Regras = (function () {
     emDias, deDias, maisDias, diaSemana, listaDeDatas, dataBR,
     hhmmEmMin, inicioMin, fimMin, jornadaMin,
     NOMES_DIA, LIMITE_11H, LIMITE_35H, MAX_SEGUIDOS,
+    CONCEDIDAS, ehConcedida,
   };
 })();
 

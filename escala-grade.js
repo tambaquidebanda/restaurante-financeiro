@@ -23,6 +23,7 @@ let painel = 'problemas';                 // problemas | diarias
 
 const CORES_AUSENCIA = {
   F: '#9aa5a1', FE: '#5b8def', AT: '#b45309', FT: '#b42318', FC: '#7a5bb5', BH: '#0e8a86',
+  FG: '#c2410c',
 };
 
 // -------------------------------------------------------------------

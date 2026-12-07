@@ -1038,7 +1038,13 @@ function abrirTurno(id) {
       ${t ? '' : `<div class="campo"><label>Codigo</label>
         <input id="t-codigo" maxlength="4" placeholder="ex.: IB" style="text-transform:uppercase"></div>`}
       <div class="campo ${t ? 'largo' : ''}"><label>Nome</label><input id="t-nome" value="${esc(t?.nome || '')}"></div>
-      ${trab ? `
+      ${t ? '' : `<div class="campo largo"><label>O que e este codigo</label>
+        <select id="t-trabalha" onchange="document.getElementById('t-horas').style.display = this.value === '1' ? '' : 'none'">
+          <option value="1">Turno de trabalho (tem hora de entrada e saida)</option>
+          <option value="0">Folga ou ausencia (nao trabalha nesse dia)</option>
+        </select></div>`}
+      <div id="t-horas" class="campos" style="display:${trab ? '' : 'none'}">
+      ${trab || !t ? `
       <div class="campo"><label>Entrada</label><input type="time" id="t-ini" value="${hhmm(t?.hora_inicio)}"></div>
       <div class="campo"><label>Saida</label><input type="time" id="t-fim" value="${hhmm(t?.hora_fim)}"></div>
       <div class="campo"><label>Intervalo (minutos)</label>
@@ -1048,6 +1054,7 @@ function abrirTurno(id) {
           <option value="5x2" ${(t?.tipo_escala || '5x2') === '5x2' ? 'selected' : ''}>5x2</option>
           <option value="4x3" ${t?.tipo_escala === '4x3' ? 'selected' : ''}>4x3</option>
         </select></div>` : ''}
+      </div>
       <div class="campo"><label>Cor na grade</label><input type="color" id="t-cor" value="${esc(t?.cor || '#0e6b68')}"></div>
       <div class="campo largo"><label class="check">
         <input type="checkbox" id="t-ativo" ${t?.ativo !== false ? 'checked' : ''}><span>Turno em uso</span></label></div>
@@ -1101,7 +1108,7 @@ async function salvarTurno(id) {
     cor: document.getElementById('t-cor').value,
     ativo: document.getElementById('t-ativo').checked,
   };
-  const trab = t ? t.trabalha : true;
+  const trab = t ? t.trabalha : document.getElementById('t-trabalha').value === '1';
   if (trab) {
     dados.hora_inicio = document.getElementById('t-ini').value || null;
     dados.hora_fim = document.getElementById('t-fim').value || null;
@@ -1114,7 +1121,7 @@ async function salvarTurno(id) {
     if (TURNOS.some(x => x.unidade_id === unidadeAtual && x.codigo === cod)) {
       toast(`Ja existe o turno ${cod} nesta unidade.`, 'erro'); return;
     }
-    Object.assign(dados, { unidade_id: unidadeAtual, codigo: cod, trabalha: true,
+    Object.assign(dados, { unidade_id: unidadeAtual, codigo: cod, trabalha: trab,
                            ordem: Math.max(0, ...TURNOS.map(x => x.ordem || 0)) + 1 });
   }
   const r = t
