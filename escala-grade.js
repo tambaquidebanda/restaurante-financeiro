@@ -240,6 +240,7 @@ function telaGrade() {
           <button class="${vistaGrade === 'mes' ? 'on' : ''}" onclick="trocarVista('mes')">Mes</button>
           <button class="${vistaGrade === 'semana' ? 'on' : ''}" onclick="trocarVista('semana')">Semana</button>
           <button class="${vistaGrade === 'dia' ? 'on' : ''}" onclick="trocarVista('dia')">Por dia</button>
+          <button class="${vistaGrade === 'grade' ? 'on' : ''}" onclick="trocarVista('grade')">Cobertura</button>
         </span>
         ${gradeVersao ? '<button class="btn-sec" onclick="abrirMural()">Imprimir / mural</button>' : ''}
         ${ehAdmin && gradeVersao ? '<button class="btn-sec" onclick="abrirImportar()">Importar semana anterior</button>' : ''}
@@ -355,15 +356,21 @@ function telaGrade() {
       <div class="bloco ${emBranco ? 'alerta' : ''}"><div class="n">${emBranco}</div><div class="r">dias em branco</div></div>
     </div>
 
-    ${ehAdmin && vistaGrade !== 'dia' ? `<div class="filtros">
-      <span class="sub"><strong>O que o clique faz:</strong></span>
-      <button class="btn-pinc ${pincel === null ? 'on' : ''}" onclick="trocarPincel(null)">abre as opcoes</button>
+    ${ehAdmin && vistaGrade === 'grade' ? `<div class="filtros">
+      <button class="btn-mini" onclick="alternarPincel()">${pincelAberto ? '&#9662;' : '&#9656;'}
+        Preencher varios dias de uma vez</button>
+      <span class="sub">${pincelAberto
+        ? 'Escolha um turno aqui embaixo. Depois disso, clicar num dia ja marca esse turno, sem abrir janela.'
+        : 'Clicar num dia abre a janela com os turnos daquela pessoa.'}</span>
+    </div>
+    ${pincelAberto ? `<div class="filtros">
+      <button class="btn-pinc ${pincel === null ? 'on' : ''}" onclick="trocarPincel(null)">abrir a janela</button>
       ${pinceis}
-      <button class="btn-pinc ${pincel === 'apagar' ? 'on' : ''}" onclick="trocarPincel('apagar')">apagar</button>
-      <span class="sub">${pincel === null ? 'clicar num dia abre a janela com os turnos daquela pessoa'
+      <button class="btn-pinc ${pincel === 'apagar' ? 'on' : ''}" onclick="trocarPincel('apagar')">deixar em branco</button>
+      <span class="sub">${pincel === null ? 'nenhum turno escolhido: o clique abre a janela'
         : pincel === 'apagar' ? 'clicar num dia deixa ele em branco'
-        : `clicar num dia ja marca <strong>${esc(pincel)}</strong>, sem abrir janela`}</span>
-    </div>` : ''}
+        : `clicar num dia ja marca <strong>${esc(pincel)}</strong>`}</span>
+    </div>` : ''}` : ''}
 
     ${(() => {
       const fx = faixaImportada();
@@ -374,10 +381,11 @@ function telaGrade() {
     })()}
     ${vistaGrade === 'semana' ? vistaSemana(d)
       : vistaGrade === 'dia' ? vistaPorDia(d)
-      : `<div class="tbox grade"><table>
+      : vistaGrade === 'grade' ? `<div class="tbox grade"><table>
           <thead><tr><th class="nome-fixo">&nbsp;</th>${thDias}</tr></thead>
           <tbody>${corpo}</tbody>
-        </table></div>`}
+        </table></div>`
+      : vistaMes(d)}
 
     <div class="chaveiro" style="margin-top:4px">
       <button class="${painel === 'problemas' ? 'on' : ''}" onclick="painel='problemas';pintar()">Problemas (${d.erros.length})</button>
@@ -435,6 +443,14 @@ function painelDiarias(d) {
 }
 
 function trocarPincel(c) { pincel = c; pintar(); }
+
+// a fileira de siglas comeca fechada: quem nao usa nem ve
+let pincelAberto = false;
+function alternarPincel() {
+  pincelAberto = !pincelAberto;
+  if (!pincelAberto) pincel = null;
+  pintar();
+}
 
 function irMes(n) {
   let m = gradeMes + n, a = gradeAno;

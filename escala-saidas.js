@@ -57,13 +57,13 @@ function horarioDoTurno(t) {
 // ===================================================================
 // abrir e fechar
 // ===================================================================
-function abrirMural(tipo) {
+function abrirMural(tipo, dom0) {
   if (!gradeVersao) { toast('Nao existe escala neste mes.', 'erro'); return; }
   const hoje = new Date().toISOString().slice(0, 10);
   const doms = domingosDoMes();
   // comeca na semana de hoje, se ela estiver no mes; senao na primeira
   const dom = doms.includes(domingoDe(hoje)) ? domingoDe(hoje) : doms[0];
-  MURAL = { tipo: tipo || 'semana', domingo: dom, setorId: '' };
+  MURAL = { tipo: tipo || 'semana', domingo: (dom0 && doms.includes(dom0)) ? dom0 : dom, setorId: '' };
   document.body.classList.add('imprimindo');
   pintarMural();
 }

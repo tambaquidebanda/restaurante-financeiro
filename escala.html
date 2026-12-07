@@ -141,36 +141,60 @@
     .vs-barra { display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
       margin: 10px 0 8px; }
 
-    table.vsem { border-collapse: separate; border-spacing: 4px; }
-    .vsem th.vs-pessoa { width: 190px; min-width: 190px; text-align: left;
+    .vsem-caixa { background: var(--card); border: 1px solid var(--borda);
+      border-radius: 16px; padding: 14px 16px 16px; margin-bottom: 14px; }
+    .vsem-topo { display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+      padding-bottom: 12px; border-bottom: 1px solid var(--borda); margin-bottom: 10px; }
+    .vsem-tit { font: 800 17px Archivo, 'Source Sans 3', sans-serif; }
+    .vsem-nav { display: flex; align-items: center; gap: 8px; margin: 0 auto; }
+    .vsem-nav .btn-mini { min-width: 38px; font-size: 18px; line-height: 1; }
+    .vsem-dt { font-size: 15px; color: var(--tinta2); font-variant-numeric: tabular-nums; }
+    .vsem-rol { overflow-x: auto; }
+
+    table.vsem { border-collapse: separate; border-spacing: 6px; }
+    .vsem th.vs-pessoa { width: 210px; min-width: 210px; text-align: left;
       vertical-align: middle; text-transform: none; letter-spacing: 0;
       white-space: normal; color: var(--tinta); border-bottom: 0;
       position: sticky; left: 0; top: auto; z-index: 2;
-      background: var(--card); padding: 6px 8px; }
-    .vsem thead th.vs-pessoa { z-index: 4; top: 0; }
+      background: var(--card); padding: 8px 10px; }
+    .vsem thead th.vs-pessoa { z-index: 4; top: 0; color: var(--tinta2); }
     .vsem th.vs-pessoa.ruim { box-shadow: inset 3px 0 0 var(--erro); }
-    .vs-n { font: 700 14px 'Source Sans 3', sans-serif; color: var(--tinta); }
-    .vs-f { font: 400 12px 'Source Sans 3', sans-serif; color: var(--tinta3);
+    .vs-linha { display: flex; align-items: center; gap: 9px; }
+    .vs-av { display: flex; width: 30px; height: 30px; border-radius: 50%;
+      background: var(--borda); color: var(--tinta2); align-items: center;
+      justify-content: center; font: 700 11px 'Source Sans 3', sans-serif;
+      letter-spacing: 0; flex: none; }
+    .vs-txt { min-width: 0; }
+    .vs-n { display: block; font: 700 15px 'Source Sans 3', sans-serif; color: var(--tinta); }
+    .vs-f { display: block; font: 400 13px 'Source Sans 3', sans-serif; color: var(--tinta3);
       text-transform: none; letter-spacing: 0; }
+
     .vsem th.vs-dia { text-align: center; text-transform: none; letter-spacing: 0;
-      padding: 4px; border-bottom: 0; color: var(--tinta); }
-    .vsem th.vs-dia .nd { font-size: 17px; font-weight: 800; }
-    .vsem th.vs-dia .ds { font-size: 12px; color: var(--tinta3); text-transform: uppercase; }
-    .vsem th.vs-dia .fn { font-size: 10px; color: var(--av-txt); white-space: normal; }
+      padding: 10px 4px; border-bottom: 0; color: var(--tinta);
+      background: #f1f4f2; border-radius: 12px; }
+    .vsem th.vs-dia .nd { font-size: 15px; font-weight: 800; }
+    .vsem th.vs-dia .ds { font-size: 13px; color: var(--tinta2); font-weight: 600; margin-top: 2px; }
+    .vsem th.vs-dia .fn { font-size: 11px; color: var(--av-txt); font-weight: 700;
+      white-space: normal; margin-top: 2px; }
     .vsem th.vs-dia.fer { background: var(--av-bg); }
-    .vsem td.vs-cel { text-align: center; border-radius: 10px; padding: 7px 4px;
-      background: #f4f6f5; border: 1px solid transparent; cursor: pointer;
-      min-width: 96px; line-height: 1.25; vertical-align: middle; }
-    .vsem td.vs-cel.vazia { background: #fff; border: 1px dashed var(--borda2); }
-    .vsem td.vs-cel.fixo { opacity: .65; cursor: default; }
-    .vsem td.vs-cel.ruim { outline: 2px solid var(--erro); outline-offset: 1px; }
-    .vs-cod { display: block; font-weight: 800; font-size: 15px; }
-    .vs-nome { display: block; font-size: 12px; color: var(--tinta2); }
-    .vs-h { display: block; font-size: 12px; font-weight: 600; color: var(--tinta2);
+    .vsem th.vs-dia.fora { opacity: .45; }
+    .vsem td.vs-cel.fixo .vs-h, .vsem td.vs-cel.fixo .vs-nome { opacity: .85; }
+
+    .vsem td.vs-cel { text-align: center; border-radius: 12px; padding: 10px 6px;
+      background: #eef1ef; border: 2px solid transparent; cursor: pointer;
+      min-width: 104px; line-height: 1.3; vertical-align: middle; color: var(--tinta2); }
+    .vsem td.vs-cel:hover { border-color: var(--tinta); }
+    .vsem td.vs-cel.vazia { background: #fff; border: 2px dashed var(--borda2); }
+    .vsem td.vs-cel.fixo { opacity: .7; cursor: default; }
+    .vsem td.vs-cel.fixo:hover { border-color: transparent; }
+    .vsem td.vs-cel.ruim { border-color: var(--erro); }
+    .vs-cod { display: block; font-weight: 800; font-size: 16px; }
+    .vs-nome { display: block; font-size: 13px; font-weight: 600; }
+    .vs-h { display: block; font-size: 13px; font-weight: 700;
       font-variant-numeric: tabular-nums; }
-    .vs-vazia { font-size: 11px; color: var(--tinta3); }
-    .vsem tr.vs-setor th { background: var(--tinta); color: #fff; border-radius: 8px;
-      padding: 5px 10px; font-size: 12px; letter-spacing: .06em;
+    .vs-vazia { font-size: 12px; color: var(--tinta3); }
+    .vsem tr.vs-setor th { background: var(--tinta); color: #fff; border-radius: 10px;
+      padding: 6px 12px; font-size: 12px; letter-spacing: .06em;
       position: static; border-bottom: 0; }
 
     .vd-cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px;

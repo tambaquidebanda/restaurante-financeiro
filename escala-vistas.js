@@ -40,36 +40,60 @@ function andarVistaSemana(n) {
 }
 function escolherDia(iso) { diaVista = iso; pintar(); }
 
-// --- cor de fundo clarinha a partir da cor do turno ---------------
-function tomClaro(hex) {
+// --- cor de fundo a partir da cor do turno ------------------------
+// clareia sem apagar: o cartao fica colorido e o texto escuro por cima
+function tomClaro(hex, quanto) {
   const h = String(hex || '').replace('#', '');
-  if (h.length !== 6) return '#f4f6f5';
+  if (h.length !== 6) return '#eef1ef';
   const n = parseInt(h, 16);
   const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
-  const m = (x) => Math.round(x + (255 - x) * 0.82);
+  const q = quanto === undefined ? 0.72 : quanto;
+  const m = (x) => Math.round(x + (255 - x) * q);
   return `rgb(${m(r)},${m(g)},${m(b)})`;
+}
+
+// escurece, para a sigla e o horario lerem bem em cima do cartao
+function tomEscuro(hex) {
+  const h = String(hex || '').replace('#', '');
+  if (h.length !== 6) return '#3a4542';
+  const n = parseInt(h, 16);
+  const m = (x) => Math.round(x * 0.62);
+  return `rgb(${m((n >> 16) & 255)},${m((n >> 8) & 255)},${m(n & 255)})`;
 }
 
 function corDoTurno(t, cod) {
   return (t && t.cor) || CORES_AUSENCIA[cod] || '#78857f';
 }
 
+// iniciais para a bolinha do nome
+function iniciais(nome) {
+  const ps = String(nome || '').trim().split(/\s+/).filter(x => x.length > 2);
+  if (!ps.length) return String(nome || '?').slice(0, 1).toUpperCase();
+  if (ps.length === 1) return ps[0].slice(0, 1).toUpperCase();
+  return (ps[0].slice(0, 1) + ps[ps.length - 1].slice(0, 1)).toUpperCase();
+}
+
 // ===================================================================
-// VISTA SEMANA
+// O BLOCO DE UMA SEMANA
+// -------------------------------------------------------------------
+// E a mesma peca nas duas vistas: na vista Mes vem um bloco atras do
+// outro (Semana 1, Semana 2...), na vista Semana vem um so, com as
+// setas para andar.
 // ===================================================================
-function vistaSemana(d) {
-  ajustarVista();
+function blocoSemana(d, dom, comSetas) {
   const doms = domingosDoMes();
-  const i = doms.indexOf(semanaVista);
+  const i = doms.indexOf(dom);
   const dias = [];
-  for (let k = 0; k < 7; k++) dias.push(Regras.maisDias(semanaVista, k));
+  for (let k = 0; k < 7; k++) dias.push(Regras.maisDias(dom, k));
 
   const pessoas = equipeDaUnidade()
     .filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista');
 
+  const foraDoMes = (iso) => iso < primeiroDia() || iso > ultimoDia();
+
   const thDias = dias.map(iso => {
     const fe = d.feriados[iso];
-    return `<th class="vs-dia ${Regras.diaSemana(iso) === 0 ? 'dom' : ''} ${fe ? 'fer' : ''}">
+    return `<th class="vs-dia ${fe ? 'fer' : ''} ${foraDoMes(iso) ? 'fora' : ''}">
       <div class="nd">${iso.slice(8)}/${iso.slice(5, 7)}</div>
       <div class="ds">${DIAS[Regras.diaSemana(iso)]}</div>
       ${fe ? `<div class="fn">${esc(fe.nome || 'Feriado')}</div>` : ''}</th>`;
@@ -79,25 +103,35 @@ function vistaSemana(d) {
     const probs = (d.porPessoa[p.id] || []).filter(x => x.nivel === 'erro');
     const ruins = new Set(probs.map(x => x.data));
     const cels = dias.map(iso => {
-      const fixo = ehFixo(iso);
+      const travado = ehFixo(iso) || foraDoMes(iso);
       const cod = codigoDoDia(p.id, iso);
       const t = cod ? turnoDe(cod) : null;
       const cor = cod ? corDoTurno(t, cod) : null;
       const trabalha = t && t.trabalha;
-      const dentro = `${cod ? `
-        <span class="vs-cod" style="color:${esc(cor)}">${esc(cod)}</span>
-        <span class="vs-nome">${esc(t ? t.nome : cod)}</span>
-        ${trabalha ? `<span class="vs-h">${hhmm(t.hora_inicio)} - ${hhmm(t.hora_fim)}</span>` : ''}`
-        : '<span class="vs-vazia">em branco</span>'}`;
-      return `<td class="vs-cel ${trabalha ? 'trab' : cod ? 'ausente' : 'vazia'}
-                   ${ruins.has(iso) ? 'ruim' : ''} ${fixo ? 'fixo' : ''}"
-                  ${trabalha ? `style="background:${esc(tomClaro(cor))};border-color:${esc(cor)}"` : ''}
-                  ${ehAdmin && !fixo ? `onclick="clicarCelula('${p.id}','${iso}')"` : ''}
-                  title="${fixo ? 'semana anterior, nao se edita' : ''}">${dentro}</td>`;
+      const dentro = cod
+        ? `<span class="vs-cod">${esc(cod)}</span>
+           <span class="vs-nome">${esc(t ? t.nome : cod)}</span>
+           ${trabalha ? `<span class="vs-h">${hhmm(t.hora_inicio)}</span>
+                         <span class="vs-h">${hhmm(t.hora_fim)}</span>` : ''}`
+        : '<span class="vs-vazia">&nbsp;</span>';
+      const estilo = cod
+        ? `style="background:${esc(tomClaro(cor))};color:${esc(tomEscuro(cor))}"`
+        : '';
+      return `<td class="vs-cel ${cod ? (trabalha ? 'trab' : 'ausente') : 'vazia'}
+                   ${ruins.has(iso) ? 'ruim' : ''} ${travado ? 'fixo' : ''}"
+                  ${estilo}
+                  ${ehAdmin && !travado ? `onclick="clicarCelula('${p.id}','${iso}')"` : ''}
+                  title="${foraDoMes(iso) ? 'outro mes' : ehFixo(iso) ? 'escala anterior, nao se edita' : ''}"
+                  >${dentro}</td>`;
     }).join('');
     return `<tr><th class="vs-pessoa ${probs.length ? 'ruim' : ''}">
-      <div class="vs-n">${esc(nomeExibido(p.nome))}</div>
-      <div class="vs-f">${esc((cargoDe(p.cargo_id) || {}).nome || '')}</div>
+      <span class="vs-linha">
+        <span class="vs-av">${esc(iniciais(nomeExibido(p.nome)))}</span>
+        <span class="vs-txt">
+          <span class="vs-n">${esc(nomeExibido(p.nome))}</span>
+          <span class="vs-f">${esc((cargoDe(p.cargo_id) || {}).nome || '')}</span>
+        </span>
+      </span>
     </th>${cels}</tr>`;
   };
 
@@ -114,15 +148,34 @@ function vistaSemana(d) {
   }).join('');
 
   return `
-    <div class="vs-barra">
-      <button class="btn-mini" onclick="andarVistaSemana(-1)" ${i <= 0 ? 'disabled' : ''}>&lsaquo; semana anterior</button>
-      <strong>${dataBR(dias[0])} a ${dataBR(dias[6])}</strong>
-      <button class="btn-mini" onclick="andarVistaSemana(1)" ${i >= doms.length - 1 ? 'disabled' : ''}>proxima semana &rsaquo;</button>
-    </div>
-    <div class="tbox"><table class="vsem">
-      <thead><tr><th class="vs-pessoa">Pessoa / funcao</th>${thDias}</tr></thead>
-      <tbody>${blocos || '<tr><td colspan="8">Nenhuma pessoa nesta unidade.</td></tr>'}</tbody>
-    </table></div>`;
+    <section class="vsem-caixa">
+      <div class="vsem-topo">
+        <strong class="vsem-tit">Semana ${i + 1}</strong>
+        <span class="vsem-nav">
+          ${comSetas ? `<button class="btn-mini" onclick="andarVistaSemana(-1)" ${i <= 0 ? 'disabled' : ''}
+            title="semana anterior">&lsaquo;</button>` : ''}
+          <span class="vsem-dt">${dataBR(dias[0]).slice(0, 5)} a ${dataBR(dias[6]).slice(0, 5)}</span>
+          ${comSetas ? `<button class="btn-mini" onclick="andarVistaSemana(1)" ${i >= doms.length - 1 ? 'disabled' : ''}
+            title="proxima semana">&rsaquo;</button>` : ''}
+        </span>
+        <button class="btn-sec" onclick="abrirMural('semana','${dom}')">Baixar / Imprimir</button>
+      </div>
+      <div class="vsem-rol"><table class="vsem">
+        <thead><tr><th class="vs-pessoa">Pessoa / funcao</th>${thDias}</tr></thead>
+        <tbody>${blocos || '<tr><td colspan="8">Nenhuma pessoa nesta unidade.</td></tr>'}</tbody>
+      </table></div>
+    </section>`;
+}
+
+// o mes inteiro: uma semana embaixo da outra
+function vistaMes(d) {
+  return domingosDoMes().map(dom => blocoSemana(d, dom, false)).join('');
+}
+
+// uma semana so, com as setas
+function vistaSemana(d) {
+  ajustarVista();
+  return blocoSemana(d, semanaVista, true);
 }
 
 // ===================================================================
