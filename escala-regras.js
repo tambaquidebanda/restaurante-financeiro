@@ -96,6 +96,41 @@ const Regras = (function () {
   const CONCEDIDAS = ['FG'];
   const ehConcedida = (cod) => CONCEDIDAS.indexOf(cod) >= 0;
 
+  // Folga de verdade. Ferias, atestado e falta tambem sao dia parado, mas
+  // nao sao folga: nao podem gastar o teto de domingos de ninguem.
+  const FOLGAS = ['F', 'FC', 'FG', 'BH'];
+  const ehFolga = (cod) => FOLGAS.indexOf(cod) >= 0;
+
+  // Teto de domingos de FOLGA por mes civil. Quem e 4x3 folga 3 dias por
+  // semana, entao cabe um a mais.
+  const tetoDomingos = (p) => ((p && p.tipo_escala) === '4x3' ? 2 : 1);
+
+  // Todo domingo do mes civil de `iso`, ele incluido.
+  function domingosDoMes(iso) {
+    const [a, m] = iso.split('-').map(Number);
+    const out = [];
+    for (let d = 1; d <= 31; d++) {
+      const dia = `${a}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      if (dia.slice(0, 7) !== iso.slice(0, 7)) break;
+      if (deDias(emDias(dia)) !== dia) break;          // 31 de fevereiro e afins
+      if (diaSemana(dia) === 0) out.push(dia);
+    }
+    return out;
+  }
+
+  // Os meses civis que a janela toca, inteiros ou nao: 'AAAA-MM'.
+  function mesesTocados(ini, fim) {
+    const out = [];
+    let a = Number(ini.slice(0, 4)), m = Number(ini.slice(5, 7));
+    for (let i = 0; i < 24; i++) {
+      const ym = `${a}-${String(m).padStart(2, '0')}`;
+      out.push(ym);
+      if (ym >= fim.slice(0, 7)) break;
+      m++; if (m > 12) { m = 1; a++; }
+    }
+    return out;
+  }
+
   function validar(ctx) {
     const turnoPor = {};
     (ctx.turnos || []).forEach(t => { turnoPor[t.codigo] = t; });
@@ -313,6 +348,22 @@ const Regras = (function () {
           avisar(5, 'erro', p, domingos[0],
             `trabalhou os ${domingos.length} domingos de ${rotulo}. O acordo pede pelo menos 1 de folga por mes.`);
         }
+      });
+
+      // ---- regra 5b: teto de domingos de folga no mes civil ----
+      // O contrario da regra 5. Conta o mes CIVIL inteiro, nao a janela da
+      // escala: a semana que veio importada e os dias do mes anterior ja
+      // gravados contam igual. Mes visto so pela metade conta menos folga
+      // do que a verdade, entao no maximo deixa passar - nunca acusa a toa.
+      const teto = tetoDomingos(p);
+      mesesTocados(ctx.inicio, ctx.fim).forEach(ym => {
+        const doms = domingosDoMes(ym + '-01');
+        const folgados = doms.filter(iso => ehFolga(codigoEm(p.id, iso)));
+        if (folgados.length <= teto) return;
+        avisar(5, 'erro', p, folgados[teto],
+          `folgou ${folgados.length} domingos em ${ym.slice(5)}/${ym.slice(0, 4)} `
+          + `(${folgados.map(x => x.slice(8) + '/' + x.slice(5, 7)).join(', ')}). `
+          + `A ${p.tipo_escala || '5x2'} permite ${teto}.`);
       });
     });
 
@@ -563,6 +614,7 @@ const Regras = (function () {
     hhmmEmMin, inicioMin, fimMin, jornadaMin,
     NOMES_DIA, LIMITE_11H, LIMITE_35H, MAX_SEGUIDOS,
     CONCEDIDAS, ehConcedida,
+    FOLGAS, ehFolga, tetoDomingos, domingosDoMes, mesesTocados,
     afastadoEm, foraDoPeriodoTodo,
   };
 })();

@@ -38,6 +38,9 @@ const Gerador = (function () {
     junto: 25,        // destoou do dia de folga do seu grupo
     troca: 4,         // trabalhou fora do turno de costume
     domingo: 2,       // teto de domingos trabalhados (reparte entre todos)
+    repeteFolga: 6,   // caiu no mesmo dia de folga que na semana passada.
+                      // Menor que folga separada (12) e que o grupo (25):
+                      // so desempata, nao vira o jogo.
 
     // ---- regra 13: feriados ----
     feriado: 2500,    // buraco em dia de feriado. Em feriado a casa
@@ -186,7 +189,11 @@ const Gerador = (function () {
     const vx = (i, d, cod) => `x${i}_${d}_${cod}`;
     const vw = (i, d) => `w${i}_${d}`;
 
-    const bin = new Set(), ger = new Set(), restr = [], estrut = [];
+    // bin: 0/1. ger: inteira 0..99. cont: 0..99 sem ser inteira - serve
+    // para penalidade do tipo "r >= a + b - 1", que no otimo ja cai em 0
+    // ou 1 sozinha porque a e b sao binarias. Declarar inteira so daria
+    // mais no que o solver ramificar, de graca.
+    const bin = new Set(), ger = new Set(), cont = new Set(), restr = [], estrut = [];
     const obj = Linha();
     const por = (L, fim, marca) => {
       const corpo = L.corpo();
@@ -349,6 +356,75 @@ const Gerador = (function () {
       Lj.add(-1, 'mdom');
       por(Lj, '<= ' + (-cj), 'domingo-justo');
     });
+
+    // =============================================================
+    // regra 5b: TETO de domingos de folga no mes civil
+    // 1 para quem e 5x2, 2 para quem e 4x3. Conta o mes civil inteiro:
+    // o domingo que ja foi gravado antes da janela (a semana importada)
+    // gasta o teto igual. Por isso a conta e "folgas fixas + folgas que
+    // eu decidir <= teto", e nao so o pedaco que o solver escolhe.
+    // =============================================================
+    const idxDe = (iso) => R.emDias(iso) - R.emDias(datas[0]);
+
+    ativos.forEach(a => {
+      const teto = R.tetoDomingos(a.p);
+      R.mesesTocados(ctx.inicio, ctx.fim).forEach(ym => {
+        const L = Linha();
+        let k = 0;                      // o que ja esta somado do lado esquerdo
+        R.domingosDoMes(ym + '-01').forEach(iso => {
+          const t = trab(a, idxDe(iso));
+          if (t.tipo === 'const') {     // dia ja decidido: so conta se for folga
+            if (R.ehFolga(fixo(a.p.id, iso))) k++;
+            return;
+          }
+          L.add(-1, t.nome); k++;       // folga = 1 - trabalha
+        });
+        if (L.vazia()) return;          // mes todo decidido: quem cobra e o validador
+        por(L, '<= ' + (teto - k), 'domingo-teto#' + a.idx);
+      });
+    });
+
+    // =============================================================
+    // revezar o dia da folga de uma semana para a seguinte
+    // Custo, nao trava: repetir o mesmo dia de folga duas semanas
+    // seguidas pesa, mas nao impede. A semana anterior a janela entra
+    // na conta - era onde estava o caso da supervisora que folgou
+    // domingo e segunda em 06/12 e de novo em 13/12.
+    // =============================================================
+    (() => {
+      let dom0 = ctx.inicio;
+      while (R.diaSemana(dom0) !== 0) dom0 = R.maisDias(dom0, -1);
+      const inicios = [R.maisDias(dom0, -7)];                  // a semana de antes
+      for (let s = dom0; s <= ctx.fim; s = R.maisDias(s, 7)) inicios.push(s);
+
+      // folga no dia: constante quando ja esta decidido, senao 1 - trabalha
+      const folga = (a, iso) => {
+        const t = trab(a, idxDe(iso));
+        return t.tipo === 'const'
+          ? { k: R.ehFolga(fixo(a.p.id, iso)) ? 1 : 0 }
+          : { v: t.nome };
+      };
+      ativos.forEach(a => {
+        for (let s = 0; s + 1 < inicios.length; s++) {
+          for (let dia = 0; dia < 7; dia++) {
+            const f1 = folga(a, R.maisDias(inicios[s], dia));
+            const f2 = folga(a, R.maisDias(inicios[s + 1], dia));
+            if ('k' in f1 && 'k' in f2) continue;              // nada a escolher
+            if (('k' in f1 && !f1.k) || ('k' in f2 && !f2.k)) continue;  // nao repete
+            const r = `rep${a.idx}_${s}_${dia}`;
+            cont.add(r); obj.add(PESO.repeteFolga, r);
+            // r >= folga1 + folga2 - 1
+            const L = Linha(); let k = 0;
+            [f1, f2].forEach(f => {
+              if ('k' in f) k += f.k;
+              else { L.add(-1, f.v); k += 1; }                 // folga = 1 - trabalha
+            });
+            L.add(-1, r);
+            por(L, '<= ' + (1 - k), 'repete-folga');
+          }
+        }
+      });
+    })();
 
     // =============================================================
     // regras 6 e 7: 11h entre jornadas, 35h em volta da folga unica
@@ -724,6 +800,7 @@ const Gerador = (function () {
     lp.push('Bounds');
     if (!co.length) lp.push(' zzz = 0');
     ger.forEach(g => lp.push(' 0 <= ' + g + ' <= 99'));
+    cont.forEach(c => lp.push(' 0 <= ' + c + ' <= 99'));
     if (bin.size) { lp.push('Binary'); bin.forEach(b => lp.push(' ' + b)); }
     if (ger.size) { lp.push('General'); ger.forEach(g => lp.push(' ' + g)); }
     lp.push('End');
@@ -732,7 +809,7 @@ const Gerador = (function () {
       setor_id: setorIds.length === 1 ? setorIds[0] : setorIds,
       lp: lp.join('\n'),
       ativos, parados, datas, diarias, fixo, estrut,
-      nVars: bin.size + ger.size,
+      nVars: bin.size + ger.size + cont.size,
       nRestr: restr.length,
       vx, vw,
     };

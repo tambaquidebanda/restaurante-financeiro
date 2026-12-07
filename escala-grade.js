@@ -128,9 +128,14 @@ async function carregarGrade(alvo) {
       });
     }
 
-    // Os 7 dias antes do mes, para as regras 4, 6 e 7 valerem na virada.
+    // O que veio antes da janela: 7 dias para as regras 4, 6 e 7 valerem
+    // na virada, e o mes civil inteiro para o teto de domingos de folga
+    // (regra 5b) - um domingo folgado dia 06 gasta o teto de dezembro
+    // mesmo que a escala nova comece no dia 13.
     PREFIXO = {};
-    const antes = Regras.maisDias(primeiroDia(), -7);
+    const seteDias = Regras.maisDias(primeiroDia(), -7);
+    const doMes = primeiroDia().slice(0, 8) + '01';
+    const antes = seteDias < doMes ? seteDias : doMes;
     const { data: vsA } = await sb.from('escala_versoes').select('id')
       .eq('unidade_id', unidadeAtual).neq('status', 'arquivada')
       .lt('data_fim', primeiroDia())
