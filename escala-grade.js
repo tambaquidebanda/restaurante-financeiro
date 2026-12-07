@@ -471,7 +471,7 @@ function telaGrade() {
 
   const datas = diasDoMes();
   const pessoas = equipeDaUnidade()
-    .filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista');
+    .filter(naEscala);
   if (!pessoas.length) return cabecalho + '<div class="vazio">Nenhuma pessoa nesta unidade.</div>';
 
   const d = gradeDiag || { porPessoa: {}, porDia: {}, erros: [], avisos: [], diarias: [], feriados: {} };
@@ -598,6 +598,7 @@ function telaGrade() {
         Os dias de ${dataBR(fx.de)} a ${dataBR(fx.ate)} vieram da escala anterior: ficam em cinza,
         nao se editam e servem so para as regras de dias seguidos e de descanso valerem na virada.</div>`;
     })()}
+    ${avisoAfastados()}
     ${vistaGrade === 'nomes' ? vistaNomes(d)
       : vistaGrade === 'grade' ? `<div class="tbox grade"><table>
           <thead><tr><th class="nome-fixo">&nbsp;</th>${thDias}</tr></thead>
@@ -691,7 +692,7 @@ function semAcento(t) {
 
 function lerColagem(texto, domingo) {
   const pessoas = equipeDaUnidade()
-    .filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista');
+    .filter(naEscala);
   const porNome = {};
   pessoas.forEach(p => { porNome[semAcento(p.nome)] = p; });
 
@@ -864,7 +865,7 @@ function abrirGerador() {
 
   const setores = setoresDaUnidade();
   const pessoas = equipeDaUnidade()
-    .filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista');
+    .filter(naEscala);
   const cargosU = cargosDaUnidade();
   const porSetor = setores.map(st => {
     const ids = cargosU.filter(c => c.setor_id === st.id).map(c => c.id);

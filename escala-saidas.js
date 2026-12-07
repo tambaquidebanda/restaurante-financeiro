@@ -223,7 +223,7 @@ function diariasDoSetor(setorId, dias) {
 // --- quem entra na folha, agrupado por setor e cargo --------------
 function blocosDoMural(dias) {
   const pessoas = equipeDaUnidade()
-    .filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista');
+    .filter(naEscala);
   return setoresDaUnidade()
     .filter(st => !MURAL.setorId || st.id === MURAL.setorId)
     .map(st => {

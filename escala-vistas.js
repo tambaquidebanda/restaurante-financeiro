@@ -72,7 +72,7 @@ function iniciais(nome) {
 // adianta mostrar uma folha inteira em branco.
 function semanasDoMes() {
   const pessoas = equipeDaUnidade()
-    .filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista');
+    .filter(naEscala);
   const todas = domingosDoMes();
   const cheias = todas.filter(dom => {
     for (let k = 0; k < 7; k++) {
@@ -130,7 +130,7 @@ function corDoCargo(cargoId) {
 function gentedoSetor(st, dias) {
   const cargos = cargosDaUnidade().filter(c => c.setor_id === st.id);
   return equipeDaUnidade()
-    .filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista')
+    .filter(naEscala)
     .filter(p => cargos.some(c => c.id === p.cargo_id))
     .map(p => ({ p, h: horaDaSemana(p.id, dias),
                  o: lugarDoCargo(p.cargo_id),
@@ -152,7 +152,7 @@ function blocoSemana(d, dom, comSetas) {
   for (let k = 0; k < 7; k++) dias.push(Regras.maisDias(dom, k));
 
   const pessoas = equipeDaUnidade()
-    .filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista');
+    .filter(naEscala);
 
   const foraDoMes = (iso) => iso < primeiroDia() || iso > ultimoDia();
 
@@ -229,6 +229,7 @@ function blocoSemana(d, dom, comSetas) {
         </span>
         <button class="btn-sec" onclick="abrirMural('semana','${dom}')">Baixar / Imprimir</button>
       </div>
+      ${avisoAfastados()}
       <div class="vsem-rol"><table class="vsem">
         <thead><tr><th class="vs-pessoa">Pessoa / funcao</th>${thDias}</tr></thead>
         <tbody>${blocos || '<tr><td colspan="8">Nenhuma pessoa nesta unidade.</td></tr>'}</tbody>
@@ -421,6 +422,7 @@ function vistaNomes(d) {
         Arraste para outro dia e ele passa a trabalhar la - o dia de origem vira folga.
         O que estiver em vermelho e o que falta para fechar a cobertura daquele cargo:
         e ai que entra a diaria.</div>` : ''}
+      ${avisoAfastados()}
       ${setores || '<div class="vazio">Nenhuma pessoa nesta unidade.</div>'}
     </section>`;
 }
@@ -448,8 +450,7 @@ function tirarDoDia(pid, iso) {
 function abrirIncluir(cargoId, iso) {
   const c = cargoDe(cargoId);
   const fora = equipeDaUnidade()
-    .filter(p => p.cargo_id === cargoId && p.status !== 'desligado'
-      && p.tipo_contrato !== 'diarista' && !trabalhaNoDia(p.id, iso))
+    .filter(p => p.cargo_id === cargoId && naEscala(p) && !trabalhaNoDia(p.id, iso))
     .sort((a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
   if (!fora.length) { toast('Todo mundo deste cargo ja esta no dia.', 'erro'); return; }
 

@@ -295,6 +295,34 @@ function equipeDaUnidade() {
   return EQUIPE.filter(f => f.unidade_id === unidadeAtual);
 }
 
+// Quem entra na escala. Fora os desligados e os diaristas, fica de fora
+// tambem quem esta AFASTADO do primeiro ao ultimo dia da janela - o
+// afastamento do INSS, sem data de volta, que so enchia a tela de AT.
+// Atestado curto, que pega poucos dias, continua aparecendo: ali o AT
+// e informacao, porque a pessoa volta dentro do periodo.
+// Ferias nao entram nesta regra de proposito: ferias tem data de volta
+// e o gestor precisa ver quem esta fora e ate quando.
+function naEscala(f) {
+  if (!f) return false;
+  if (f.status === 'desligado' || f.tipo_contrato === 'diarista') return false;
+  if (f.status !== 'afastado') return true;
+  return !Regras.foraDoPeriodoTodo(f, primeiroDia(), ultimoDia());
+}
+
+// Gente escondida e gente perigosa: a tela diz quem ficou de fora e
+// por que, para ninguem achar que sumiu alguem por engano.
+function avisoAfastados() {
+  const fora = equipeDaUnidade().filter(f => f.status === 'afastado'
+    && f.tipo_contrato !== 'diarista' && !naEscala(f));
+  if (!fora.length) return '';
+  return `<div class="sub">${fora.length === 1 ? 'Esta pessoa esta' : 'Estas pessoas estao'}
+    afastada${fora.length === 1 ? '' : 's'} do comeco ao fim deste periodo e por isso
+    ${fora.length === 1 ? 'nao aparece' : 'nao aparecem'} na escala:
+    <strong>${fora.map(f => esc(nomeExibido(f.nome))).join(', ')}</strong>.
+    Para ${fora.length === 1 ? 'ela voltar' : 'elas voltarem'} a aparecer, mude o status
+    na aba Equipe ou preencha as datas do afastamento.</div>`;
+}
+
 // Agrupamento por setor na aba Equipe.
 let equipeAgrupada = true;
 let equipeAberta = new Set();
