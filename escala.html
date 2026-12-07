@@ -439,6 +439,14 @@
       .folha thead { display: table-header-group; }
     }
     .campo .dica { font-size: 12px; font-weight: 400; color: var(--tinta2); line-height: 1.35; text-transform: none; letter-spacing: 0; }
+    /* "de ___ ate ___" numa linha so, com o X de limpar no fim */
+    .par-data { display: flex; align-items: center; gap: 8px; }
+    .par-data input { flex: 1 1 0; min-width: 0; }
+    .par-data span { font-size: 14px; color: var(--tinta2); flex: 0 0 auto; }
+    .btn-lixo { flex: 0 0 auto; width: 40px; min-height: 44px; border-radius: 10px;
+      border: 1px solid var(--borda2); background: var(--card); color: var(--tinta2);
+      font-size: 20px; line-height: 1; }
+    .btn-lixo:hover { color: var(--erro); border-color: var(--erro); }
     .check { display: flex; align-items: center; gap: 9px; font-size: 16px; }
     .check input { width: 22px; height: 22px; }
     /* varias caixinhas de duas linhas (nome + setor): em colunas de verdade,

@@ -45,6 +45,10 @@ function coberturaDoDia(pid, iso) {
 // --- o codigo do dia, venha da escala do mes ou da semana importada
 function codigoDoDia(pid, iso) {
   const k = pid + '|' + iso;
+  // ferias e afastamento com data vencem o que estiver gravado
+  const p = (EQUIPE || []).find(x => x.id === pid);
+  const afast = Regras.afastadoEm(p, iso);
+  if (afast) return afast;
   if (k in GRADE) return GRADE[k];
   if (k in IMPORTADOS) return IMPORTADOS[k];
   if (k in PREFIXO) return PREFIXO[k];

@@ -398,6 +398,12 @@ function clicarCelula(pid, iso) {
 function abrirDia(pid, iso) {
   const p = equipeDaUnidade().find(x => x.id === pid);
   if (!p) return;
+  if (Regras.afastadoEm(p, iso)) {
+    toast(p.status === 'afastado'
+      ? 'Esta afastada neste dia. Mude o periodo no cadastro dela.'
+      : 'Esta de ferias neste dia. Mude o periodo no cadastro dela.', 'aviso');
+    return;
+  }
   const { trab, ausencias } = turnosDaPessoa(p);
   const atual = GRADE[pid + '|' + iso] || '';
   const botao = (t) => `<button class="btn-cod ${atual === t.codigo ? 'on' : ''}"
@@ -484,13 +490,17 @@ function telaGrade() {
     const diasRuins = new Set(probs.filter(x => x.nivel === 'erro').map(x => x.data));
     const cels = datas.map(iso => {
       const fixo = ehFixo(iso);
-      const cod = (fixo ? IMPORTADOS : GRADE)[p.id + '|' + iso];
+      // dia dentro das ferias/afastamento: vem do cadastro e nao se edita aqui
+      const afast = Regras.afastadoEm(p, iso);
+      const cod = afast || (fixo ? IMPORTADOS : GRADE)[p.id + '|' + iso];
       const t = cod ? turnoDe(cod) : null;
       const cor = t ? (t.cor || CORES_AUSENCIA[cod] || '#78857f') : null;
       const ds = Regras.diaSemana(iso);
-      return `<td class="cel ${ds === 0 ? 'domingo' : ''} ${diasRuins.has(iso) ? 'ruim' : ''} ${feriado(iso) ? 'feriado' : ''} ${fixo ? 'fixo' : ''}"
-                  title="${fixo ? 'semana anterior, nao se edita aqui' : ''}"
-                  ${ehAdmin && !fixo ? `onclick="clicarCelula('${p.id}','${iso}')"` : ''}>
+      const travado = fixo || !!afast;
+      return `<td class="cel ${ds === 0 ? 'domingo' : ''} ${diasRuins.has(iso) ? 'ruim' : ''} ${feriado(iso) ? 'feriado' : ''} ${travado ? 'fixo' : ''}"
+                  title="${afast ? (p.status === 'afastado' ? 'afastada, pelo cadastro' : 'de ferias, pelo cadastro')
+                                 : (fixo ? 'semana anterior, nao se edita aqui' : '')}"
+                  ${ehAdmin && !travado ? `onclick="clicarCelula('${p.id}','${iso}')"` : ''}>
         ${cod ? `<span class="cod" style="background:${esc(cor)}">${esc(cod)}</span>`
               : '<span class="vazia">&middot;</span>'}</td>`;
     }).join('');
@@ -942,6 +952,14 @@ function contextoGerador(manuais, marcados) {
     const iso = k.slice(corte + 1);
     if (iso < ini || iso > fim) return;
     if (!vaiRefazer(k.slice(0, corte))) fixos[k] = GRADE[k];
+  });
+  // Ferias e afastamento vencem tudo: o dia do periodo ja chega decidido,
+  // e nem o "refazer" nem o que estava na grade mudam isso.
+  equipeDaUnidade().forEach(p => {
+    Regras.listaDeDatas(ini, fim).forEach(iso => {
+      const cod = Regras.afastadoEm(p, iso);
+      if (cod) fixos[p.id + '|' + iso] = cod;
+    });
   });
   return {
     pessoas: equipeDaUnidade(),

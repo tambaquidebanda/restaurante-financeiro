@@ -110,14 +110,21 @@ const Regras = (function () {
     const pessoas = (ctx.pessoas || []).filter(p => p.status !== 'desligado'
                                                  && p.tipo_contrato !== 'diarista');
 
-    // codigo de uma pessoa num dia, olhando primeiro o mes e depois o
-    // prefixo (os dias que vieram da escala anterior, ja fechados)
-    const codigoEm = (pid, iso) => {
+    const pessoaPorId = {};
+    (ctx.pessoas || []).forEach(p => { pessoaPorId[p.id] = p; });
+
+    // o que esta GRAVADO para a pessoa no dia, olhando primeiro o mes e
+    // depois o prefixo (os dias que vieram da escala anterior, ja fechados)
+    const codigoCru = (pid, iso) => {
       const k = pid + '|' + iso;
       if (ctx.dias && k in ctx.dias) return ctx.dias[k];
       if (ctx.prefixo && k in ctx.prefixo) return ctx.prefixo[k];
       return null;
     };
+    // o que VALE no dia. Ferias e afastamento vencem o que esta gravado,
+    // igual a grade e a impressao - as tres tem que mostrar a mesma coisa.
+    const codigoEm = (pid, iso) =>
+      afastadoEm(pessoaPorId[pid], iso) || codigoCru(pid, iso);
     const trabalhaEm = (pid, iso) => {
       const t = turnoPor[codigoEm(pid, iso)];
       return !!(t && t.trabalha);
@@ -138,6 +145,18 @@ const Regras = (function () {
       datas.forEach(iso => {
         const cod = codigoEm(p.id, iso);
 
+        // regra 9 - a pessoa esta de ferias ou afastada neste dia, mas a
+        // escala salva ainda da trabalho a ela. A tela ja mostra FE/AT; o
+        // que sobrou e lixo da geracao anterior, que some ao gerar de novo.
+        if (afastadoEm(p, iso)) {
+          const velho = turnoPor[codigoCru(p.id, iso)];
+          if (velho && velho.trabalha) {
+            avisar(9, 'aviso', p, iso,
+              `${dataBR(iso)}: esta de ${p.status} neste dia, mas a escala salva ainda da ${codigoCru(p.id, iso)}. Gere de novo para limpar.`);
+          }
+          return;
+        }
+
         if (!cod) {
           avisar(0, 'erro', p, iso, `${dataBR(iso)}: dia em branco.`);
           return;
@@ -148,12 +167,6 @@ const Regras = (function () {
           return;
         }
         if (!t.trabalha) return;                 // folga, ferias, atestado: nada a checar aqui
-
-        // regra 9 - de ferias ou afastado nao entra na escala
-        if (p.status === 'ferias' || p.status === 'afastado') {
-          avisar(9, 'erro', p, iso,
-            `${dataBR(iso)}: esta como ${p.status} no cadastro e recebeu ${cod}.`);
-        }
 
         // regra 10 - turno permitido para esta pessoa
         if (p.turno_fixo && cod !== p.turno_fixo) {
@@ -236,6 +249,10 @@ const Regras = (function () {
       semanasInteiras(ctx.inicio, ctx.fim).forEach(dom => {
         const semana = [];
         for (let i = 0; i < 7; i++) semana.push(maisDias(dom, i));
+
+        // Semana com ferias ou afastamento no meio nao e semana de trabalho:
+        // a conta da 5x2/4x3 nao fecha nela e cobrar daria erro falso.
+        if (semana.some(iso => afastadoEm(p, iso))) return;
 
         let trab = 0, folgasF = [], ausencias = 0, concedidas = 0, branco = 0;
         semana.forEach((iso, i) => {
@@ -509,6 +526,28 @@ const Regras = (function () {
     }).filter(x => x.completo);
   }
 
+  // --- ferias e afastamento -------------------------------------------
+  // Ferias quase nunca pegam a escala inteira. Com `ferias_inicio` e
+  // `ferias_fim` preenchidos a pessoa continua na escala e so sai nos dias
+  // do periodo, marcada com FE (ferias) ou AT (afastado). Sem as datas o
+  // status vale do primeiro ao ultimo dia, que era o jeito antigo.
+  function afastadoEm(p, iso) {
+    if (!p) return null;
+    if (p.status !== 'ferias' && p.status !== 'afastado') return null;
+    const ini = p.ferias_inicio, fim = p.ferias_fim;
+    if (!ini || !fim) return p.status === 'afastado' ? 'AT' : 'FE';   // sem data: sempre
+    if (iso < ini || iso > fim) return null;
+    return p.status === 'afastado' ? 'AT' : 'FE';
+  }
+
+  // true so quando a pessoa esta fora do comeco ao fim da escala.
+  function foraDoPeriodoTodo(p, ini, fim) {
+    if (!p) return false;
+    if (p.status !== 'ferias' && p.status !== 'afastado') return false;
+    if (!p.ferias_inicio || !p.ferias_fim) return true;
+    return p.ferias_inicio <= ini && p.ferias_fim >= fim;
+  }
+
   // Todos os domingos cuja semana inteira (dom..sab) cabe no periodo.
   function semanasInteiras(ini, fim) {
     const out = [];
@@ -524,6 +563,7 @@ const Regras = (function () {
     hhmmEmMin, inicioMin, fimMin, jornadaMin,
     NOMES_DIA, LIMITE_11H, LIMITE_35H, MAX_SEGUIDOS,
     CONCEDIDAS, ehConcedida,
+    afastadoEm, foraDoPeriodoTodo,
   };
 })();
 

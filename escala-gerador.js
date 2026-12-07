@@ -165,7 +165,11 @@ const Gerador = (function () {
     // ---- quem entra no modelo ----
     const ativos = [], parados = [];
     pessoas.forEach(p => {
-      if (p.status === 'ferias' || p.status === 'afastado') {
+      // Ferias/afastamento que pegam o periodo INTEIRO: a pessoa nem entra
+      // no modelo. Se pegam so um pedaco, ela entra normal - os dias do
+      // periodo ja chegaram aqui como FE/AT dentro de ctx.fixos, entao o
+      // solver nao tem o que decidir neles.
+      if (R.foraDoPeriodoTodo(p, ctx.inicio, ctx.fim)) {
         parados.push({ pessoa: p, motivo: p.status }); return;
       }
       const ts = turnosDe(p);

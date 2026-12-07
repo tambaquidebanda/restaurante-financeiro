@@ -531,10 +531,21 @@ function abrirPessoa(id) {
       </div>
       <div class="campo">
         <label>Situacao</label>
-        <select id="p-status">
+        <select id="p-status" onchange="mudouStatus()">
           ${[['ativo', 'Ativo'], ['ferias', 'De ferias'], ['afastado', 'Afastado'], ['desligado', 'Desligado']]
             .map(([v, r]) => `<option value="${v}" ${(f?.status || 'ativo') === v ? 'selected' : ''}>${r}</option>`).join('')}
         </select>
+      </div>
+      <div class="campo largo" id="box-afast">
+        <label>Periodo de afastamento</label>
+        <div class="par-data">
+          <input type="date" id="p-afast-ini" value="${esc(f?.ferias_inicio || '')}">
+          <span>ate</span>
+          <input type="date" id="p-afast-fim" value="${esc(f?.ferias_fim || '')}">
+          <button type="button" class="btn-lixo" onclick="limparAfastamento()"
+                  title="Apagar as datas">&times;</button>
+        </div>
+        <small class="dica" id="dica-afast"></small>
       </div>
       <div class="campo" id="box-escala">
         <label>Escala</label>
@@ -637,6 +648,7 @@ function abrirPessoa(id) {
     </div>
   `);
   mudouContrato();
+  mudouStatus();
 }
 
 // Diarista nao tem escala fixa nem turma: e contratada por dia.
@@ -654,6 +666,31 @@ function mudouEscala() {
   if (box) box.style.display = document.getElementById('p-escala')?.value === '4x3' ? '' : 'none';
 }
 
+// Ferias e afastamento quase nunca pegam a escala inteira. Com as datas
+// preenchidas a pessoa continua na escala e so sai nos dias do periodo;
+// sem as datas ela fica de fora do comeco ao fim, como era antes.
+function mudouStatus() {
+  const st = document.getElementById('p-status')?.value;
+  const box = document.getElementById('box-afast');
+  if (!box) return;
+  const vale = st === 'ferias' || st === 'afastado';
+  box.style.display = vale ? '' : 'none';
+  const lab = box.querySelector('label');
+  if (lab) lab.textContent = st === 'afastado' ? 'Periodo do afastamento' : 'Periodo das ferias';
+  const dica = document.getElementById('dica-afast');
+  if (dica) {
+    dica.textContent = st === 'afastado'
+      ? 'Nesses dias ela aparece como AT e o gerador nao escala. Em branco, fica fora da escala inteira.'
+      : 'Nesses dias ela aparece como FE e o gerador nao escala. Em branco, fica fora da escala inteira.';
+  }
+  if (!vale) limparAfastamento();
+}
+
+function limparAfastamento() {
+  const a = document.getElementById('p-afast-ini'), b = document.getElementById('p-afast-fim');
+  if (a) a.value = ''; if (b) b.value = '';
+}
+
 async function salvarPessoa(id) {
   if (!(await garantirSessao())) return;
   const v = (x) => document.getElementById(x).value.trim();
@@ -662,6 +699,16 @@ async function salvarPessoa(id) {
 
   const contrato = v('p-contrato');
   const diar = contrato === 'diarista';
+  const aIni = v('p-afast-ini'), aFim = v('p-afast-fim');
+  if ((aIni && !aFim) || (!aIni && aFim)) {
+    toast('O periodo de afastamento precisa das duas datas.', 'erro'); return;
+  }
+  if (aIni && aFim && aFim < aIni) {
+    toast('A data final do afastamento e anterior a inicial.', 'erro'); return;
+  }
+  if (aIni && !['ferias', 'afastado'].includes(v('p-status'))) {
+    toast('Marque a situacao como De ferias ou Afastado para usar o periodo.', 'erro'); return;
+  }
   let _avisoTurno = null;
   const dados = {
     nome,
@@ -675,6 +722,8 @@ async function salvarPessoa(id) {
     turno_padrao: v('p-turno') || null,
     telefone: v('p-telefone') || null,
     data_admissao: v('p-admissao') || null,
+    ferias_inicio: v('p-afast-ini') || null,
+    ferias_fim: v('p-afast-fim') || null,
     turno_fixo: v('p-fixo') || null,
     hora_limite: v('p-limite') || null,
     turnos_permitidos: (() => {
