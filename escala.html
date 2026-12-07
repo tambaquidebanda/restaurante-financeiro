@@ -240,6 +240,13 @@
       background: var(--card); padding: 8px 10px; }
     .vsem thead th.vs-pessoa { z-index: 4; top: 0; color: var(--tinta2); }
     .vsem th.vs-pessoa.ruim { box-shadow: inset 3px 0 0 var(--erro); }
+    /* cor do cargo: so para o olho agrupar. O fundo e misturado com a cor
+       do cartao, entao serve nos dois temas; navegador sem color-mix
+       simplesmente fica com o fundo normal. */
+    .vsem th.vs-pessoa.cg { background: color-mix(in srgb, var(--cg) 14%, var(--card));
+      box-shadow: inset 4px 0 0 var(--cg); border-radius: 10px 0 0 10px; }
+    .vsem th.vs-pessoa.cg.ruim { box-shadow: inset 4px 0 0 var(--erro); }
+    .vsem th.vs-pessoa.cg .vs-av { background: var(--cg); color: #fff; }
     .vs-linha { display: flex; align-items: center; gap: 9px; }
     .vs-av { display: flex; width: 30px; height: 30px; border-radius: 50%;
       background: var(--borda); color: var(--tinta2); align-items: center;

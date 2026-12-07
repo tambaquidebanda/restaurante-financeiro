@@ -106,15 +106,38 @@ function horaDaSemana(pid, dias) {
 }
 
 // a equipe de um setor, ja na ordem: manha junto, noite junto
+// ---- um lugar e uma cor fixos para cada cargo ----------------------
+// Conferir fica mais facil com os auxiliares todos juntos, entao a
+// lista da semana agrupa por cargo antes de ordenar pela hora de
+// entrada - a mesma ordem da folha impressa. O lugar e a cor saem da
+// ORDEM do cargo dentro do setor, nao de quem esta na equipe: ninguem
+// troca de cor quando entra ou sai gente.
+const CORES_CARGO = ['#2f6f9f', '#2e8b57', '#b06d1f', '#7a5ab0',
+                     '#b03a4a', '#17817e', '#8a6d3b', '#4a6f2f'];
+
+function lugarDoCargo(cargoId) {
+  const c = cargoDe(cargoId);
+  if (!c) return -1;
+  return cargosDaUnidade().filter(x => x.setor_id === c.setor_id)
+    .findIndex(x => x.id === c.id);
+}
+
+function corDoCargo(cargoId) {
+  const i = lugarDoCargo(cargoId);
+  return i < 0 ? null : CORES_CARGO[i % CORES_CARGO.length];
+}
+
 function gentedoSetor(st, dias) {
   const cargos = cargosDaUnidade().filter(c => c.setor_id === st.id);
   return equipeDaUnidade()
     .filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista')
     .filter(p => cargos.some(c => c.id === p.cargo_id))
     .map(p => ({ p, h: horaDaSemana(p.id, dias),
+                 o: lugarDoCargo(p.cargo_id),
                  c: (cargoDe(p.cargo_id) || {}).nome || '' }))
-    .sort((a, b) => a.h.localeCompare(b.h)
+    .sort((a, b) => (a.o - b.o)
       || a.c.localeCompare(b.c, 'pt-BR')
+      || a.h.localeCompare(b.h)
       || (a.p.nome || '').localeCompare(b.p.nome || '', 'pt-BR'))
     .map(x => x.p);
 }
@@ -173,7 +196,9 @@ function blocoSemana(d, dom, comSetas) {
                   title="${foraDoMes(iso) ? 'outro mes' : ehFixo(iso) ? 'escala anterior, nao se edita' : ''}"
                   >${dentro}</td>`;
     }).join('');
-    return `<tr><th class="vs-pessoa ${probs.length ? 'ruim' : ''}">
+    const cg = corDoCargo(p.cargo_id);
+    return `<tr><th class="vs-pessoa ${cg ? 'cg' : ''} ${probs.length ? 'ruim' : ''}"
+                ${cg ? `style="--cg:${esc(cg)}"` : ''}>
       <span class="vs-linha">
         <span class="vs-av">${esc(iniciais(nomeExibido(p.nome)))}</span>
         <span class="vs-txt">
