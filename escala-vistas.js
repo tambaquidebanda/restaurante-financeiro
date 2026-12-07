@@ -308,37 +308,54 @@ function vistaNomes(d) {
         if (!t || !t.trabalha) return;
         (grupos[cod] = grupos[cod] || []).push(x);
       });
-      const codigos = Object.keys(grupos).sort((a, b) => {
-        const ta = turnoDe(a) || {}, tb = turnoDe(b) || {};
-        return String(ta.hora_inicio || '').localeCompare(String(tb.hora_inicio || ''))
-          || a.localeCompare(b);
+      // O que falta para fechar a cobertura deste cargo neste dia.
+      // A diaria fica junto do turno dela: so assim da para ler a
+      // coluna de cima para baixo e ver quem entra as 8 e quem entra
+      // as 15. Exigencia que nao aponta turno nenhum nao da para
+      // encaixar e continua embaixo, como era antes.
+      const conta = (d.porDia[iso] || {})[c.id] || {};
+      const faltaDoCod = {};        // codigo do turno -> quantas diarias
+      const faltaSolta = [];        // exigencia sem turno definido
+      Object.keys(conta).filter(r => conta[r].falta > 0).forEach(r => {
+        const ts = (conta[r].turnos || []).filter(x => turnoDe(x));
+        if (!ts.length) { faltaSolta.push({ rotulo: r, n: conta[r].falta }); return; }
+        // se a exigencia aceita mais de um turno, a diaria vai para o
+        // que ja tem gente - e o turno que de fato esta funcionando
+        const alvo = ts.find(x => grupos[x]) || ts[0];
+        faltaDoCod[alvo] = (faltaDoCod[alvo] || 0) + conta[r].falta;
       });
-      const quantos = codigos.reduce((n, x) => n + grupos[x].length, 0);
+
+      // turno sem ninguem mas com diaria tambem aparece: o cargo esta
+      // aberto naquele horario e so o diarista cobre
+      const codigos = [...new Set(Object.keys(grupos).concat(Object.keys(faltaDoCod)))]
+        .sort((a, b) => {
+          const ta = turnoDe(a) || {}, tb = turnoDe(b) || {};
+          return String(ta.hora_inicio || '').localeCompare(String(tb.hora_inicio || ''))
+            || a.localeCompare(b);
+        });
+      const quantos = codigos.reduce((n, x) => n + (grupos[x] || []).length, 0);
 
       const corpo = codigos.map(cod => {
         const t = turnoDe(cod);
         const cor = corDoTurno(t, cod);
-        const nomes = grupos[cod].map(({ p, tag }) => `<span class="vn-nome"
+        const nomes = (grupos[cod] || []).map(({ p, tag }) => `<span class="vn-nome"
             style="background:${esc(tomClaro(cor, 0.8))};color:${esc(tomEscuro(cor))}"
             ${ehAdmin && !travado ? `draggable="true"
               ondragstart="arrastarPessoa(event,'${p.id}','${iso}')"
               onclick="abrirDia('${p.id}','${iso}')"` : ''}
             >${esc(nomeExibido(p.nome))}${tag
               ? ` <small class="vn-de">${esc(tag)}</small>` : ''}</span>`).join('');
+        const vagas = Array.from({ length: faltaDoCod[cod] || 0 },
+          (_, k) => `<span class="vn-diaria">Diaria ${k + 1}</span>`).join('');
         return `<div class="vn-turno">
           <div class="vn-cab"><span class="vn-pt" style="background:${esc(cor)}"></span>
             ${esc(t ? t.nome : cod)}
-            <span class="vn-h">${hhmm(t.hora_inicio)} - ${hhmm(t.hora_fim)}</span></div>
-          ${nomes}</div>`;
+            ${t ? `<span class="vn-h">${hhmm(t.hora_inicio)} - ${hhmm(t.hora_fim)}</span>` : ''}</div>
+          ${nomes}${vagas}</div>`;
       }).join('');
 
-      // o que falta para fechar a cobertura deste cargo neste dia
-      const conta = (d.porDia[iso] || {})[c.id] || {};
-      const faltas = Object.keys(conta).filter(r => conta[r].falta > 0)
-        .map(r => {
-          const n = conta[r].falta;
-          return `<div class="vn-falta">${esc(r)}: ${n} diaria${n > 1 ? 's' : ''}</div>`;
-        }).join('');
+      const faltas = faltaSolta.map(x =>
+        `<div class="vn-falta">${esc(x.rotulo)}: ${x.n} diaria${x.n > 1 ? 's' : ''}</div>`).join('');
 
       return `<div class="vn-dia ${fe ? 'fer' : ''} ${foraDoMes(iso) ? 'fora' : ''}"
           ${ehAdmin && !travado ? `ondragover="arrastarSobre(event)"
