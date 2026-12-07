@@ -201,7 +201,18 @@ const Regras = (function () {
           avisar(10, 'erro', p, iso, `${dataBR(iso)}: codigo "${cod}" nao existe nesta unidade.`);
           return;
         }
-        if (!t.trabalha) return;                 // folga, ferias, atestado: nada a checar aqui
+        if (!t.trabalha) {
+          // regra 10 - dia de folga permitido para esta pessoa. So a folga
+          // comum entra: ferias, atestado e falta nao se escolhe, e a folga
+          // concedida (FG) e uma data combinada a parte.
+          const dp = p.dias_folga_permitidos;
+          if (cod === 'F' && dp && dp.length && !dp.includes(diaSemana(iso))) {
+            avisar(10, 'erro', p, iso,
+              `${dataBR(iso)}: folgou ${NOMES_DIA[diaSemana(iso)].toLowerCase()}, `
+              + `que nao esta nos dias de folga dela (${dp.map(i => NOMES_DIA[i].toLowerCase()).join(', ')}).`);
+          }
+          return;                                // nada mais a checar num dia parado
+        }
 
         // regra 10 - turno permitido para esta pessoa
         if (p.turno_fixo && cod !== p.turno_fixo) {

@@ -366,6 +366,29 @@ const Gerador = (function () {
     // =============================================================
     const idxDe = (iso) => R.emDias(iso) - R.emDias(datas[0]);
 
+    // =============================================================
+    // regra 10: dias de folga permitidos para a pessoa
+    // O campo existia so no formulario - ninguem lia. Era por isso que
+    // os dois do estoque, presos a qua/qui/sab/dom, folgavam na segunda.
+    // Em dia que nao esta na lista dela, ela trabalha: ponto.
+    // =============================================================
+    ativos.forEach(a => {
+      const dp = a.p.dias_folga_permitidos;
+      if (!dp || !dp.length) return;
+      // lista curta demais nao cabe as folgas da semana: ignorar e deixar
+      // o validador apontar, em vez de entregar um setor inviavel
+      const precisa = (a.p.tipo_escala === '4x3') ? 3 : 2;
+      if (new Set(dp).size < precisa) return;
+      datas.forEach((iso, d) => {
+        if (dp.includes(R.diaSemana(iso))) return;
+        const t = trab(a, d);
+        if (t.tipo !== 'var') return;            // dia ja decidido
+        const L = Linha();
+        L.add(1, t.nome);
+        por(L, '= 1', 'folga-permitida#' + a.idx);
+      });
+    });
+
     ativos.forEach(a => {
       const teto = R.tetoDomingos(a.p);
       R.mesesTocados(ctx.inicio, ctx.fim).forEach(ym => {
