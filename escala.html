@@ -200,9 +200,20 @@
 
     /* --- vista Quem trabalha: por setor, cada coluna e um dia --- */
     .vn-setor { margin-top: 16px; }
-    .vn-setor h3 { font: 800 14px Archivo, 'Source Sans 3', sans-serif;
-      text-transform: uppercase; letter-spacing: .06em; color: var(--tinta2);
-      margin: 0 0 8px; }
+    .vn-setor h3 { font: 800 13px Archivo, 'Source Sans 3', sans-serif;
+      text-transform: uppercase; letter-spacing: .08em; color: #fff;
+      background: var(--tinta); border-radius: 8px; padding: 6px 12px;
+      margin: 0 0 10px; }
+    .vn-cargo { margin: 0 0 14px; }
+    .vn-cargo h4 { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+      font: 800 15px Archivo, 'Source Sans 3', sans-serif; margin: 0 0 6px;
+      padding-bottom: 4px; border-bottom: 2px solid var(--borda); }
+    .vn-tam { font: 400 13px 'Source Sans 3', sans-serif; color: var(--tinta3); }
+    .vn-dtag { font: 700 12px 'Source Sans 3', sans-serif; color: var(--erro);
+      background: var(--erro-bg); border-radius: 20px; padding: 2px 10px; }
+    .vn-falta { margin-top: 6px; font-size: 12px; font-weight: 700;
+      color: var(--erro); background: var(--erro-bg); border-radius: 7px;
+      padding: 4px 8px; }
     .vn-grade { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
       gap: 8px; align-items: start; }
     .vn-dia { border: 1px solid var(--borda); border-radius: 12px; padding: 8px;

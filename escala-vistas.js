@@ -212,10 +212,11 @@ function vistaSemana(d) {
 }
 
 // ===================================================================
-// VISTA NOMES - por setor, cada coluna e um dia
+// VISTA NOMES - por setor e por cargo, cada coluna e um dia
 // -------------------------------------------------------------------
 // Dentro do dia as pessoas vem separadas por turno, na ordem da hora
-// de entrada: o pessoal da manha junto, o da noite junto.
+// de entrada: o pessoal da manha junto, o da noite junto. O que falta
+// para fechar a cobertura do cargo aparece como diaria.
 // ===================================================================
 function vistaNomes(d) {
   ajustarVista();
@@ -225,15 +226,13 @@ function vistaNomes(d) {
   for (let k = 0; k < 7; k++) dias.push(Regras.maisDias(semanaVista, k));
   const foraDoMes = (iso) => iso < primeiroDia() || iso > ultimoDia();
 
-  const setores = setoresDaUnidade().map(st => {
-    const gente = gentedoSetor(st, dias);
-    if (!gente.length) return '';
-
+  // uma faixa de 7 colunas para um cargo
+  const faixaDoCargo = (c, gente) => {
     const colunas = dias.map(iso => {
       const travado = ehFixo(iso) || foraDoMes(iso);
       const fe = d.feriados[iso];
 
-      // agrupa por turno, na ordem da hora de entrada
+      // agrupa quem trabalha por turno, na ordem da hora de entrada
       const grupos = {};
       gente.forEach(p => {
         const cod = codigoDoDia(p.id, iso);
@@ -246,7 +245,7 @@ function vistaNomes(d) {
         return String(ta.hora_inicio || '').localeCompare(String(tb.hora_inicio || ''))
           || a.localeCompare(b);
       });
-      const quantos = codigos.reduce((n, c) => n + grupos[c].length, 0);
+      const quantos = codigos.reduce((n, x) => n + grupos[x].length, 0);
 
       const corpo = codigos.map(cod => {
         const t = turnoDe(cod);
@@ -264,6 +263,14 @@ function vistaNomes(d) {
           ${nomes}</div>`;
       }).join('');
 
+      // o que falta para fechar a cobertura deste cargo neste dia
+      const conta = (d.porDia[iso] || {})[c.id] || {};
+      const faltas = Object.keys(conta).filter(r => conta[r].falta > 0)
+        .map(r => {
+          const n = conta[r].falta;
+          return `<div class="vn-falta">${esc(r)}: ${n} diaria${n > 1 ? 's' : ''}</div>`;
+        }).join('');
+
       return `<div class="vn-dia ${fe ? 'fer' : ''} ${foraDoMes(iso) ? 'fora' : ''}"
           ${ehAdmin && !travado ? `ondragover="arrastarSobre(event)"
             ondragleave="arrastarSai(event)" ondrop="soltarNoDia(event,'${iso}')"` : ''}>
@@ -273,13 +280,42 @@ function vistaNomes(d) {
         </div>
         ${fe ? `<div class="vn-fer">${esc(fe.nome || 'Feriado')}</div>` : ''}
         ${corpo || '<div class="vn-ninguem">ninguem</div>'}
+        ${faltas}
         ${ehAdmin && !travado ? `<button class="vn-add"
-          onclick="abrirIncluir('${st.id}','${iso}')">+ incluir</button>` : ''}
+          onclick="abrirIncluir('${c.id}','${iso}')">+ incluir</button>` : ''}
       </div>`;
     }).join('');
 
-    return `<section class="vn-setor"><h3>${esc(st.nome)}</h3>
-      <div class="vn-grade">${colunas}</div></section>`;
+    const noMes = dias.filter(iso => !foraDoMes(iso));
+    const diariasDaSemana = noMes.reduce((n, iso) => {
+      const conta = (d.porDia[iso] || {})[c.id] || {};
+      return n + Object.keys(conta).reduce((m, r) => m + (conta[r].falta || 0), 0);
+    }, 0);
+
+    return `<div class="vn-cargo">
+      <h4>${esc(c.nome)}
+        <span class="vn-tam">${gente.length ? gente.length + ' na equipe'
+          : 'ninguem cadastrado neste cargo'}</span>
+        ${diariasDaSemana ? `<span class="vn-dtag">${diariasDaSemana} diaria${
+          diariasDaSemana > 1 ? 's' : ''} nesta semana</span>` : ''}</h4>
+      <div class="vn-grade">${colunas}</div>
+    </div>`;
+  };
+
+  const setores = setoresDaUnidade().map(st => {
+    // o setor pode nao ter ninguem cadastrado e mesmo assim precisar de
+    // gente todo dia: o Despacho era assim, e sumia da tela inteira
+    const gente = gentedoSetor(st, dias);
+    const cargos = cargosDaUnidade().filter(c => c.setor_id === st.id)
+      .sort((a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
+    const faixas = cargos.map(c => {
+      const minha = gente.filter(p => p.cargo_id === c.id);
+      // cargo sem ninguem cadastrado tambem aparece, se tiver cobertura
+      // pedida: e justamente onde a escala so fecha com diarista
+      const pedido = (COBERTURA || []).some(x => x.cargo_id === c.id && x.minimo > 0);
+      return (minha.length || pedido) ? faixaDoCargo(c, minha) : '';
+    }).join('');
+    return faixas ? `<section class="vn-setor"><h3>${esc(st.nome)}</h3>${faixas}</section>` : '';
   }).join('');
 
   return `
@@ -296,7 +332,9 @@ function vistaNomes(d) {
         <button class="btn-sec" onclick="abrirMural('semana','${semanaVista}')">Baixar / Imprimir</button>
       </div>
       ${ehAdmin ? `<div class="sub">Clique num nome para trocar o turno dele.
-        Arraste para outro dia e ele passa a trabalhar la - o dia de origem vira folga.</div>` : ''}
+        Arraste para outro dia e ele passa a trabalhar la - o dia de origem vira folga.
+        O que estiver em vermelho e o que falta para fechar a cobertura daquele cargo:
+        e ai que entra a diaria.</div>` : ''}
       ${setores || '<div class="vazio">Nenhuma pessoa nesta unidade.</div>'}
     </section>`;
 }
@@ -321,16 +359,15 @@ function tirarDoDia(pid, iso) {
   porCodigo(pid, iso, codigoDeFolga());
 }
 
-function abrirIncluir(setorId, iso) {
-  const st = setoresDaUnidade().filter(x => x.id === setorId)[0];
-  const cargos = cargosDaUnidade().filter(c => c.setor_id === setorId);
+function abrirIncluir(cargoId, iso) {
+  const c = cargoDe(cargoId);
   const fora = equipeDaUnidade()
-    .filter(p => cargos.some(c => c.id === p.cargo_id) && p.status !== 'desligado'
+    .filter(p => p.cargo_id === cargoId && p.status !== 'desligado'
       && p.tipo_contrato !== 'diarista' && !trabalhaNoDia(p.id, iso))
     .sort((a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
-  if (!fora.length) { toast('Todo mundo deste setor ja esta no dia.', 'erro'); return; }
+  if (!fora.length) { toast('Todo mundo deste cargo ja esta no dia.', 'erro'); return; }
 
-  modal(`Incluir em ${esc((st || {}).nome || '')} &middot; ${dataBR(iso)}`, `
+  modal(`Incluir em ${esc((c || {}).nome || '')} &middot; ${dataBR(iso)}`, `
     <div class="campo largo"><label>Quem esta de fora deste dia</label>
       <div class="vd-add">${fora.map(p => {
         const cod = codigoDoDia(p.id, iso);
