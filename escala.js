@@ -30,20 +30,22 @@ const APELIDO_UNIDADE = {
 
 // Menu em dois niveis: em cima o assunto, em baixo a tela.
 const MENUS = [
-  { id: 'escala', rotulo: 'Escala', abas: [
-      { id: 'grade', rotulo: 'Grade' },
+  { id: 'escala', rotulo: 'Escala', icone: 'fa-calendar-days', abas: [
+      { id: 'grade', rotulo: 'Grade', icone: 'fa-table-cells' },
   ]},
-  { id: 'cadastro', rotulo: 'Cadastro', abas: [
-      { id: 'equipe',    rotulo: 'Equipe' },
-      { id: 'setores',   rotulo: 'Setores' },
-      { id: 'cargos',    rotulo: 'Cargos' },
-      { id: 'turnos',    rotulo: 'Turnos' },
-      { id: 'cobertura', rotulo: 'Cobertura' },
-      { id: 'quemcobre', rotulo: 'Quem cobre quem' },
-      { id: 'feriados',  rotulo: 'Feriados' },
-      { id: 'config',    rotulo: 'Configuracoes' },
+  { id: 'cadastro', rotulo: 'Cadastro', icone: 'fa-folder-open', abas: [
+      { id: 'equipe',    rotulo: 'Equipe',          icone: 'fa-users' },
+      { id: 'setores',   rotulo: 'Setores',         icone: 'fa-layer-group' },
+      { id: 'cargos',    rotulo: 'Cargos',          icone: 'fa-id-badge' },
+      { id: 'turnos',    rotulo: 'Turnos',          icone: 'fa-clock' },
+      { id: 'cobertura', rotulo: 'Cobertura',       icone: 'fa-user-check' },
+      { id: 'quemcobre', rotulo: 'Quem cobre quem', icone: 'fa-people-arrows' },
+      { id: 'feriados',  rotulo: 'Feriados',        icone: 'fa-umbrella-beach' },
+      { id: 'config',    rotulo: 'Configuracoes',   icone: 'fa-gear' },
   ]},
 ];
+// grupos fechados na barra lateral (o do assunto aberto nunca fecha sozinho)
+let gruposFechados = new Set();
 
 let menuAtual = 'cadastro';
 let abaAtual = 'equipe';
@@ -150,7 +152,7 @@ async function entrar() {
     return;
   }
   document.getElementById('tela-login').style.display = 'none';
-  document.getElementById('tela-app').style.display = 'flex';
+  document.getElementById('tela-app').style.display = 'block';
   await carregar();
 }
 
@@ -198,23 +200,74 @@ function trocarUnidade() {
   pintar();
 }
 
+// ── barra lateral ───────────────────────────────────────────────
+// Mesmo modelo do financeiro e do estoque: grupos que abrem e fecham,
+// item ativo marcado. O grupo do assunto aberto nunca aparece fechado.
 function pintarAbas() {
-  const m = MENUS.find(x => x.id === menuAtual);
-  document.getElementById('menus').innerHTML = MENUS.map(x =>
-    `<button class="menu ${x.id === menuAtual ? 'ativo' : ''}" onclick="irParaMenu('${x.id}')">${x.rotulo}</button>`
-  ).join('');
-  document.getElementById('abas').innerHTML = m.abas.map(a =>
-    `<button class="aba ${a.id === abaAtual ? 'ativa' : ''}" onclick="irPara('${a.id}')">${a.rotulo}</button>`
-  ).join('');
+  document.getElementById('menus').innerHTML = MENUS.map(g => {
+    const fechado = gruposFechados.has(g.id) && g.id !== menuAtual;
+    return `<div class="sb-grupo ${fechado ? 'fechado' : ''}">
+      <button class="sb-grupo-topo" onclick="alternarGrupo('${g.id}')">
+        <i class="fas ${g.icone}"></i><span>${g.rotulo}</span>
+        <i class="fas fa-chevron-down seta"></i>
+      </button>
+      <div class="sb-itens">
+        ${g.abas.map(a => `<button class="sb-item ${a.id === abaAtual ? 'ativa' : ''}"
+          onclick="irPara('${a.id}')"><i class="fas ${a.icone}"></i><span>${a.rotulo}</span></button>`).join('')}
+      </div>
+    </div>`;
+  }).join('');
+  const em = document.getElementById('sb-email');
+  if (em) em.textContent = user?.email || '';
+  marcarTema();
+}
+
+function alternarGrupo(id) {
+  if (gruposFechados.has(id)) gruposFechados.delete(id); else gruposFechados.add(id);
+  if (id === menuAtual && gruposFechados.has(id)) {
+    // fechar o grupo do assunto aberto so faz sentido saindo dele
+    menuAtual = (MENUS.find(g => g.id !== id) || {}).id || menuAtual;
+  }
+  pintarAbas();
 }
 
 function irParaMenu(id) {
   menuAtual = id;
+  gruposFechados.delete(id);
   abaAtual = MENUS.find(x => x.id === id).abas[0].id;
   pintarAbas(); abrirAba();
 }
 
-function irPara(id) { abaAtual = id; pintarAbas(); abrirAba(); }
+function irPara(id) {
+  abaAtual = id;
+  menuAtual = (MENUS.find(g => g.abas.some(a => a.id === id)) || {}).id || menuAtual;
+  gruposFechados.delete(menuAtual);
+  alternarMenu(false);                      // no celular, fecha a gaveta
+  pintarAbas(); abrirAba();
+}
+
+// ── gaveta do celular ───────────────────────────────────────────
+function alternarMenu(abrir) {
+  const b = document.body;
+  const vai = abrir === undefined ? !b.classList.contains('menu-aberto') : !!abrir;
+  b.classList.toggle('menu-aberto', vai);
+}
+
+// ── claro / escuro ──────────────────────────────────────────────
+// A folha impressa nao muda: papel e papel.
+function trocarTema(t) {
+  document.documentElement.setAttribute('data-tema', t);
+  try { localStorage.setItem('escala-tema', t); } catch (e) { /* navegador travado */ }
+  marcarTema();
+}
+
+function marcarTema() {
+  const t = document.documentElement.getAttribute('data-tema') || 'claro';
+  const c = document.getElementById('tema-claro');
+  const e = document.getElementById('tema-escuro');
+  if (c) c.classList.toggle('on', t === 'claro');
+  if (e) e.classList.toggle('on', t === 'escuro');
+}
 
 // A grade busca os dados dela no banco; as outras abas ja tem tudo em memoria.
 function abrirAba() {
