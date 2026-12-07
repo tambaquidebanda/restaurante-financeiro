@@ -19,7 +19,7 @@ let diaVista = null;         // dia escolhido na vista por dia
 
 // --- garante que semana e dia escolhidos estao dentro do mes ------
 function ajustarVista() {
-  const doms = domingosDoMes();
+  const doms = semanasDoMes();
   if (!semanaVista || !doms.includes(semanaVista)) {
     const hoje = new Date().toISOString().slice(0, 10);
     semanaVista = doms.includes(domingoDe(hoje)) ? domingoDe(hoje) : doms[0];
@@ -34,7 +34,7 @@ function ajustarVista() {
 
 function trocarVista(v) { vistaGrade = v; ajustarVista(); pintar(); }
 function andarVistaSemana(n) {
-  const doms = domingosDoMes();
+  const doms = semanasDoMes();
   const i = doms.indexOf(semanaVista) + n;
   if (i >= 0 && i < doms.length) { semanaVista = doms[i]; pintar(); }
 }
@@ -73,6 +73,24 @@ function iniciais(nome) {
   return (ps[0].slice(0, 1) + ps[ps.length - 1].slice(0, 1)).toUpperCase();
 }
 
+// As semanas do mes que tem alguma coisa escrita. Dezembro/2026 comeca
+// numa terca, entao a "semana" de 29/11 a 05/12 nao tem nada: nao
+// adianta mostrar uma folha inteira em branco.
+function semanasDoMes() {
+  const pessoas = equipeDaUnidade()
+    .filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista');
+  const todas = domingosDoMes();
+  const cheias = todas.filter(dom => {
+    for (let k = 0; k < 7; k++) {
+      const iso = Regras.maisDias(dom, k);
+      if (iso < primeiroDia() || iso > ultimoDia()) continue;
+      if (pessoas.some(p => codigoDoDia(p.id, iso))) return true;
+    }
+    return false;
+  });
+  return cheias.length ? cheias : todas;
+}
+
 // ===================================================================
 // O BLOCO DE UMA SEMANA
 // -------------------------------------------------------------------
@@ -81,7 +99,7 @@ function iniciais(nome) {
 // setas para andar.
 // ===================================================================
 function blocoSemana(d, dom, comSetas) {
-  const doms = domingosDoMes();
+  const doms = semanasDoMes();
   const i = doms.indexOf(dom);
   const dias = [];
   for (let k = 0; k < 7; k++) dias.push(Regras.maisDias(dom, k));
@@ -118,7 +136,8 @@ function blocoSemana(d, dom, comSetas) {
         ? `style="background:${esc(tomClaro(cor))};color:${esc(tomEscuro(cor))}"`
         : '';
       return `<td class="vs-cel ${cod ? (trabalha ? 'trab' : 'ausente') : 'vazia'}
-                   ${ruins.has(iso) ? 'ruim' : ''} ${travado ? 'fixo' : ''}"
+                   ${ruins.has(iso) ? 'ruim' : ''} ${travado ? 'fixo' : ''}
+                   ${foraDoMes(iso) ? 'fora' : ''}"
                   ${estilo}
                   ${ehAdmin && !travado ? `onclick="clicarCelula('${p.id}','${iso}')"` : ''}
                   title="${foraDoMes(iso) ? 'outro mes' : ehFixo(iso) ? 'escala anterior, nao se edita' : ''}"
@@ -169,7 +188,7 @@ function blocoSemana(d, dom, comSetas) {
 
 // o mes inteiro: uma semana embaixo da outra
 function vistaMes(d) {
-  return domingosDoMes().map(dom => blocoSemana(d, dom, false)).join('');
+  return semanasDoMes().map(dom => blocoSemana(d, dom, false)).join('');
 }
 
 // uma semana so, com as setas
