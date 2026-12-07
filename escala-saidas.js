@@ -34,7 +34,17 @@ function coberturaDoDia(pid, iso) {
     && x.data_inicio <= iso && x.data_fim >= iso
     && (!x.dias_semana || !x.dias_semana.length
         || x.dias_semana.indexOf(Regras.diaSemana(iso)) >= 0));
-  if (!c) return null;
+  if (!c) {
+    // sem cobertura lancada a mao: ve se o validador poe ela em outro
+    // posto hoje pelo "quem mais pode cobrir", para a folha impressa
+    // dizer a mesma coisa que a tela
+    const po = (gradeDiag && gradeDiag.posto || {})[pid + '|' + iso];
+    const eu = EQUIPE.find(p => p.id === pid);
+    if (!po || !eu || po.cargo_id === eu.cargo_id) return null;
+    const g = CARGOS.find(x => x.id === po.cargo_id);
+    const nome = g ? g.nome : 'outro cargo';
+    return (po.sai ? 'cobre ' : 'responde tambem por ') + nome;
+  }
   if (c.turno && c.turno !== codigoDoDia(pid, iso)) return null;
   const coberto = c.coberto_id && EQUIPE.find(p => p.id === c.coberto_id);
   if (coberto) return 'cobre ' + nomeExibido(coberto.nome);

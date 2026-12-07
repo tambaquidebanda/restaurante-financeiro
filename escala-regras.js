@@ -410,6 +410,11 @@ const Regras = (function () {
     // cobradas acima, sem mudanca: cobrir nao muda a jornada.
     const cobrePara = {};     // 'pessoaId|iso' -> {cargo_id, turno}
     const quemCobre = {};     // 'cargoId|iso'  -> [{pessoa, turno}]
+    // Onde a pessoa REALMENTE esta naquele dia, para a tela e a
+    // impressao mostrarem a mesma coisa que a conta da cobertura.
+    // sai = true: deixou o cargo dela (cobertura a mao ou troca).
+    // sai = false: acumula - responde pelo posto sem sair do dela.
+    const posto = {};         // 'pessoaId|iso' -> {cargo_id, rotulo, sai}
     (ctx.coberturas || []).forEach(cb => {
       if (cb.ativo === false) return;
       const p = pessoas.find(x => x.id === cb.funcionario_id);
@@ -421,6 +426,7 @@ const Regras = (function () {
         if (cb.dias_semana && cb.dias_semana.length
             && cb.dias_semana.indexOf(diaSemana(iso)) < 0) return;
         cobrePara[p.id + '|' + iso] = { cargo_id: cb.cargo_id, turno: cb.turno || null };
+        posto[p.id + '|' + iso] = { cargo_id: cb.cargo_id, rotulo: null, sai: true };
         (quemCobre[cb.cargo_id + '|' + iso] = quemCobre[cb.cargo_id + '|' + iso] || [])
           .push({ pessoa: p, turno: cb.turno || null });
       });
@@ -463,6 +469,7 @@ const Regras = (function () {
             if (destino[p.id]) return;            // um posto por dia, so
             if (!aceita(codigoEm(p.id, iso))) return;
             destino[p.id] = chaveEx(c);
+            posto[p.id + '|' + iso] = { cargo_id: c.cargo_id, rotulo: c.rotulo, sai: true };
             vagas--;
           });
         });
@@ -502,8 +509,13 @@ const Regras = (function () {
               .flatMap(id => genteDoCargo[id] || [])
               .filter(p => !cobrePara[p.id + '|' + iso])
               .filter(p => !destino[p.id])
-              .filter(p => aceita(codigoEm(p.id, iso))).length;
-            doExtra = Math.min(vagas, candidatos);
+              .filter(p => aceita(codigoEm(p.id, iso)));
+            doExtra = Math.min(vagas, candidatos.length);
+            // guarda QUEM acumulou, para a tela poder dizer onde ela esta
+            candidatos.slice(0, doExtra).forEach(p => {
+              if (posto[p.id + '|' + iso]) return;
+              posto[p.id + '|' + iso] = { cargo_id: c.cargo_id, rotulo: c.rotulo, sai: false };
+            });
           } else {
             // sai do posto: ja decidido no pre-passo, pessoa por pessoa
             const meu = chaveEx(c);
@@ -579,7 +591,7 @@ const Regras = (function () {
       problemas,
       erros: problemas.filter(p => p.nivel === 'erro'),
       avisos: problemas.filter(p => p.nivel === 'aviso'),
-      porPessoa, porDia, contadores, diarias,
+      porPessoa, porDia, contadores, diarias, posto,
       feriados: feriadoEm,
     };
   }

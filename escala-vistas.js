@@ -150,11 +150,17 @@ function blocoSemana(d, dom, comSetas) {
       const t = cod ? turnoDe(cod) : null;
       const cor = cod ? corDoTurno(t, cod) : null;
       const trabalha = t && t.trabalha;
+      // onde ela esta de verdade hoje: cobertura a mao, troca ou acumulo
+      const po = (d.posto || {})[p.id + '|' + iso];
+      const meuSetor = (cargoDe(p.cargo_id) || {}).setor_id;
+      const onde = (trabalha && po && po.cargo_id !== p.cargo_id)
+        ? (po.sai ? '' : '+ ') + nomeDoCargo(po.cargo_id, meuSetor) : '';
       const dentro = cod
         ? `<span class="vs-cod">${esc(cod)}</span>
            <span class="vs-nome">${esc(t ? t.nome : cod)}</span>
            ${trabalha ? `<span class="vs-h">${hhmm(t.hora_inicio)}</span>
-                         <span class="vs-h">${hhmm(t.hora_fim)}</span>` : ''}`
+                         <span class="vs-h">${hhmm(t.hora_fim)}</span>` : ''}
+           ${onde ? `<span class="vs-cobre">${esc(onde)}</span>` : ''}`
         : '<span class="vs-vazia">&nbsp;</span>';
       const estilo = cod
         ? `style="background:${esc(tomClaro(cor))};color:${esc(tomEscuro(cor))}"`
@@ -218,6 +224,43 @@ function vistaSemana(d) {
 // de entrada: o pessoal da manha junto, o da noite junto. O que falta
 // para fechar a cobertura do cargo aparece como diaria.
 // ===================================================================
+// Nome de um cargo para a etiqueta de cobertura. Vai pela lista toda,
+// nao so a da unidade aberta: uma cobertura pode atravessar unidades
+// (o Victor sai da Supervisao do Centro e vai para o Despacho do
+// Delivery). Quando o setor e outro, mostra "Setor / Cargo".
+function nomeDoCargo(id, setorDeOrigem) {
+  const c = cargoDe(id);
+  if (!c) return '';
+  const st = (SETORES || []).find(x => x.id === c.setor_id);
+  if (!st || st.id === setorDeOrigem) return c.nome;
+  return st.nome + ' / ' + c.nome;
+}
+
+// Quem REALMENTE esta neste cargo neste dia, ja contando as coberturas.
+// Devolve {p, tag}: a tag diz de onde a pessoa veio, ou que ela esta
+// respondendo por outro posto sem sair daqui.
+function genteNoCargo(d, cargo, iso) {
+  const posto = (d && d.posto) || {};
+  const fora = [];
+  (equipeDaUnidade() || []).forEach(p => {
+    const po = posto[p.id + '|' + iso];
+    if (p.cargo_id === cargo.id) {
+      // saiu daqui para cobrir outro posto hoje
+      if (po && po.sai && po.cargo_id !== cargo.id) return;
+      // acumula: fica aqui e ainda responde por outro posto
+      const extra = (po && !po.sai && po.cargo_id !== cargo.id)
+        ? '+ ' + nomeDoCargo(po.cargo_id, cargo.setor_id) : '';
+      fora.push({ p, tag: extra });
+      return;
+    }
+    // veio de outro cargo cobrir aqui
+    if (po && po.cargo_id === cargo.id) {
+      fora.push({ p, tag: 'de ' + nomeDoCargo(p.cargo_id, cargo.setor_id) });
+    }
+  });
+  return fora;
+}
+
 function vistaNomes(d) {
   ajustarVista();
   const doms = semanasDoMes();
@@ -234,11 +277,11 @@ function vistaNomes(d) {
 
       // agrupa quem trabalha por turno, na ordem da hora de entrada
       const grupos = {};
-      gente.forEach(p => {
-        const cod = codigoDoDia(p.id, iso);
+      genteNoCargo(d, c, iso).forEach(x => {
+        const cod = codigoDoDia(x.p.id, iso);
         const t = turnoDe(cod);
         if (!t || !t.trabalha) return;
-        (grupos[cod] = grupos[cod] || []).push(p);
+        (grupos[cod] = grupos[cod] || []).push(x);
       });
       const codigos = Object.keys(grupos).sort((a, b) => {
         const ta = turnoDe(a) || {}, tb = turnoDe(b) || {};
@@ -250,12 +293,13 @@ function vistaNomes(d) {
       const corpo = codigos.map(cod => {
         const t = turnoDe(cod);
         const cor = corDoTurno(t, cod);
-        const nomes = grupos[cod].map(p => `<span class="vn-nome"
+        const nomes = grupos[cod].map(({ p, tag }) => `<span class="vn-nome"
             style="background:${esc(tomClaro(cor, 0.8))};color:${esc(tomEscuro(cor))}"
             ${ehAdmin && !travado ? `draggable="true"
               ondragstart="arrastarPessoa(event,'${p.id}','${iso}')"
               onclick="abrirDia('${p.id}','${iso}')"` : ''}
-            >${esc(nomeExibido(p.nome))}</span>`).join('');
+            >${esc(nomeExibido(p.nome))}${tag
+              ? ` <small class="vn-de">${esc(tag)}</small>` : ''}</span>`).join('');
         return `<div class="vn-turno">
           <div class="vn-cab"><span class="vn-pt" style="background:${esc(cor)}"></span>
             ${esc(t ? t.nome : cod)}

@@ -502,8 +502,14 @@ function telaGrade() {
       const cor = t ? (t.cor || CORES_AUSENCIA[cod] || '#78857f') : null;
       const ds = Regras.diaSemana(iso);
       const travado = fixo || !!afast;
-      return `<td class="cel ${ds === 0 ? 'domingo' : ''} ${diasRuins.has(iso) ? 'ruim' : ''} ${feriado(iso) ? 'feriado' : ''} ${travado ? 'fixo' : ''}"
-                  title="${afast ? (p.status === 'afastado' ? 'afastada, pelo cadastro' : 'de ferias, pelo cadastro')
+      // marca de cobertura: ela nao esta no cargo dela hoje
+      const po = (d.posto || {})[p.id + '|' + iso];
+      const cobre = (t && t.trabalha && po && po.cargo_id !== p.cargo_id)
+        ? (po.sai ? 'hoje ela esta em ' : 'responde tambem por ')
+          + nomeDoCargo(po.cargo_id, (cargoDe(p.cargo_id) || {}).setor_id)
+        : '';
+      return `<td class="cel ${ds === 0 ? 'domingo' : ''} ${diasRuins.has(iso) ? 'ruim' : ''} ${feriado(iso) ? 'feriado' : ''} ${travado ? 'fixo' : ''} ${cobre ? 'cobre' : ''}"
+                  title="${esc(cobre)}${cobre && (afast || fixo) ? ' - ' : ''}${afast ? (p.status === 'afastado' ? 'afastada, pelo cadastro' : 'de ferias, pelo cadastro')
                                  : (fixo ? 'semana anterior, nao se edita aqui' : '')}"
                   ${ehAdmin && !travado ? `onclick="clicarCelula('${p.id}','${iso}')"` : ''}>
         ${cod ? `<span class="cod" style="background:${esc(cor)}">${esc(cod)}</span>`
