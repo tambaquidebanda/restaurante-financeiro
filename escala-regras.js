@@ -67,7 +67,7 @@ const Regras = (function () {
   //   turnos    [{codigo,nome,hora_inicio,hora_fim,intervalo_min,tipo_escala,
   //               trabalha,especial}]
   //   cargos    [{id,nome,setor_id,pessoas_previstas}]
-  //   cobertura [{cargo_id,dia_semana,rotulo,turnos,minimo,cargos_extra,
+  //   cobertura [{cargo_id,dia_semana,rotulo,turnos,minimo,cargos_extra,extra_pessoas,
   //               extra_so_na_folga,extra_acumula}]
   //   feriados  [{data,tipo}]
   //   coberturas [{funcionario_id,cargo_id,data_inicio,data_fim,
@@ -450,6 +450,17 @@ const Regras = (function () {
       // uma diaria que o gerador nao resolveu. Com "acumula" marcado ela
       // responde pelo posto SEM sair do dela, e nao entra nesta conta.
       const chaveEx = (c) => c.cargo_id + '|' + c.rotulo;
+
+      // Quem pode cobrir uma exigencia: as pessoas dos cargos marcados em
+      // cargos_extra e, quando o cadastro nomeia gente em extra_pessoas,
+      // so essas. Lista vazia = todo mundo do cargo, que era o unico jeito
+      // antes deste campo existir. Serve para dizer "na Supervisao quem
+      // socorre e a Andreia", sem liberar a Recepcao inteira.
+      const soEstes = (c) => {
+        const l = c && c.extra_pessoas;
+        return (l && l.length) ? new Set(l) : null;
+      };
+
       const destino = {};            // pessoaId -> chave da exigencia que ela cobre
       doDia.forEach(c => {
         if (!c.cargos_extra || !c.cargos_extra.length) return;
@@ -462,9 +473,11 @@ const Regras = (function () {
           ? (c.minimo || 0)
           : Math.max(0, (c.minimo || 0) - disponiveis);
         if (vagas <= 0) return;
+        const so = soEstes(c);
         c.cargos_extra.forEach(origem => {
           (genteDoCargo[origem] || []).forEach(p => {
             if (vagas <= 0) return;
+            if (so && !so.has(p.id)) return;
             if (cobrePara[p.id + '|' + iso]) return;
             if (destino[p.id]) return;            // um posto por dia, so
             if (!aceita(codigoEm(p.id, iso))) return;
@@ -505,8 +518,10 @@ const Regras = (function () {
             const vagas = c.extra_so_na_folga === false
               ? c.minimo
               : Math.max(0, c.minimo - disponiveis);
+            const so = soEstes(c);
             const candidatos = c.cargos_extra
               .flatMap(id => genteDoCargo[id] || [])
+              .filter(p => !so || so.has(p.id))
               .filter(p => !cobrePara[p.id + '|' + iso])
               .filter(p => !destino[p.id])
               .filter(p => aceita(codigoEm(p.id, iso)));

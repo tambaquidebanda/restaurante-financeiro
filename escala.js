@@ -1079,6 +1079,18 @@ function abrirCargo(id) {
         <input type="number" min="0" id="s-previsto" value="${c?.pessoas_previstas ?? ''}"></div>
       <div class="campo"><label>Ordem na tela</label>
         <input type="number" min="0" id="s-ordem" value="${c?.ordem ?? 99}"></div>
+      <div class="campo largo"><label>Quanto doi faltar alguem aqui</label>
+        <select id="s-peso">
+          ${[[1, 'Normal - uma diaria resolve'],
+             [3, 'Alta - o posto pede gente de confianca'],
+             [6, 'Critica - nao pode ficar sem responsavel']].map(([v, t]) =>
+            `<option value="${v}" ${(Number(c?.peso_diaria) || 1) === v ? 'selected' : ''}>${t}</option>`).join('')}
+        </select>
+        <span class="sub2">Quando o gerador tem de escolher qual posto fica descoberto, ele
+          deixa o buraco no cargo que doi menos. Em <strong>Normal</strong> todos empatam, e
+          ai ele decide pelo que der menos trabalho - foi assim que a supervisao ficava sem
+          ninguem enquanto a recepcao ficava cheia. Suba so nos postos que de fato respondem
+          pela casa: se tudo for critico, nada e.</span></div>
       <div class="campo largo"><label class="check">
         <input type="checkbox" id="s-ativo" ${c?.ativo !== false ? 'checked' : ''}><span>Cargo ativo</span></label></div>
       <div class="campo largo"><label class="check">
@@ -1126,6 +1138,7 @@ async function salvarCargo(id) {
     tipo_escala: document.getElementById('s-escala').value,
     pessoas_previstas: prev === '' ? null : Number(prev),
     ordem: Number(document.getElementById('s-ordem').value || 99),
+    peso_diaria: Number(document.getElementById('s-peso').value || 1),
     ativo: document.getElementById('s-ativo').checked,
     pode_cobrir: document.getElementById('s-cobre').checked,
   };
@@ -1408,6 +1421,49 @@ function _marcadoX(id, padrao) {
   return el ? el.checked : padrao;
 }
 
+// A lista de "so estas pessoas". Marcar cargo diz QUAL equipe socorre;
+// marcar gente aqui diz QUEM, dentro dela. Nada marcado = a equipe
+// inteira, que era o unico jeito antes deste campo existir.
+// Serve para o posto que e responsabilidade, nao so par de maos: na
+// Supervisao quem socorre tem de ter experiencia para responder pela
+// casa, e nao pode ser quem o gerador achar mais barato.
+function listaPessoasExtra(cobrem, nomeadas) {
+  const gente = equipeDaUnidade()
+    .filter(p => p.status !== 'desligado' && p.tipo_contrato !== 'diarista')
+    .filter(p => cobrem.has(p.cargo_id))
+    .sort((a, b) => (cargoDe(a.cargo_id)?.nome || '').localeCompare(cargoDe(b.cargo_id)?.nome || '', 'pt-BR')
+      || (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
+  if (!gente.length) {
+    return `<div class="sub">Marque um cargo acima para poder escolher pessoas.</div>`;
+  }
+  return `<label style="font-size:13px;color:var(--tinta2);text-transform:uppercase;
+      letter-spacing:.04em;font-weight:700">So estas pessoas</label>
+    <div class="grade-check" style="margin-top:6px">
+      ${gente.map(p => `<label class="check" style="font-size:15px">
+        <input type="checkbox" class="x-pessoa" value="${esc(p.id)}"
+               data-cargo="${esc(p.cargo_id)}" ${nomeadas.has(p.id) ? 'checked' : ''}>
+        <span>${esc(nomeExibido(p.nome))}<span class="sub2">${
+          esc(cargoDe(p.cargo_id)?.nome || '')}</span></span>
+      </label>`).join('')}
+    </div>
+    <div class="sub" style="margin-top:6px">Nenhuma marcada = <strong>qualquer uma</strong>
+      dos cargos acima, que e o normal. Marque so quando o posto exigir gente
+      especifica &mdash; a supervisao, por exemplo, onde quem responde precisa de
+      experiencia. Gente de cargo que voce desmarcar acima e ignorada ao salvar.</div>`;
+}
+
+// repinta a lista quando o usuario marca ou desmarca um cargo,
+// guardando quem ja estava marcado
+function repintarPessoasExtra() {
+  const caixa = document.getElementById('x-pessoas');
+  if (!caixa) return;
+  const cobrem = new Set([...document.querySelectorAll('.x-cobre')]
+    .filter(i => i.checked).map(i => i.value));
+  const nomeadas = new Set([...document.querySelectorAll('.x-pessoa')]
+    .filter(i => i.checked).map(i => i.value));
+  caixa.innerHTML = listaPessoasExtra(cobrem, nomeadas);
+}
+
 // Cria ou edita uma exigencia inteira (as 7 linhas de uma vez).
 function abrirExigencia(cargoId, rotulo) {
   if (!ehAdmin) return;
@@ -1428,6 +1484,7 @@ function abrirExigencia(cargoId, rotulo) {
   const cobrem = new Set(base?.cargos_extra || []);
   const soFolga = base ? base.extra_so_na_folga !== false : true;
   const acumula = !!base?.extra_acumula;
+  const nomeadas = new Set(base?.extra_pessoas || []);
 
   modal(rotulo ? `Exigencia: ${esc(rotulo)}` : 'Nova exigencia', `
     <div class="campos">
@@ -1447,11 +1504,13 @@ function abrirExigencia(cargoId, rotulo) {
         <label>Quem mais pode cobrir</label>
         <div class="grade-check">
           ${irmaos.map(c => `<label class="check" style="font-size:15px">
-            <input type="checkbox" class="x-cobre" value="${c.id}" ${cobrem.has(c.id) ? 'checked' : ''}>
+            <input type="checkbox" class="x-cobre" value="${c.id}" ${cobrem.has(c.id) ? 'checked' : ''}
+                   onchange="repintarPessoasExtra()">
             <span>${esc(c.nome)}${c.fora
               ? `<span class="sub2">${esc(setorDe(c.setor_id)?.nome || 'outro setor')}</span>` : ''}</span>
           </label>`).join('')}
         </div>
+        <div id="x-pessoas" style="margin-top:12px">${listaPessoasExtra(cobrem, nomeadas)}</div>
         <label class="check" style="margin-top:10px">
           <input type="checkbox" id="x-so-folga" ${soFolga ? 'checked' : ''}>
           <span>So quando o <strong>${esc(dono?.nome || 'cargo dono')}</strong> estiver de folga</span>
@@ -1520,12 +1579,16 @@ async function salvarExigencia(cargoId, rotuloAntigo) {
   if (!rotulo) { toast('De um nome a exigencia.', 'erro'); return; }
   const turnos = [...document.querySelectorAll('.x-turno')].filter(i => i.checked).map(i => i.value);
   const extras = [...document.querySelectorAll('.x-cobre')].filter(i => i.checked).map(i => i.value);
+  // so vale nomear gente dos cargos que ficaram marcados
+  const nomeadas = [...document.querySelectorAll('.x-pessoa')]
+    .filter(i => i.checked && extras.indexOf(i.dataset.cargo) >= 0).map(i => i.value);
   const linhas = [...document.querySelectorAll('.x-min')].map(i => ({
     cargo_id: cargoId,
     dia_semana: Number(i.dataset.dia),
     rotulo,
     turnos: turnos.length ? turnos : null,
     cargos_extra: extras,
+    extra_pessoas: nomeadas.length ? nomeadas : null,
     extra_so_na_folga: _marcadoX('x-so-folga', true),
     extra_acumula: _marcadoX('x-acumula', false),
     minimo: Math.max(0, Number(i.value) || 0),

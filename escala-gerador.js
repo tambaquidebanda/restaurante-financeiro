@@ -697,10 +697,18 @@ const Gerador = (function () {
 
       if (!c.cargos_extra || !c.cargos_extra.length) return;
 
+      // Se o cadastro nomeou gente em extra_pessoas, so ela cobre este
+      // posto. Sem isso o modelo pega quem sair mais barato - e o mais
+      // barato nem sempre e quem tem experiencia para responder pelo
+      // posto. Lista vazia = todo mundo do cargo, como era antes.
+      const soEstes = (c.extra_pessoas && c.extra_pessoas.length)
+        ? new Set(c.extra_pessoas) : null;
+
       datas.forEach((iso, d) => {
         if (R.diaSemana(iso) !== c.dia_semana) return;
         c.cargos_extra.forEach(origem => {
           (pessoasDoCargo[origem] || []).forEach(p => {
+            if (soEstes && !soEstes.has(p.id)) return;
             const a = porIdPessoa[p.id];
             if (!a) return;                         // pessoa fixa o mes todo: nao empresta
             if (saiuParaCobrir[p.id + '|' + iso]) return;   // ja esta cobrindo outro cargo
@@ -846,10 +854,17 @@ const Gerador = (function () {
       const h1 = 'h1_' + k.replace(/[^A-Za-z0-9]/g, '');
       const h2 = 'h2_' + k.replace(/[^A-Za-z0-9]/g, '');
       bin.add(h1); ger.add(h2);
+      // Nem todo buraco doi igual. Faltar supervisor e faltar copeiro
+      // custavam o mesmo, entao o gerador trocava um pelo outro sem
+      // pensar - e nunca tirava a recepcionista da recepcao para
+      // responder pela supervisao, porque os dois buracos empatavam.
+      // peso_diaria do cargo (1 = normal) desempata.
+      const g = cargoPor[k.split('|')[0]] || {};
+      const peso = Math.max(1, Number(g.peso_diaria) || 1);
       // regra 13: em feriado o buraco custa mais caro
       const extra = ehFeriado[datas[Number(k.split('|')[1])]] ? PESO.feriado : 0;
-      obj.add(PESO.diaria + extra, h1);
-      obj.add(PESO.diaria2 + extra, h2);
+      obj.add(PESO.diaria * peso + extra, h1);
+      obj.add(PESO.diaria2 * peso + extra, h2);
       const L = Linha();
       ss.forEach(x => L.add(1, x));
       L.add(-1, h1); L.add(-1, h2);
