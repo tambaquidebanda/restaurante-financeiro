@@ -387,7 +387,7 @@ function telaGrade() {
 
     <div class="chaveiro" style="margin-top:4px">
       <button class="${painel === 'problemas' ? 'on' : ''}" onclick="painel='problemas';pintar()">Problemas (${d.erros.length})</button>
-      <button class="${painel === 'diarias' ? 'on' : ''}" onclick="painel='diarias';pintar()">Diarias (${d.diarias.length})</button>
+      <button class="${painel === 'diarias' ? 'on' : ''}" onclick="painel='diarias';pintar()">Diarias (${d.diarias.reduce((a, x) => a + x.faltam, 0)})</button>
     </div>
     ${painel === 'problemas' ? painelProblemas(d) : painelDiarias(d)}
   `;

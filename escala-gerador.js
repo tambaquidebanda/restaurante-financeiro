@@ -38,6 +38,18 @@ const Gerador = (function () {
     junto: 25,        // destoou do dia de folga do seu grupo
     troca: 4,         // trabalhou fora do turno de costume
     domingo: 2,       // teto de domingos trabalhados (reparte entre todos)
+
+    // ---- regra 13: feriados ----
+    feriado: 2500,    // buraco em dia de feriado. Em feriado a casa
+                      // enche: faltar alguem ali doi muito mais do que
+                      // faltar num dia comum, entao o gerador tira a
+                      // folga do feriado antes de abrir o buraco.
+    folgaFeriado: 8,  // folgou num feriado tendo outro dia na semana.
+                      // Pequeno de proposito: so desempata, nao briga
+                      // com folga seguida (12) nem com o grupo (25).
+    reveza: 40,       // trabalhou nos DOIS feriados do par, ou folgou
+                      // nos dois. O combinado e revezar: quem trabalha
+                      // no Natal folga no Ano Novo, e vice-versa.
   };
 
   // ---------------------------------------------------------------
@@ -90,6 +102,13 @@ const Gerador = (function () {
     const datas = R.listaDeDatas(ctx.inicio, ctx.fim);
     const diaIdx = {};
     datas.forEach((iso, d) => { diaIdx[iso] = d; });
+
+    // feriado de verdade; o facultativo e dia normal para a casa
+    const ehFeriado = {};
+    (ctx.feriados || []).forEach(f => {
+      if (f.tipo !== 'facultativo') ehFeriado[f.data] = f;
+    });
+    const feriadosDentro = datas.filter(iso => ehFeriado[iso]);
 
     const fixo = (pid, iso) => {
       const k = pid + '|' + iso;
@@ -424,6 +443,56 @@ const Gerador = (function () {
     });
 
     // =============================================================
+    // regra 13: feriados
+    // -------------------------------------------------------------
+    // Duas coisas diferentes, e as duas sao PREFERENCIA (a cobertura
+    // sempre ganha delas):
+    //
+    // (a) nao concentrar folga no feriado. Trabalhar num feriado da um
+    //     descontinho no objetivo. A conta de dias da semana e fechada
+    //     (= 5 no 5x2, = 4 no 4x3), entao isso NAO faz ninguem
+    //     trabalhar mais: so empurra a folga da pessoa para outro dia
+    //     da mesma semana.
+    //
+    // (b) revezar entre um feriado e o seguinte: quem trabalha no
+    //     Natal folga no Ano Novo, e vice-versa. Custa tanto trabalhar
+    //     nos dois quanto folgar nos dois. Se a pessoa for a unica do
+    //     cargo, o buraco custa 1000 + 2500 e ela trabalha nos dois
+    //     mesmo - e o certo, a casa precisa dela.
+    // =============================================================
+    if (feriadosDentro.length) {
+      ativos.forEach(a => {
+        feriadosDentro.forEach(iso => {
+          const t = trab(a, diaIdx[iso]);
+          if (t.tipo === 'var') obj.add(-PESO.folgaFeriado, t.nome);
+        });
+      });
+
+      for (let i = 0; i + 1 < feriadosDentro.length; i++) {
+        const d1 = diaIdx[feriadosDentro[i]], d2 = diaIdx[feriadosDentro[i + 1]];
+        ativos.forEach(a => {
+          const t1 = trab(a, d1), t2 = trab(a, d2);
+          if (t1.tipo !== 'var' && t2.tipo !== 'var') return;   // os dois ja decididos
+          const amb = `fa${a.idx}_${d1}_${d2}`;    // trabalhou nos dois
+          const nen = `fn${a.idx}_${d1}_${d2}`;    // folgou nos dois
+          bin.add(amb); bin.add(nen);
+          obj.add(PESO.reveza, amb);
+          obj.add(PESO.reveza, nen);
+          // amb >= t1 + t2 - 1
+          const L1 = Linha(); let c1 = 0;
+          c1 += poe(L1, 1, t1); c1 += poe(L1, 1, t2);
+          L1.add(-1, amb);
+          por(L1, '<= ' + (1 - c1), 'feriado-ambos');
+          // nen >= 1 - t1 - t2
+          const L2 = Linha(); let c2 = 0;
+          c2 += poe(L2, -1, t1); c2 += poe(L2, -1, t2);
+          L2.add(-1, nen);
+          por(L2, '<= ' + (-1 - c2), 'feriado-nenhum');
+        });
+      }
+    }
+
+    // =============================================================
     // regra 8: cobertura minima, com substituto entre cargos
     // =============================================================
     const exigencias = (ctx.cobertura || []).filter(c => idsCargo.has(c.cargo_id));
@@ -561,8 +630,10 @@ const Gerador = (function () {
       const h1 = 'h1_' + k.replace(/[^A-Za-z0-9]/g, '');
       const h2 = 'h2_' + k.replace(/[^A-Za-z0-9]/g, '');
       bin.add(h1); ger.add(h2);
-      obj.add(PESO.diaria, h1);
-      obj.add(PESO.diaria2, h2);
+      // regra 13: em feriado o buraco custa mais caro
+      const extra = ehFeriado[datas[Number(k.split('|')[1])]] ? PESO.feriado : 0;
+      obj.add(PESO.diaria + extra, h1);
+      obj.add(PESO.diaria2 + extra, h2);
       const L = Linha();
       ss.forEach(x => L.add(1, x));
       L.add(-1, h1); L.add(-1, h2);

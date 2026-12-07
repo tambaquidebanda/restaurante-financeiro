@@ -347,6 +347,23 @@ const Regras = (function () {
     });
 
     // =============================================================
+    // regra 13: em feriado a cobertura tem de estar completa
+    // -------------------------------------------------------------
+    // Feriado e dia cheio. Se sobrou buraco justo ali, o aviso aparece
+    // destacado para o supervisor remanejar antes de chamar diaria.
+    // =============================================================
+    datas.forEach(iso => {
+      const f = feriadoEm[iso];
+      if (!f || f.tipo === 'facultativo') return;
+      const falta = diarias.filter(x => x.data === iso)
+        .reduce((a, x) => a + x.faltam, 0);
+      if (!falta) return;
+      avisar(13, 'aviso', null, iso,
+        `${dataBR(iso)} (${f.nome || 'feriado'}): faltam ${falta} pessoa(s).`
+        + ' Em feriado a casa enche - tente remanejar folga antes de chamar diaria.');
+    });
+
+    // =============================================================
     // contadores por dia e por turno, para o rodape da grade
     // =============================================================
     const contadores = {};
