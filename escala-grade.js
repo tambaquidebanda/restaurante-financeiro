@@ -1454,6 +1454,8 @@ const FAMILIA_TRAVA = {
     'nao sobra folga colada o bastante para as 35 horas'],
   'seguidos': ['o limite de dias seguidos de trabalho',
     'essas pessoas teriam que emendar mais dias do que a regra deixa'],
+  'cobertura-nomeada': ['a cobertura de quem voce nomeou',
+    'quem o cadastro nomeou para cobrir esse posto nao esta disponivel no dia em que o dono sai'],
   'cobertura': ['a exigencia minima de um posto',
     'o posto pede mais gente do que existe e nao da nem para abrir diaria'],
 };

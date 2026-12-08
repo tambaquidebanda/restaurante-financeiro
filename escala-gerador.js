@@ -211,7 +211,7 @@ const Gerador = (function () {
       // a mesma restricao em forma de dados, para os testes conferirem
       // equacao por equacao contra o validador
       const m = fim.match(/^(<=|>=|=)\s*(-?[\d.]+)$/);
-      estrut.push({ termos: L.pares(), sinal: m[1], rhs: Number(m[2]), marca: marca || '' });
+      estrut.push({ termos: L.pares().slice(), sinal: m[1], rhs: Number(m[2]), marca: marca || '' });
     };
 
     // =============================================================
@@ -855,6 +855,20 @@ const Gerador = (function () {
           por(Lv, '<= ' + ((c.minimo || 0) - cv), 'z-so-na-folga');
         }
 
+        // Quando o cadastro NOMEIA quem cobre este posto, isso e uma
+        // ordem: no dia em que o dono sai, quem foi nomeada cobre - e
+        // por isso nao pode folgar nesse dia. Antes disto o modelo so
+        // tinha o preco da diaria como incentivo, entao as duas podiam
+        // folgar juntas e o posto ficava para o diarista.
+        //
+        // A linha vai ANTES do `s`: e a mesma conta da cobertura, sem a
+        // saida pela diaria. So cede na valvula de escape, e com o peso
+        // mais alto de todos - se ceder, e porque a pessoa nomeada nao
+        // existe naquele dia (ferias, afastamento), e ai o aviso diz.
+        if (c.extra_pessoas && c.extra_pessoas.length) {
+          por(L, '>= ' + ((c.minimo || 0) - c0), 'cobertura-nomeada');
+        }
+
         const s = `s${ci}_${d}`;
         ger.add(s);
         L.add(1, s);
@@ -1110,6 +1124,7 @@ onmessage = function (ev) {
   // ja e solta por natureza, virando diaria.
   // ---------------------------------------------------------------
   const CEDE = {
+    'cobertura-nomeada': 60000,
     'semana': 40000, 'semana-parcial': 40000,
     'seguidos': 20000, 'descanso11': 20000, 'descanso35': 20000,
     'domingo-teto': 15000, 'folga-permitida': 15000, 'turno-fixo': 15000,
@@ -1196,7 +1211,8 @@ onmessage = function (ev) {
   const fecha = (st) => !/infeasible/i.test(st || '');
 
   // familias que vale testar primeiro: as que costumam travar de verdade
-  const ORDEM = ['semana', 'folga5x2', 'folga-permitida', 'domingo-teto', 'domingo-justo',
+  const ORDEM = ['cobertura-nomeada', 'semana', 'folga5x2', 'folga-permitida',
+                 'domingo-teto', 'domingo-justo',
                  'cobertura-manual', 'z-so-na-folga', 'turno-fixo', 'descanso35',
                  'descanso11', 'seguidos', 'par', 'semana-parcial'];
 
