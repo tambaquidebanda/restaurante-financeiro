@@ -702,6 +702,18 @@ const Gerador = (function () {
     exigencias.forEach((c, ci) => {
       const aceita = aceitaDe(c);
       const cods = trabalhaveis.filter(t => aceita(t.codigo)).map(t => t.codigo);
+      // Turno de pessoa nomeada (C, D, L) existe para UMA coisa: ser a
+      // porta pela qual o substituto entra. Se a exigencia aceita um
+      // deles, e so por ele que se cobre - o turno comum da lista
+      // (o I da cozinheira chefe) e do DONO do posto.
+      // Sem isto a porta nao tranca: liberar o I para as auxiliares da
+      // noite, por causa do intermediario da sexta, deixava qualquer
+      // uma delas assumir a chefia da cozinha, que e o contrario do
+      // que o nome "cobertura da chefe" promete.
+      // A cobertura lancada a mao fica de fora disto: la voce escolheu
+      // a pessoa E o turno, nao e o modelo adivinhando.
+      const nomeados = cods.filter(cod => (turnoPor[cod] || {}).especial);
+      const codsSub = nomeados.length ? nomeados : cods;
 
       // ---- as coberturas lancadas a mao (item 10) ----
       datas.forEach((iso, d) => {
@@ -744,7 +756,7 @@ const Gerador = (function () {
             const a = porIdPessoa[p.id];
             if (!a) return;                         // pessoa fixa o mes todo: nao empresta
             if (saiuParaCobrir[p.id + '|' + iso]) return;   // ja esta cobrindo outro cargo
-            cods.forEach(cod => {
+            codsSub.forEach(cod => {
               const t = trabT(a, d, cod);
               if (t.tipo !== 'var') return;
               const z = `z${ci}_${d}_${a.idx}_${cod}`;

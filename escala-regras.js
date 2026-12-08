@@ -439,6 +439,25 @@ const Regras = (function () {
       return (c.turnos && c.turnos.length) ? c.turnos.includes(cod) : true;
     };
 
+    // Turno de pessoa nomeada (C, D, L) existe para UMA coisa: ser a
+    // porta pela qual o substituto entra. Se a exigencia aceita um
+    // deles, e so por ele que se cobre - o turno comum da lista
+    // (o I da cozinheira chefe) e do DONO do posto.
+    // Sem isto a porta nao tranca: liberar o I para as auxiliares da
+    // noite, por causa do intermediario da sexta, deixava qualquer uma
+    // delas assumir a chefia da cozinha, que e o contrario do que o
+    // nome "cobertura da chefe" promete.
+    const portaDoSubstituto = (c) => {
+      const lista = (c.turnos || []).filter(cod => (turnoPor[cod] || {}).especial);
+      if (!lista.length) return null;
+      return new Set(lista);
+    };
+    const aceitaSubDe = (c) => {
+      const porta = portaDoSubstituto(c);
+      const aceita = aceitaDe(c);
+      return porta ? ((cod) => aceita(cod) && porta.has(cod)) : aceita;
+    };
+
     datas.forEach(iso => {
       const ds = diaSemana(iso);
       porDia[iso] = {};
@@ -474,13 +493,14 @@ const Regras = (function () {
           : Math.max(0, (c.minimo || 0) - disponiveis);
         if (vagas <= 0) return;
         const so = soEstes(c);
+        const aceitaSub = aceitaSubDe(c);
         c.cargos_extra.forEach(origem => {
           (genteDoCargo[origem] || []).forEach(p => {
             if (vagas <= 0) return;
             if (so && !so.has(p.id)) return;
             if (cobrePara[p.id + '|' + iso]) return;
             if (destino[p.id]) return;            // um posto por dia, so
-            if (!aceita(codigoEm(p.id, iso))) return;
+            if (!aceitaSub(codigoEm(p.id, iso))) return;
             destino[p.id] = chaveEx(c);
             posto[p.id + '|' + iso] = { cargo_id: c.cargo_id, rotulo: c.rotulo, sai: true };
             vagas--;
@@ -519,12 +539,13 @@ const Regras = (function () {
               ? c.minimo
               : Math.max(0, c.minimo - disponiveis);
             const so = soEstes(c);
+            const aceitaSub = aceitaSubDe(c);
             const candidatos = c.cargos_extra
               .flatMap(id => genteDoCargo[id] || [])
               .filter(p => !so || so.has(p.id))
               .filter(p => !cobrePara[p.id + '|' + iso])
               .filter(p => !destino[p.id])
-              .filter(p => aceita(codigoEm(p.id, iso)));
+              .filter(p => aceitaSub(codigoEm(p.id, iso)));
             doExtra = Math.min(vagas, candidatos.length);
             // guarda QUEM acumulou, para a tela poder dizer onde ela esta
             candidatos.slice(0, doExtra).forEach(p => {
