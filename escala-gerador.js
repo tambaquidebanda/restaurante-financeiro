@@ -1171,7 +1171,7 @@ onmessage = function (ev) {
 
   function quemCedeu(frouxo, sol, m) {
     const nomes = {};
-    (m.ativos || []).forEach(a => { nomes[a.idx] = a.nome; });
+    (m.ativos || []).forEach(a => { nomes[a.idx] = (a.p && a.p.nome) || a.nome; });
     const fora = {};
     (frouxo.folgas || []).forEach(f => {
       const v = Math.round(((sol.Columns || {})[f.nome] || {}).Primal || 0);

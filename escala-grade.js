@@ -1249,6 +1249,7 @@ async function rodarGerador() {
     try {
       const sol = await Gerador.resolver(modelo.lp, segundos);
       if (!GERANDO || GERANDO.parando) return;
+      linha.ms = sol.ms || 0;
       const achou = /optimal|feasible|time limit/i.test(sol.Status || '')
                  && Object.keys(sol.Columns).length;
       if (!achou) {
@@ -1283,12 +1284,14 @@ async function rodarGerador() {
           let fr = Gerador.lpFrouxo(modelo, peso ? { [achado.familia]: peso } : null);
           let s2 = await Gerador.resolver(fr.lp, segundos);
           if (!GERANDO || GERANDO.parando) return;
+          linha.ms = (linha.ms || 0) + (s2.ms || 0);
           let deu = /optimal|feasible|time limit/i.test(s2.Status || '')
                  && Object.keys(s2.Columns).length;
           if (!deu && peso) {                      // uma so nao bastou: solta todas
             fr = Gerador.lpFrouxo(modelo);
             s2 = await Gerador.resolver(fr.lp, segundos);
             if (!GERANDO || GERANDO.parando) return;
+            linha.ms = (linha.ms || 0) + (s2.ms || 0);
             deu = /optimal|feasible|time limit/i.test(s2.Status || '')
                && Object.keys(s2.Columns).length;
           }
@@ -1310,6 +1313,7 @@ async function rodarGerador() {
                 const s3 = await Gerador.resolver(
                   Gerador.lpFrouxo(modelo, {}, (r, i) => quebradas.has(i)).lp, segundos);
                 if (!GERANDO || GERANDO.parando) return;
+                linha.ms = (linha.ms || 0) + (s3.ms || 0);
                 if (/optimal|feasible|time limit/i.test(s3.Status || '')
                     && Object.keys(s3.Columns).length) s2 = s3;
               } catch (e) { /* fica com s2 */ }
@@ -1330,7 +1334,6 @@ async function rodarGerador() {
         linha.estado = /optimal/i.test(sol.Status) ? 'pronto' : 'pronto (no limite do tempo)';
         linha.diarias = r.faltas.reduce((a, x) => a + x.faltam, 0);
       }
-      linha.ms = sol.ms;
     } catch (e) {
       linha.estado = 'falhou';
       linha.erro = e.message;
