@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.tambaquidebanda.backupsupabase</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/python3</string>
+        <string>-I</string>
+        <string>/Users/wagnercarvalho/Documents/GitHub/restaurante-financeiro/scripts/backup_supabase.py</string>
+        <string>--auto</string>
+    </array>
+
+    <!-- roda ao logar (recupera se o Mac estava desligado) ... -->
+    <key>RunAtLoad</key>
+    <true/>
+    <!-- ... e a cada 7 dias com o Mac ligado. O "auto" tem trava de 6 dias,
+         entao logar varias vezes na semana nao gera backup repetido. -->
+    <key>StartInterval</key>
+    <integer>604800</integer>
+
+    <key>StandardOutPath</key>
+    <string>/Users/wagnercarvalho/Library/Logs/backup-supabase.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/wagnercarvalho/Library/Logs/backup-supabase.log</string>
+
+    <key>LowPriorityIO</key>
+    <true/>
+    <key>Nice</key>
+    <integer>5</integer>
+</dict>
+</plist>
