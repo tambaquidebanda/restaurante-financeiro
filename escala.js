@@ -561,7 +561,7 @@ function abrirPessoa(id) {
       </div>
       <div class="campo">
         <label>Cargo</label>
-        <select id="p-cargo">${cargosParaPessoa(uniDela, f?.cargo_id)}</select>
+        <select id="p-cargo" onchange="mudouEscala()">${cargosParaPessoa(uniDela, f?.cargo_id)}</select>
       </div>
       <div class="campo largo" id="p-aviso-uni"
            style="display:${uniDela === unidadeAtual ? 'none' : 'block'}">
@@ -597,7 +597,8 @@ function abrirPessoa(id) {
       </div>
       <div class="campo" id="box-escala">
         <label>Escala</label>
-        <select id="p-escala" onchange="mudouEscala()">
+        <select id="p-escala" onchange="mudouEscala()"
+                ${cargoDe(f?.cargo_id)?.tipo_escala ? 'disabled' : ''}>
           <option value="5x2" ${(f?.tipo_escala || '5x2') === '5x2' ? 'selected' : ''}>5x2 — 5 dias, 2 folgas</option>
           <option value="4x3" ${f?.tipo_escala === '4x3' ? 'selected' : ''}>4x3 — 4 dias, 3 folgas</option>
           <option value="12x36" ${f?.tipo_escala === '12x36' ? 'selected' : ''}>12x36 — trabalha um dia, folga o seguinte</option>
@@ -711,21 +712,28 @@ function mudouContrato() {
   if (!diar) mudouEscala();
 }
 
+// A escala de trabalho e do cargo. Este campo e so o espelho dele:
+// mudou o cargo de 4x3 para 12x36, a ficha de todo mundo acompanha
+// sozinha. So fica editavel se o cargo nao disser nada.
 function mudouEscala() {
-  const esc4 = document.getElementById('p-escala')?.value;
-  const box = document.getElementById('box-turma');
-  if (box) box.style.display = (esc4 === '4x3' || esc4 === '12x36') ? '' : 'none';
-
-  // quem manda e o cargo: avisa quando a ficha diz uma coisa e ele outra
+  const sel = document.getElementById('p-escala');
   const dica = document.getElementById('dica-escala');
-  if (!dica) return;
   const c = cargoDe(document.getElementById('p-cargo')?.value);
-  dica.textContent = (c && c.tipo_escala)
-    ? (c.tipo_escala === esc4
-        ? `Vem do cargo ${c.nome}.`
-        : `O cargo ${c.nome} e ${c.tipo_escala}, e e essa que vale. `
-          + `Para mudar, mude no cargo.`)
-    : '';
+
+  if (sel) {
+    sel.disabled = !!(c && c.tipo_escala);
+    if (c && c.tipo_escala) sel.value = c.tipo_escala;
+  }
+  const atual = sel?.value;
+  const box = document.getElementById('box-turma');
+  if (box) box.style.display = (atual === '4x3' || atual === '12x36') ? '' : 'none';
+
+  if (dica) {
+    dica.textContent = (c && c.tipo_escala)
+      ? `Vem do cargo ${c.nome}. Para mudar a escala desta pessoa, `
+        + `mude a do cargo - vale para todo mundo dele de uma vez.`
+      : 'O cargo dela nao define escala, entao vale a escolhida aqui.';
+  }
 }
 
 // Ferias e afastamento quase nunca pegam a escala inteira. Com as datas
@@ -1312,10 +1320,14 @@ function abrirTurno(id) {
         <input type="number" min="0" step="6" id="t-int" value="${t?.intervalo_min ?? 60}"></div>
       <div class="campo"><label>Escala</label>
         <select id="t-escala">
-          <option value="5x2" ${(t?.tipo_escala || '5x2') === '5x2' ? 'selected' : ''}>5x2</option>
-          <option value="4x3" ${t?.tipo_escala === '4x3' ? 'selected' : ''}>4x3</option>
-          <option value="12x36" ${t?.tipo_escala === '12x36' ? 'selected' : ''}>12x36</option>
-        </select></div>
+          <option value="" ${!t?.tipo_escala ? 'selected' : ''}>qualquer escala</option>
+          <option value="5x2" ${t?.tipo_escala === '5x2' ? 'selected' : ''}>so 5x2</option>
+          <option value="4x3" ${t?.tipo_escala === '4x3' ? 'selected' : ''}>so 4x3</option>
+          <option value="12x36" ${t?.tipo_escala === '12x36' ? 'selected' : ''}>so 12x36</option>
+        </select>
+        <small class="dica">"Qualquer escala" deixa o turno servir tanto para
+          4x3 quanto para 12x36 - e o caso dos turnos A e B do Salao, que
+          continuam os mesmos 12h nos dois jeitos.</small></div>
       </div>
       <div class="campo"><label>Cor na grade</label><input type="color" id="t-cor" value="${esc(t?.cor || '#0e6b68')}"></div>
       <div class="campo largo"><label class="check">

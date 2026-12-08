@@ -364,7 +364,7 @@ function turnosDaPessoa(p) {
     trab = trab.filter(t => {
       if (lista && lista.length) return lista.includes(t.codigo);
       if (t.especial) return false;                    // C, D, L: so quem foi nomeada
-      return !t.tipo_escala || t.tipo_escala === (p.tipo_escala || '5x2');
+      return !t.tipo_escala || t.tipo_escala === escalaDe(p);
     });
   }
   return { trab, ausencias };

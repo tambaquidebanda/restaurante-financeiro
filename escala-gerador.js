@@ -153,9 +153,14 @@ const Gerador = (function () {
           if (perm && perm.length) return perm.includes(t.codigo);
           if (t.especial) return false;                 // C, D, L: so quem foi nomeada
           if (t.tipo_escala && t.tipo_escala !== escala) return false;
-          // Sem uma lista escolhida a mao, vale o turno do cadastro dela.
-          // Ninguem e empurrado para um horario que nao e o seu: o que
-          // faltar para fechar a cobertura vira diaria.
+          // Na 12x36 so UMA turma trabalha por dia, entao ela tem de
+          // cobrir o dia inteiro: quem esta escalado pode entrar em
+          // qualquer um dos horarios do rodizio. Prender cada um no
+          // horario de costume deixaria metade do dia descoberta.
+          if (escala === '12x36') return true;
+          // Fora dela, vale o turno do cadastro dela. Ninguem e empurrado
+          // para um horario que nao e o seu: o que faltar para fechar a
+          // cobertura vira diaria.
           if (p.turno_padrao) return t.codigo === p.turno_padrao;
           return true;
         });
