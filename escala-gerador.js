@@ -1120,7 +1120,12 @@ onmessage = function (ev) {
   // volta ao tamanho original sem elas, e o resolvedor gasta os
   // segundos dele melhorando a escala em vez de carregar centenas de
   // variaveis de folga que ja nao servem para nada.
-  function lpFrouxo(m, pesos, tirar) {
+  // `soFolgas`: troca o objetivo por "quebre o menos possivel". A
+  // rodada que procura ONDE ceder nao precisa pensar em diaria, folga
+  // colada nem troca de turno - esse modelo e muito mais facil e acha
+  // o menor estrago de verdade. Quem otimiza a escala e a rodada
+  // seguinte, ja sem essas linhas.
+  function lpFrouxo(m, pesos, tirar, soFolgas) {
     const P = pesos || CEDE;
     const fora = tirar || (() => false);
     const corte = m.lp.indexOf('\nSubject To');
@@ -1144,11 +1149,13 @@ onmessage = function (ev) {
         corpo.push(` c${i}: ${t} - 1 ${v} <= ${r.rhs}`);
       }
     });
-    const L = ['Minimize', objetivo + extras.join('')];
+    const L = ['Minimize', soFolgas
+      ? ' obj: ' + (extras.length ? extras.join('').replace(/^ \+ /, '') : '0 zzz')
+      : objetivo + extras.join('')];
     L.push('Subject To');
     corpo.forEach(x => L.push(x));
     L.push('Bounds');
-    if (/obj:\s*0 zzz/.test(objetivo)) L.push(' zzz = 0');
+    if (/obj:\s*0 zzz/.test(soFolgas ? L[1] : objetivo)) L.push(' zzz = 0');
     (m.topo.ger || []).forEach(g => L.push(' 0 <= ' + g + ' <= 99'));
     (m.topo.cont || []).forEach(c => L.push(' 0 <= ' + c + ' <= 99'));
     folgas.forEach(f => L.push(' 0 <= ' + f.nome + ' <= 99'));

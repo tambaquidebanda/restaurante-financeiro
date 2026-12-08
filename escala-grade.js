@@ -1281,14 +1281,15 @@ async function rodarGerador() {
           linha.erro = (antes || '') + ' Tentando de novo, cedendo o minimo...';
           pintarAndamento();
           const peso = Gerador.CEDE[achado && achado.familia];
-          let fr = Gerador.lpFrouxo(modelo, peso ? { [achado.familia]: peso } : null);
+          let fr = Gerador.lpFrouxo(modelo, peso ? { [achado.familia]: peso } : null,
+                                    null, true);
           let s2 = await Gerador.resolver(fr.lp, segundos);
           if (!GERANDO || GERANDO.parando) return;
           linha.ms = (linha.ms || 0) + (s2.ms || 0);
           let deu = /optimal|feasible|time limit/i.test(s2.Status || '')
                  && Object.keys(s2.Columns).length;
           if (!deu && peso) {                      // uma so nao bastou: solta todas
-            fr = Gerador.lpFrouxo(modelo);
+            fr = Gerador.lpFrouxo(modelo, null, null, true);
             s2 = await Gerador.resolver(fr.lp, segundos);
             if (!GERANDO || GERANDO.parando) return;
             linha.ms = (linha.ms || 0) + (s2.ms || 0);
