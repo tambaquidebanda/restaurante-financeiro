@@ -1303,11 +1303,16 @@ async function rodarGerador() {
             if (quebradas.size) {
               linha.erro = (antes || '') + ' Cedeu; agora melhorando...';
               pintarAndamento();
-              const s3 = await Gerador.resolver(
-                Gerador.lpFrouxo(modelo, {}, (r, i) => quebradas.has(i)), segundos);
-              if (!GERANDO || GERANDO.parando) return;
-              if (/optimal|feasible|time limit/i.test(s3.Status || '')
-                  && Object.keys(s3.Columns).length) s2 = s3;
+              // Se esta rodada falhar por qualquer motivo, fica valendo o
+              // resultado da rodada frouxa: ela e so para melhorar, nunca
+              // para derrubar um bloco que ja tinha solucao.
+              try {
+                const s3 = await Gerador.resolver(
+                  Gerador.lpFrouxo(modelo, {}, (r, i) => quebradas.has(i)).lp, segundos);
+                if (!GERANDO || GERANDO.parando) return;
+                if (/optimal|feasible|time limit/i.test(s3.Status || '')
+                    && Object.keys(s3.Columns).length) s2 = s3;
+              } catch (e) { /* fica com s2 */ }
             }
             const r2 = Gerador.lerSolucao(s2, modelo);
             Object.assign(GERANDO.dias, r2.dias);
