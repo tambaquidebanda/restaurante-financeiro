@@ -1556,6 +1556,22 @@ function abrirExigencia(cargoId, rotulo) {
           <input type="checkbox" id="x-so-folga" ${soFolga ? 'checked' : ''}>
           <span>So quando o <strong>${esc(dono?.nome || 'cargo dono')}</strong> estiver de folga</span>
         </label>
+        ${(() => {
+          // turno de pessoa nomeada na lista = e por ele que se cobre
+          const nn = trab.filter(t => t.especial
+            && (marcados.has(t.codigo) || extraT.has(t.codigo)));
+          if (!nn.length) return '';
+          const comuns = trab.filter(t => !t.especial
+            && (marcados.has(t.codigo) || extraT.has(t.codigo)));
+          return `<div class="sub" style="margin-top:10px;border-left:3px solid var(--teal);
+            padding-left:10px">Quem cobre entra pelo turno
+            ${nn.map(t => `<span class="cod" style="background:${esc(t.cor)}">${esc(t.codigo)}</span>
+              <strong>${esc(t.nome)}</strong>`).join(', ')} &mdash; e so quem tiver esse turno
+            marcado na ficha dela.${comuns.length ? ` O turno
+            ${comuns.map(t => `<strong>${esc(t.codigo)}</strong>`).join(' / ')} e do
+            <strong>dono</strong> do posto: liberar ele para mais gente nao deixa essa gente
+            cobrir aqui.` : ''}</div>`;
+        })()}
         <details style="margin-top:8px">
           <summary class="sub" style="cursor:pointer">Como funciona a cobertura</summary>
           <div class="sub" style="margin-top:6px">A exigencia e do <strong>${esc(dono?.nome || 'cargo')}</strong>.
@@ -1563,7 +1579,12 @@ function abrirExigencia(cargoId, rotulo) {
             <br>Com <em>so na folga</em> marcado (o normal), o substituto so conta no dia em que
             ninguem do cargo dono esta disponivel: no Bar, o intermediario e do chefe, e o
             auxiliar so entra na folga dele. Desmarcado, qualquer um dos dois resolve em
-            qualquer dia.</div>
+            qualquer dia.
+            <br>Se a exigencia aceita um turno <strong>de pessoa nomeada</strong> (C, D, L),
+            e so por ele que se cobre. E para isso que esse tipo de turno existe: o turno
+            comum da lista fica sendo do dono do posto, e a porta do substituto tranca
+            sozinha. Assim liberar o Intermediario para as auxiliares da noite, por causa
+            da sexta e do sabado, nao deixa nenhuma delas assumir a chefia da cozinha.</div>
         </details>
       </div>` : ''}
 
