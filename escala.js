@@ -493,10 +493,7 @@ function linhaPessoa(f, opc = {}) {
   const fixo = f.turno_fixo ? ' <span class="tag t-off" title="turno fixo: o gerador nao muda">fixo</span>' : '';
   const lim = f.hora_limite ? ` <span class="tag t-off" title="nao pode sair depois das ${hhmm(f.hora_limite)}">ate ${hhmm(f.hora_limite)}</span>` : '';
   return `<tr class="clicavel" onclick="abrirPessoa('${f.id}')">
-    <td class="${comSetor ? '' : 'recuo'} nome">${falta}${esc(nomeExibido(f.nome_completo || f.nome))}${dia}${exp}${fixo}${lim}${
-      f.nome_completo && nomeExibido(f.nome_completo) !== nomeExibido(f.nome)
-        ? `<span class="sub2">na escala: ${esc(nomeExibido(f.nome))}${f.funcao ? ' &middot; ' + esc(f.funcao) : ''}</span>`
-        : (f.funcao ? `<span class="sub2">${esc(f.funcao)}</span>` : '')}</td>
+    <td class="${comSetor ? '' : 'recuo'} nome">${falta}${esc(nomeExibido(f.nome_completo || f.nome))}${dia}${exp}${fixo}${lim}</td>
     ${comSetor ? `<td>${esc(st?.nome || '—')}</td>` : ''}
     <td>${esc(c?.nome || f.cargo || '—')}</td>
     <td>${esc(f.tipo_escala)}${esc(turma)}</td>
