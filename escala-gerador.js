@@ -117,6 +117,9 @@ const Gerador = (function () {
       .filter(p => idsCargo.has(p.cargo_id))
       .filter(p => p.status !== 'desligado' && p.tipo_contrato !== 'diarista');
 
+    // quem e 12x36 - dia sim, dia nao (regra 10b, mais abaixo)
+    const revDe = R.revezamentoPorPessoa(ctx.setores, ctx.cargos);
+
     const datas = R.listaDeDatas(ctx.inicio, ctx.fim);
     const diaIdx = {};
     datas.forEach((iso, d) => { diaIdx[iso] = d; });
@@ -139,7 +142,7 @@ const Gerador = (function () {
 
     // ---- turnos que cada pessoa pode receber (espelha a regra 10) ----
     function turnosDe(p) {
-      const escala = p.tipo_escala || '5x2';
+      const escala = R.tipoEscalaDe(p, cargoPor[p.cargo_id]);
       let lista = trabalhaveis;
       if (p.turno_fixo) {
         lista = lista.filter(t => t.codigo === p.turno_fixo);
@@ -298,7 +301,10 @@ const Gerador = (function () {
     const chavesSemana = Object.keys(semanas).sort();
 
     ativos.forEach(a => {
-      const escala = a.p.tipo_escala || '5x2';
+      // a 12x36 nao fecha semana num numero fixo de dias (da 4 numa
+      // semana e 3 na outra) e nunca tem folga colada
+      if (revDe(a.p)) return;
+      const escala = R.tipoEscalaDe(a.p, cargoPor[a.p.cargo_id]);
       const trabAlvo = escala === '4x3' ? 4 : 5;
       const folgas = escala === '4x3' ? 3 : 2;
 
@@ -431,11 +437,12 @@ const Gerador = (function () {
     // Em dia que nao esta na lista dela, ela trabalha: ponto.
     // =============================================================
     ativos.forEach(a => {
+      if (revDe(a.p)) return;              // na 12x36 o rodizio ja decide o dia
       const dp = a.p.dias_folga_permitidos;
       if (!dp || !dp.length) return;
       // lista curta demais nao cabe as folgas da semana: ignorar e deixar
       // o validador apontar, em vez de entregar um setor inviavel
-      const precisa = (a.p.tipo_escala === '4x3') ? 3 : 2;
+      const precisa = (R.tipoEscalaDe(a.p, cargoPor[a.p.cargo_id]) === '4x3') ? 3 : 2;
       if (new Set(dp).size < precisa) return;
       datas.forEach((iso, d) => {
         if (dp.includes(R.diaSemana(iso))) return;
@@ -447,7 +454,32 @@ const Gerador = (function () {
       });
     });
 
+    // =============================================================
+    // regra 10b: 12x36 - dia sim, dia nao
+    // O setor guarda a data em que o ciclo comeca e qual turma trabalha
+    // nela; dai em diante as turmas se alternam a cada dia, e o ciclo
+    // atravessa a semana. O dia nao e escolha do gerador: ou a pessoa
+    // esta escalada, ou esta de folga. So o TURNO continua sendo
+    // escolha dele (quem entra as 10:00 e quem entra as 12:00).
+    //
+    // Dia ja decidido - ferias, atestado, a semana que veio importada,
+    // marcacao a mao - continua mandando mais que o revezamento.
+    // =============================================================
     ativos.forEach(a => {
+      const rev = revDe(a.p);
+      if (!rev) return;
+      datas.forEach((iso, d) => {
+        const t = trab(a, d);
+        if (t.tipo !== 'var') return;            // dia ja decidido
+        const L = Linha();
+        L.add(1, t.nome);
+        por(L, '= ' + (R.revezaTrabalha(rev, a.p.grupo_dias, iso) ? 1 : 0),
+            '12x36#' + a.idx);
+      });
+    });
+
+    ativos.forEach(a => {
+      if (revDe(a.p)) return;              // folga domingo sim, domingo nao
       const teto = R.tetoDomingos(a.p);
       R.mesesTocados(ctx.inicio, ctx.fim).forEach(ym => {
         const L = Linha();
@@ -486,6 +518,7 @@ const Gerador = (function () {
           : { v: t.nome };
       };
       ativos.forEach(a => {
+        if (revDe(a.p)) return;            // 12x36: o dia da folga ja esta decidido
         for (let s = 0; s + 1 < inicios.length; s++) {
           for (let dia = 0; dia < 7; dia++) {
             const f1 = folga(a, R.maisDias(inicios[s], dia));
@@ -612,6 +645,7 @@ const Gerador = (function () {
     // =============================================================
     const turmas = {};
     ativos.forEach(a => {
+      if (revDe(a.p)) return;              // a 12x36 ja junta a turma
       const t = String(a.p.grupo_dias || '').trim();
       if (t) (turmas[t] = turmas[t] || []).push(a);
     });
@@ -1240,7 +1274,7 @@ onmessage = function (ev) {
   const fecha = (st) => !/infeasible/i.test(st || '');
 
   // familias que vale testar primeiro: as que costumam travar de verdade
-  const ORDEM = ['cobertura-nomeada', 'semana', 'folga5x2', 'folga-permitida',
+  const ORDEM = ['cobertura-nomeada', '12x36', 'semana', 'folga5x2', 'folga-permitida',
                  'domingo-teto', 'domingo-justo',
                  'cobertura-manual', 'z-so-na-folga', 'turno-fixo', 'descanso35',
                  'descanso11', 'seguidos', 'par', 'semana-parcial'];

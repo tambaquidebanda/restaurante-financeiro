@@ -198,6 +198,7 @@ function revalidar() {
     pessoas: equipeDaUnidade(),
     turnos: TURNOS.filter(t => t.unidade_id === unidadeAtual),
     cargos: cargosDaUnidade(),
+    setores: SETORES.filter(x => x.unidade_id === unidadeAtual),
     cobertura: COBERTURA.filter(c => cargosDaUnidade().some(g => g.id === c.cargo_id)),
     feriados: FERIADOS.filter(f => f.unidade_id === unidadeAtual),
     coberturas: coberturasDoPeriodo(),
@@ -530,7 +531,7 @@ function telaGrade() {
     return `<tr>
       <th class="nome-fixo ${nErros ? 'ruim' : ''}">
         ${esc(nomeExibido(p.nome))}
-        <div class="sub2">${esc(p.tipo_escala || '')}${p.turma ? ' ' + esc(p.turma) : ''}${
+        <div class="sub2">${esc(escalaDe(p))}${p.turma ? ' ' + esc(p.turma) : ''}${
           nErros ? ` &middot; <strong>${nErros} problema(s)</strong>` : ''}</div>
       </th>${cels}</tr>`;
   };
@@ -1144,6 +1145,7 @@ function contextoGerador(manuais, marcados, de, poupa) {
     pessoas: equipeDaUnidade(),
     turnos: TURNOS.filter(t => t.unidade_id === unidadeAtual),
     cargos: cargosU,
+    setores: SETORES.filter(x => x.unidade_id === unidadeAtual),
     cobertura: COBERTURA.filter(c => cargosU.some(g => g.id === c.cargo_id)),
     feriados: FERIADOS.filter(f => f.unidade_id === unidadeAtual),
     coberturas: coberturasDoPeriodo(),
@@ -1460,6 +1462,8 @@ const FAMILIA_TRAVA = {
     'nao sobra folga colada o bastante para as 35 horas'],
   'seguidos': ['o limite de dias seguidos de trabalho',
     'essas pessoas teriam que emendar mais dias do que a regra deixa'],
+  '12x36': ['o rodizio da 12x36',
+    'o dia que o rodizio manda trabalhar (ou folgar) bate de frente com algo ja gravado na grade'],
   'cobertura-nomeada': ['a cobertura de quem voce nomeou',
     'quem o cadastro nomeou para cobrir esse posto nao esta disponivel no dia em que o dono sai'],
   'cobertura': ['a exigencia minima de um posto',

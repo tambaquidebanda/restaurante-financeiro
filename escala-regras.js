@@ -119,6 +119,72 @@ const Regras = (function () {
     return p.dias_folga_permitidos.indexOf(0) >= 0;
   }
 
+  // ---------------------------------------------------------------
+  // ESCALA 12x36 - dia sim, dia nao
+  // 12 horas de porta a porta e 36 de descanso: a pessoa trabalha um
+  // dia e folga o seguinte, sem parar. Os turnos A (10:00 as 22:00) e
+  // B (12:00 as 00:00) ja sao assim - 12h de porta a porta, e de um
+  // dia de trabalho ao proximo dao exatamente 36h.
+  //
+  // Quem decide QUAL dia e a turma da pessoa (o campo Grupo de dias).
+  // O setor guarda o comeco do ciclo: a data (rev_inicio) e a turma
+  // que trabalha nela (rev_grupo). Dai em diante as turmas se alternam
+  // a cada dia, e o ciclo ATRAVESSA a semana - a turma que pega um
+  // domingo folga no domingo seguinte.
+  //
+  // Nao e 5x2 nem 4x3. A semana nao fecha num numero fixo de dias (da
+  // 4 numa semana e 3 na outra) e as folgas nunca ficam coladas. Por
+  // isso as regras de semana, de folga colada e de teto de domingos
+  // NAO valem para a 12x36. Ver a regra 10b em escala-gerador.js.
+  //
+  // Com mais de duas turmas no setor, a de rev_grupo pega os dias
+  // pares e todas as outras juntas pegam os impares.
+  // ---------------------------------------------------------------
+  // A escala de trabalho e do CARGO, nao de cada pessoa: garcom novo ja
+  // nasce com a do cargo dele e ninguem precisa lembrar de marcar um por
+  // um. O campo da ficha continua valendo se o cargo estiver em branco.
+  function tipoEscalaDe(pessoa, cargo) {
+    return (cargo && cargo.tipo_escala)
+        || (pessoa && pessoa.tipo_escala)
+        || '5x2';
+  }
+  const EH_12X36 = (pessoa, cargo) => tipoEscalaDe(pessoa, cargo) === '12x36';
+
+  function revezamentoDe(setor) {
+    if (!setor || !setor.rev_inicio || !setor.rev_grupo) return null;
+    return {
+      inicio: String(setor.rev_inicio).slice(0, 10),
+      grupo: String(setor.rev_grupo).trim(),
+    };
+  }
+
+  // Devolve uma funcao pessoa -> ciclo da 12x36 (ou null). Precisa das
+  // tres coisas juntas: a pessoa ser 12x36, ter turma (grupo de dias) e
+  // o setor dela ter o comeco do ciclo preenchido. Faltando qualquer
+  // uma, o gerador nao inventa: o validador e que avisa o que falta.
+  function revezamentoPorPessoa(setores, cargos) {
+    const porSetor = {};
+    (setores || []).forEach(s => {
+      const r = revezamentoDe(s);
+      if (r) porSetor[s.id] = r;
+    });
+    const cargoPor = {};
+    (cargos || []).forEach(c => { cargoPor[c.id] = c; });
+    if (!Object.keys(porSetor).length) return () => null;
+    return (p) => {
+      const c = p && cargoPor[p.cargo_id];
+      if (!EH_12X36(p, c) || !String(p.grupo_dias || '').trim()) return null;
+      return (c && porSetor[c.setor_id]) || null;
+    };
+  }
+
+  // true = escalada nesse dia, false = folga.
+  function revezaTrabalha(rev, grupoDaPessoa, iso) {
+    const par = ((emDias(iso) - emDias(rev.inicio)) % 2 + 2) % 2;
+    const meu = String(grupoDaPessoa || '').trim() === rev.grupo;
+    return par === 0 ? meu : !meu;
+  }
+
   // Todo domingo do mes civil de `iso`, ele incluido.
   function domingosDoMes(iso) {
     const [a, m] = iso.split('-').map(Number);
@@ -179,6 +245,9 @@ const Regras = (function () {
       return !!(t && t.trabalha);
     };
 
+    // quem esta em setor que reveza dia sim, dia nao (ver revezamentoDe)
+    const revezamentoDaPessoa = revezamentoPorPessoa(ctx.setores, ctx.cargos);
+
     const problemas = [];
     const avisar = (regra, nivel, p, data, texto) => problemas.push({
       regra, nivel, pessoa_id: p ? p.id : null, pessoa: p ? p.nome : null, data, texto,
@@ -187,8 +256,25 @@ const Regras = (function () {
     // =============================================================
     // regras por pessoa
     // =============================================================
+    const cargoPorId = {};
+    (ctx.cargos || []).forEach(c => { cargoPorId[c.id] = c; });
+
     pessoas.forEach(p => {
-      const escala = p.tipo_escala || '5x2';
+      const escala = tipoEscalaDe(p, cargoPorId[p.cargo_id]);
+      const reveza = revezamentoDaPessoa(p);
+
+      // 12x36 sem o cadastro completo: o sistema nao tem como saber em
+      // que dias ela entra, e ela sairia sem escala nenhuma. De quem
+      // esta fora o periodo inteiro (ferias, afastamento) nao se cobra:
+      // ela nao tem dia nenhum nesta escala.
+      if (EH_12X36(p, cargoPorId[p.cargo_id]) && !reveza
+          && !foraDoPeriodoTodo(p, ctx.inicio, ctx.fim)) {
+        avisar(2, 'erro', p, ctx.inicio, !String(p.grupo_dias || '').trim()
+          ? 'e 12x36 mas esta sem turma: preencha "Grupo de dias" na ficha dela. '
+            + 'Sem turma o sistema nao sabe em que dias ela entra.'
+          : 'e 12x36 mas o setor dela esta sem o comeco do rodizio. Abra Setores, '
+            + 'edite o setor e preencha a data de inicio e a turma que trabalha nela.');
+      }
 
       // ---- dia a dia: codigo valido, turno permitido, ausencia ----
       datas.forEach(iso => {
@@ -305,8 +391,36 @@ const Regras = (function () {
         }
       }
 
+      // ---- 12x36: no lugar da semana da 5x2/4x3 ----
+      // A 12x36 nao tem numero fixo de dias na semana nem folga colada,
+      // entao as regras 2 e 3 dariam erro falso em toda semana. O que se
+      // confere aqui e so se o dia gravado bate com a turma.
+      if (reveza) {
+        semanasInteiras(ctx.inicio, ctx.fim).forEach(dom => {
+          const fora = [];
+          for (let i = 0; i < 7; i++) {
+            const iso = maisDias(dom, i);
+            if (afastadoEm(p, iso)) continue;        // ferias e afastamento mandam mais
+            const cod = codigoEm(p.id, iso);
+            if (!cod) continue;                      // dia em branco: nao cobra
+            const t = turnoPor[cod];
+            if (!t) continue;
+            if (!t.trabalha && !ehFolga(cod)) continue;   // atestado, falta, banco de horas
+            if (t.trabalha !== revezaTrabalha(reveza, p.grupo_dias, iso)) {
+              fora.push(NOMES_DIA[i] + ' ' + dataBR(iso).slice(0, 5));
+            }
+          }
+          if (fora.length) {
+            avisar(2, 'aviso', p, dom,
+              `semana de ${dataBR(dom)}: ${fora.join(', ')} fora do rodizio da turma `
+              + `${p.grupo_dias}. Se foi de proposito, esta certo assim.`);
+          }
+        });
+      }
+
       // ---- regras 2 e 3: folgas da semana ----
-      semanasInteiras(ctx.inicio, ctx.fim).forEach(dom => {
+      // (a 12x36 nao tem semana fixa: a conferencia dela esta acima)
+      if (!reveza) semanasInteiras(ctx.inicio, ctx.fim).forEach(dom => {
         const semana = [];
         for (let i = 0; i < 7; i++) semana.push(maisDias(dom, i));
 
@@ -382,14 +496,14 @@ const Regras = (function () {
       // gravados contam igual. Mes visto so pela metade conta menos folga
       // do que a verdade, entao no maximo deixa passar - nunca acusa a toa.
       const teto = tetoDomingos(p);
-      mesesTocados(ctx.inicio, ctx.fim).forEach(ym => {
+      if (!reveza) mesesTocados(ctx.inicio, ctx.fim).forEach(ym => {
         const doms = domingosDoMes(ym + '-01');
         const folgados = doms.filter(iso => ehFolga(codigoEm(p.id, iso)));
         if (folgados.length <= teto) return;
         avisar(5, 'erro', p, folgados[teto],
           `folgou ${folgados.length} domingos em ${ym.slice(5)}/${ym.slice(0, 4)} `
           + `(${folgados.map(x => x.slice(8) + '/' + x.slice(5, 7)).join(', ')}). `
-          + `A ${p.tipo_escala || '5x2'} permite ${teto}.`);
+          + `A ${escala} permite ${teto}.`);
       });
     });
 
@@ -690,6 +804,7 @@ const Regras = (function () {
     CONCEDIDAS, ehConcedida,
     FOLGAS, ehFolga, tetoDomingos, domingosDoMes, mesesTocados,
     folgaFixaVale, podeFolgarDomingo,
+    revezamentoDe, revezamentoPorPessoa, revezaTrabalha, EH_12X36, tipoEscalaDe,
     afastadoEm, foraDoPeriodoTodo,
   };
 })();

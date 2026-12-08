@@ -77,6 +77,10 @@ function dataBR(iso) {
 function hhmm(t) { return t ? String(t).slice(0, 5) : ''; }
 
 function cargoDe(id) { return CARGOS.find(s => s.id === id); }
+// A escala de trabalho e do cargo; a da ficha so vale se o cargo nao
+// disser nada. Todas as telas mostram esta, para nao exibir "4x3" para
+// quem na verdade esta na 12x36 do cargo dela.
+function escalaDe(f) { return Regras.tipoEscalaDe(f, cargoDe(f && f.cargo_id)); }
 
 // os grupos de dias ja usados nesta unidade, para sugerir na ficha
 function gruposUsados() {
@@ -496,7 +500,7 @@ function linhaPessoa(f, opc = {}) {
     <td class="${comSetor ? '' : 'recuo'} nome">${falta}${esc(nomeExibido(f.nome_completo || f.nome))}${dia}${exp}${fixo}${lim}</td>
     ${comSetor ? `<td>${esc(st?.nome || '—')}</td>` : ''}
     <td>${esc(c?.nome || f.cargo || '—')}</td>
-    <td>${esc(f.tipo_escala)}${esc(turma)}</td>
+    <td>${esc(escalaDe(f))}${esc(turma)}</td>
     <td>${cod ? `<span class="cod" title="${esc(nomeTurno(cod.codigo, true))}"
       style="background:${esc(cod.cor)}">${esc(cod.codigo)}</span>` : '—'}</td>
     ${temTel ? `<td>${esc(f.telefone || '—')}</td>` : ''}
@@ -596,7 +600,9 @@ function abrirPessoa(id) {
         <select id="p-escala" onchange="mudouEscala()">
           <option value="5x2" ${(f?.tipo_escala || '5x2') === '5x2' ? 'selected' : ''}>5x2 — 5 dias, 2 folgas</option>
           <option value="4x3" ${f?.tipo_escala === '4x3' ? 'selected' : ''}>4x3 — 4 dias, 3 folgas</option>
+          <option value="12x36" ${f?.tipo_escala === '12x36' ? 'selected' : ''}>12x36 — trabalha um dia, folga o seguinte</option>
         </select>
+        <small class="dica" id="dica-escala"></small>
       </div>
       <div class="campo" id="box-turma">
         <label>Turma</label>
@@ -706,8 +712,20 @@ function mudouContrato() {
 }
 
 function mudouEscala() {
+  const esc4 = document.getElementById('p-escala')?.value;
   const box = document.getElementById('box-turma');
-  if (box) box.style.display = document.getElementById('p-escala')?.value === '4x3' ? '' : 'none';
+  if (box) box.style.display = (esc4 === '4x3' || esc4 === '12x36') ? '' : 'none';
+
+  // quem manda e o cargo: avisa quando a ficha diz uma coisa e ele outra
+  const dica = document.getElementById('dica-escala');
+  if (!dica) return;
+  const c = cargoDe(document.getElementById('p-cargo')?.value);
+  dica.textContent = (c && c.tipo_escala)
+    ? (c.tipo_escala === esc4
+        ? `Vem do cargo ${c.nome}.`
+        : `O cargo ${c.nome} e ${c.tipo_escala}, e e essa que vale. `
+          + `Para mudar, mude no cargo.`)
+    : '';
 }
 
 // Ferias e afastamento quase nunca pegam a escala inteira. Com as datas
@@ -763,7 +781,7 @@ async function salvarPessoa(id) {
     tipo_contrato: contrato,
     status: v('p-status'),
     tipo_escala: diar ? '5x2' : v('p-escala'),
-    turma: (!diar && v('p-escala') === '4x3' && v('p-turma')) ? v('p-turma') : null,
+    turma: (!diar && ['4x3', '12x36'].includes(v('p-escala')) && v('p-turma')) ? v('p-turma') : null,
     grupo_dias: v('p-grupo') || null,
     turno_padrao: v('p-turno') || null,
     telefone: v('p-telefone') || null,
@@ -831,6 +849,17 @@ function abrirFecharSetor(id) {
   pintar();
 }
 function setorDe(id) { return SETORES.find(s => s.id === id); }
+
+// As turmas (campo Grupo de dias) que aparecem na gente de um setor.
+function gruposDoSetor(setorId) {
+  const meus = new Set(CARGOS.filter(c => c.setor_id === setorId).map(c => c.id));
+  const out = new Set();
+  EQUIPE.forEach(f => {
+    const g = String(f.grupo_dias || '').trim();
+    if (g && meus.has(f.cargo_id)) out.add(g);
+  });
+  return [...out].sort();
+}
 
 // ════════════════════════════════════════════════════════════════
 // SETORES (o agrupamento: Cozinha, Bar, Salao...)
@@ -938,6 +967,23 @@ function abrirSetor(id) {
       </div>
       <div class="campo largo"><label class="check">
         <input type="checkbox" id="st-ativo" ${st?.ativo !== false ? 'checked' : ''}><span>Setor ativo</span></label></div>
+
+      <div class="campo largo" style="border-top:1px solid var(--bd);padding-top:12px;margin-top:4px">
+        <label>Rodizio da 12x36 (so para setor que trabalha dia sim, dia nao)</label>
+        <small class="dica">Numa 12x36 as turmas se revezam: uma trabalha, a outra
+          folga, e no dia seguinte troca. Diga aqui em que dia o rodizio comeca e
+          qual turma trabalha nesse dia &mdash; o resto o sistema calcula sozinho,
+          de uma escala para a outra, sem repetir turma na emenda.
+          Deixe em branco se este setor nao reveza.</small>
+      </div>
+      <div class="campo"><label>Primeiro dia do rodizio</label>
+        <input type="date" id="st-rev-ini" value="${esc(String(st?.rev_inicio || '').slice(0, 10))}"></div>
+      <div class="campo"><label>Turma que trabalha nesse dia</label>
+        <input id="st-rev-grupo" list="lista-grupos-setor" value="${esc(st?.rev_grupo || '')}"
+               placeholder="ex.: Almoco">
+        <datalist id="lista-grupos-setor">
+          ${gruposDoSetor(id).map(g => `<option value="${esc(g)}">`).join('')}
+        </datalist></div>
     </div>
   `, `
     ${st ? `<button class="btn-mini btn-perigo" onclick="excluirSetor('${st.id}')">Excluir</button>` : '<span></span>'}
@@ -958,7 +1004,14 @@ async function salvarSetor(id) {
     ordem: Number(document.getElementById('st-ordem').value || 99),
     cor: document.getElementById('st-cor').value,
     ativo: document.getElementById('st-ativo').checked,
+    rev_inicio: document.getElementById('st-rev-ini')?.value || null,
+    rev_grupo: (document.getElementById('st-rev-grupo')?.value || '').trim() || null,
   };
+  if ((dados.rev_inicio && !dados.rev_grupo) || (!dados.rev_inicio && dados.rev_grupo)) {
+    toast('No rodizio da 12x36, preencha os dois campos: o primeiro dia e a turma '
+        + 'que trabalha nele. Ou deixe os dois em branco.', 'erro');
+    return;
+  }
   const r = id
     ? await sb.from('escala_setores').update(dados).eq('id', id).select().single()
     : await sb.from('escala_setores').insert(dados).select().single();
@@ -1089,9 +1142,13 @@ function abrirCargo(id) {
       </div>
       <div class="campo"><label>Escala</label>
         <select id="s-escala">
-          <option value="5x2" ${(c?.tipo_escala || '5x2') === '5x2' ? 'selected' : ''}>5x2</option>
-          <option value="4x3" ${c?.tipo_escala === '4x3' ? 'selected' : ''}>4x3</option>
+          <option value="5x2" ${(c?.tipo_escala || '5x2') === '5x2' ? 'selected' : ''}>5x2 &mdash; 5 dias, 2 folgas</option>
+          <option value="4x3" ${c?.tipo_escala === '4x3' ? 'selected' : ''}>4x3 &mdash; 4 dias, 3 folgas</option>
+          <option value="12x36" ${c?.tipo_escala === '12x36' ? 'selected' : ''}>12x36 &mdash; trabalha um dia, folga o seguinte</option>
         </select>
+        <small class="dica">Vale para todo mundo deste cargo, inclusive quem for
+          contratado depois. Na 12x36 o dia de cada um vem da turma dele (o campo
+          Grupo de dias) e do rodizio do setor.</small>
       </div>
       <div class="campo"><label>Quadro previsto</label>
         <input type="number" min="0" id="s-previsto" value="${c?.pessoas_previstas ?? ''}"></div>
@@ -1257,6 +1314,7 @@ function abrirTurno(id) {
         <select id="t-escala">
           <option value="5x2" ${(t?.tipo_escala || '5x2') === '5x2' ? 'selected' : ''}>5x2</option>
           <option value="4x3" ${t?.tipo_escala === '4x3' ? 'selected' : ''}>4x3</option>
+          <option value="12x36" ${t?.tipo_escala === '12x36' ? 'selected' : ''}>12x36</option>
         </select></div>
       </div>
       <div class="campo"><label>Cor na grade</label><input type="color" id="t-cor" value="${esc(t?.cor || '#0e6b68')}"></div>
