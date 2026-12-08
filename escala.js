@@ -367,7 +367,8 @@ function telaEquipe() {
   if (filtro.cargo) lista = lista.filter(f => f.cargo_id === filtro.cargo);
   if (filtro.texto) {
     const t = filtro.texto.toLowerCase();
-    lista = lista.filter(f => (f.nome || '').toLowerCase().includes(t) || (f.cargo || '').toLowerCase().includes(t));
+    lista = lista.filter(f => [f.nome, f.nome_completo, f.cargo, f.funcao]
+      .some(x => (x || '').toLowerCase().includes(t)));
   }
 
   // Colunas vazias para todo mundo so ocupam espaco: somem.
@@ -492,7 +493,10 @@ function linhaPessoa(f, opc = {}) {
   const fixo = f.turno_fixo ? ' <span class="tag t-off" title="turno fixo: o gerador nao muda">fixo</span>' : '';
   const lim = f.hora_limite ? ` <span class="tag t-off" title="nao pode sair depois das ${hhmm(f.hora_limite)}">ate ${hhmm(f.hora_limite)}</span>` : '';
   return `<tr class="clicavel" onclick="abrirPessoa('${f.id}')">
-    <td class="${comSetor ? '' : 'recuo'} nome">${falta}${esc(nomeExibido(f.nome))}${dia}${exp}${fixo}${lim}</td>
+    <td class="${comSetor ? '' : 'recuo'} nome">${falta}${esc(nomeExibido(f.nome_completo || f.nome))}${dia}${exp}${fixo}${lim}${
+      f.nome_completo && nomeExibido(f.nome_completo) !== nomeExibido(f.nome)
+        ? `<span class="sub2">na escala: ${esc(nomeExibido(f.nome))}${f.funcao ? ' &middot; ' + esc(f.funcao) : ''}</span>`
+        : (f.funcao ? `<span class="sub2">${esc(f.funcao)}</span>` : '')}</td>
     ${comSetor ? `<td>${esc(st?.nome || '—')}</td>` : ''}
     <td>${esc(c?.nome || f.cargo || '—')}</td>
     <td>${esc(f.tipo_escala)}${esc(turma)}</td>
@@ -527,11 +531,25 @@ function abrirPessoa(id) {
   const uniDela = f?.unidade_id || unidadeAtual;
   const turnosTrab = TURNOS.filter(t => t.unidade_id === unidadeAtual && t.trabalha);
 
-  modal(f ? esc(nomeExibido(f.nome)) : 'Nova pessoa', `
+  modal(f ? esc(nomeExibido(f.nome_completo || f.nome)) : 'Nova pessoa', `
     <div class="campos">
       <div class="campo largo">
-        <label>Nome completo</label>
-        <input id="p-nome" value="${esc(f?.nome || '')}" placeholder="como esta na carteira">
+        <label>Nome completo (folha)</label>
+        <input id="p-nome-completo" value="${esc(f?.nome_completo || '')}"
+               placeholder="como esta na carteira e na folha de colaboradores">
+      </div>
+      <div class="campo largo">
+        <label>Nome na escala</label>
+        <input id="p-nome" value="${esc(f?.nome || '')}" placeholder="nome curto">
+        <small class="dica">E este que aparece na grade, no mural e na impressao.
+          Deixe curto: nome completo nao cabe no quadradinho.</small>
+      </div>
+      <div class="campo largo">
+        <label>Funcao na folha</label>
+        <input id="p-funcao" value="${esc(f?.funcao || '')}"
+               placeholder="ex.: AUXILIAR DE COZINHA JUNIOR II">
+        <small class="dica">So registro do RH, com o nivel do plano de cargos.
+          Quem manda na escala e o cargo escolhido abaixo.</small>
       </div>
       <div class="campo">
         <label>Unidade</label>
@@ -740,6 +758,8 @@ async function salvarPessoa(id) {
   let _avisoTurno = null;
   const dados = {
     nome,
+    nome_completo: v('p-nome-completo') || null,
+    funcao: v('p-funcao') || null,
     unidade_id: v('p-unidade') || unidadeAtual,
     cargo_id: v('p-cargo') || null,
     tipo_contrato: contrato,
