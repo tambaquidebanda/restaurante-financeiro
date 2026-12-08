@@ -27,6 +27,9 @@ const Gerador = (function () {
 
   const CDN = 'https://cdn.jsdelivr.net/npm/highs@1.0.0/build/';
 
+  // quantos degraus de preco a troca de turno tem antes de estabilizar
+  const DEGRAUS_TROCA = 6;
+
   // Pesos do objetivo. A diaria e cara de proposito: o gerador so
   // aceita um buraco quando nao existe gente para tapar.
   const PESO = {
@@ -50,6 +53,12 @@ const Gerador = (function () {
     folgaFeriado: 8,  // folgou num feriado tendo outro dia na semana.
                       // Pequeno de proposito: so desempata, nao briga
                       // com folga seguida (12) nem com o grupo (25).
+    revezaTurno: 8,   // a 2a vez que a MESMA pessoa sai do turno dela no
+                      // periodo; a 3a custa o dobro, e assim por diante.
+                      // E o que faz o intermediario da sexta revezar
+                      // entre as auxiliares da noite em vez de cair
+                      // sempre na primeira da lista. Tira empate, nao
+                      // briga com diaria (1000) nem com o grupo (25).
     reveza: 40,       // trabalhou nos DOIS feriados do par, ou folgou
                       // nos dois. O combinado e revezar: quem trabalha
                       // no Natal folga no Ano Novo, e vice-versa.
@@ -517,15 +526,38 @@ const Gerador = (function () {
       if (!costume) return;
       const fora = a.turnos.filter(t => t.codigo !== costume);
       if (!fora.length) return;
+      const minhas = [];
       datas.forEach((iso, d) => {
         if (fixo(a.p.id, iso)) return;
         const nome = `tr${a.idx}_${d}`;
         bin.add(nome); obj.add(PESO.troca, nome);
+        minhas.push(nome);
         const L = Linha();
         fora.forEach(t => L.add(1, vx(a.idx, d, t.codigo)));
         L.add(-1, nome);
         por(L, '<= 0', 'troca');
       });
+
+      // ---- revezar: a conta cresce a cada troca da MESMA pessoa ----
+      // Com o peso plano o modelo era indiferente entre mandar sempre a
+      // mesma auxiliar para o intermediario da sexta e revezar entre as
+      // da noite - e no empate ele escolhe sempre a primeira da lista.
+      // Aqui a 1a troca dela no periodo nao custa nada alem do peso
+      // plano la de cima, a 2a custa um degrau, a 3a dois, e assim por
+      // diante. E o mesmo jeito com que ele ja espalha as folgas.
+      if (minhas.length < 2) return;
+      const L2 = Linha();
+      minhas.forEach(n => L2.add(1, n));
+      for (let k = 1; k <= DEGRAUS_TROCA; k++) {
+        const y = `tv${a.idx}_${k}`;
+        bin.add(y); obj.add(PESO.revezaTurno * (k - 1), y);
+        L2.add(-1, y);
+      }
+      // passou dos degraus, continua pagando o degrau mais caro
+      const ov = `tvx${a.idx}`;
+      cont.add(ov); obj.add(PESO.revezaTurno * DEGRAUS_TROCA, ov);
+      L2.add(-1, ov);
+      por(L2, '<= 0', 'reveza-turno#' + a.idx);
     });
 
     // =============================================================
@@ -913,6 +945,13 @@ const Gerador = (function () {
     });
     const ord = Object.keys(conta).sort((x, y) => conta[y] - conta[x]);
     if (ord.length) return ord[0];
+    // O turno padrao da ficha e o costume dela. Sem esta linha, liberar
+    // um segundo turno (a auxiliar da noite que tambem faz o
+    // intermediario) apagava o costume: a pessoa ficava sem turno de
+    // referencia e o gerador podia troca-la de horario de graca.
+    if (a.p.turno_padrao && a.turnos.some(t => t.codigo === a.p.turno_padrao)) {
+      return a.p.turno_padrao;
+    }
     return a.turnos.length === 1 ? a.turnos[0].codigo : null;
   }
 
