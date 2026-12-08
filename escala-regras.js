@@ -248,6 +248,22 @@ const Regras = (function () {
     // quem esta em setor que reveza dia sim, dia nao (ver revezamentoDe)
     const revezamentoDaPessoa = revezamentoPorPessoa(ctx.setores, ctx.cargos);
 
+    // as turmas (grupo_dias) que existem de verdade no setor da pessoa
+    const turmasCache = {};
+    function turmasDoSetor(ctx, p) {
+      const c = (ctx.cargos || []).filter(x => x.id === p.cargo_id)[0];
+      const sid = c && c.setor_id;
+      if (turmasCache[sid]) return turmasCache[sid];
+      const meus = new Set((ctx.cargos || [])
+        .filter(x => x.setor_id === sid).map(x => x.id));
+      const out = new Set();
+      (ctx.pessoas || []).forEach(f => {
+        const g = String(f.grupo_dias || '').trim();
+        if (g && meus.has(f.cargo_id)) out.add(g);
+      });
+      return (turmasCache[sid] = out);
+    }
+
     const problemas = [];
     const avisar = (regra, nivel, p, data, texto) => problemas.push({
       regra, nivel, pessoa_id: p ? p.id : null, pessoa: p ? p.nome : null, data, texto,
@@ -267,6 +283,17 @@ const Regras = (function () {
       // que dias ela entra, e ela sairia sem escala nenhuma. De quem
       // esta fora o periodo inteiro (ferias, afastamento) nao se cobra:
       // ela nao tem dia nenhum nesta escala.
+      // a turma que comeca o rodizio tem de ser uma turma que existe de
+      // verdade: "Almoco" escrito diferente do que esta nas fichas
+      // inverteria o rodizio inteiro sem avisar ninguem
+      if (reveza && !turmasDoSetor(ctx, p).has(reveza.grupo)) {
+        avisar(2, 'erro', p, ctx.inicio,
+          `o setor dela comeca o rodizio na turma "${reveza.grupo}", que nao existe `
+          + `em ninguem deste setor. As turmas aqui sao: `
+          + `${[...turmasDoSetor(ctx, p)].join(', ') || '(nenhuma)'}. `
+          + `Abra Setores, edite o setor e escolha uma da lista.`);
+      }
+
       if (EH_12X36(p, cargoPorId[p.cargo_id]) && !reveza
           && !foraDoPeriodoTodo(p, ctx.inicio, ctx.fim)) {
         avisar(2, 'erro', p, ctx.inicio, !String(p.grupo_dias || '').trim()
