@@ -204,9 +204,38 @@ const Gerador = (function () {
     // mais no que o solver ramificar, de graca.
     const bin = new Set(), ger = new Set(), cont = new Set(), restr = [], estrut = [];
     const obj = Linha();
+    // regras que ja chegam estouradas em dias que o gerador nao pode mexer
+    const travadas = [];
+
     const por = (L, fim, marca) => {
       const corpo = L.corpo();
-      if (!corpo.length) return;                       // restricao sem variavel: ignora
+      if (!corpo.length) {
+        // Restricao sem nenhuma variavel: os dias dela ja estao todos
+        // decididos - semana anterior importada, ferias, ou marcacao a
+        // mao que o usuario pediu para poupar. Nao ha o que restringir.
+        //
+        // Se ela ja esta estourada, o gerador nao tem como consertar, e
+        // antes isso passava calado: o validador acusava depois e
+        // parecia erro da geracao. Guarda para avisar - como informacao,
+        // NAO como pedido para desfazer: esticar alguem de proposito, e
+        // falar com a pessoa, e decisao de quem monta a escala.
+        const m0 = fim.match(/^(<=|>=|=)\s*(-?[\d.]+)$/);
+        if (m0) {
+          const rhs = Number(m0[2]);
+          const ok = m0[1] === '<=' ? 0 <= rhs : m0[1] === '>=' ? 0 >= rhs : rhs === 0;
+          const chave = String(marca || '');
+          if (!ok && chave && !travadas.some(t => t.marca === chave)) {
+            const idx = chave.split('#')[1];
+            travadas.push({
+              marca: chave,
+              familia: chave.split('#')[0],
+              pessoa: (idx !== undefined && ativos[Number(idx)])
+                ? ativos[Number(idx)].p.nome : null,
+            });
+          }
+        }
+        return;
+      }
       restr.push(corpo.join('\n   ') + ' ' + fim);
       // a mesma restricao em forma de dados, para os testes conferirem
       // equacao por equacao contra o validador
@@ -354,25 +383,11 @@ const Gerador = (function () {
     // =============================================================
     // regra 4: no maximo 6 dias seguidos (pega a virada de mes)
     // =============================================================
-    const travadas = [];      // janelas que ja estouram e estao todas travadas
     ativos.forEach(a => {
       for (let d = -6; d + 6 < datas.length; d++) {
         const L = Linha(); let c = 0;
         for (let j = 0; j < 7; j++) c += poe(L, 1, trab(a, d + j));
-        if (!L.vazia()) { por(L, '<= ' + (R.MAX_SEGUIDOS - c), 'seguidos#' + a.idx); continue; }
-        // Janela sem nenhuma variavel: os sete dias estao decididos - semana
-        // anterior importada, ferias, ou marcacao a mao. Se ela ja estoura, o
-        // gerador nao tem o que fazer, e antes isso passava calado: o
-        // validador acusava depois e parecia que o gerador tinha errado.
-        // Agora sai avisado - como informacao, NAO como pedido para desfazer:
-        // esticar alguem de proposito, e falar com a pessoa, e decisao de
-        // quem monta a escala.
-        if (c > R.MAX_SEGUIDOS && !travadas.some(t => t.pessoa === a.p.nome)) {
-          travadas.push({
-            pessoa: a.p.nome, dias: c,
-            inicio: R.maisDias(datas[0], d), fim: R.maisDias(datas[0], d + 6),
-          });
-        }
+        por(L, '<= ' + (R.MAX_SEGUIDOS - c), 'seguidos#' + a.idx);
       }
     });
 

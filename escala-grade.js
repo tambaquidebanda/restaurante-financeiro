@@ -1366,14 +1366,11 @@ async function rodarGerador() {
       Conferi com o validador: <strong>${erros.length} erro(s)</strong>,
       ${diag.problemas.length - erros.length} aviso(s) e
       <strong>${totDiarias} diaria(s)</strong> no periodo.
-      ${GERANDO.travadas.length ? `<br><br><strong>${GERANDO.travadas.length} pessoa(s)
-        passam de ${Regras.MAX_SEGUIDOS || 6} dias seguidos em dias que o gerador nao mexeu</strong>
-        &mdash; os sete dias ja estavam decididos pela semana anterior, por ferias ou por
-        marcacao a mao. Nao e resultado desta geracao; esta aqui so para voce saber quem e.<br>
-        ${GERANDO.travadas.slice(0, 6).map(t =>
-          `&bull; ${esc(nomeExibido(t.pessoa))}: ${t.dias} dias, de ${dataBR(t.inicio)}
-             a ${dataBR(t.fim)}`).join('<br>')}
-        ${GERANDO.travadas.length > 6 ? `<br>&bull; e mais ${GERANDO.travadas.length - 6}.` : ''}` : ''}
+      ${GERANDO.travadas.length ? `<br><br><strong>Em dias que o gerador nao mexeu</strong>
+        &mdash; ja decididos pela semana anterior, por ferias ou por marcacao a mao &mdash;
+        estas regras ja chegaram estouradas. <strong>Nao e resultado desta geracao</strong>;
+        esta aqui so para voce saber quais sao.<br>
+        ${listarTravadas(GERANDO.travadas)}` : ''}
       ${erros.length ? `<br><br>${erros.slice(0, 6).map(p =>
         `&bull; ${esc(p.pessoa || '')}: ${esc(p.texto)}`).join('<br>')}
         ${erros.length > 6 ? `<br>&bull; e mais ${erros.length - 6}.` : ''}` : ''}
@@ -1486,6 +1483,21 @@ function explicaFamilia(achado, modelo) {
 // O bloco so fechou porque alguma regra cedeu: diz qual, quantas vezes
 // e com quem. Isso NAO e um erro do cadastro - e a conta nao fechando, e
 // o gerador escolhendo o menor estrago em vez de devolver nada.
+// Regras que ja chegaram estouradas em dias decididos de antemao.
+// Agrupa por regra e diz de quem. So informa - a decisao de esticar
+// alguem, ou de travar uma semana a mao, e de quem monta a escala.
+function listarTravadas(lista) {
+  const por = {};
+  lista.forEach(t => {
+    (por[t.familia] = por[t.familia] || []).push(t.pessoa);
+  });
+  return Object.keys(por).map(fam => {
+    const f = FAMILIA_TRAVA[fam] || ['a regra "' + fam + '"'];
+    const quem = por[fam].filter(Boolean).map(n => esc(nomeExibido(n)));
+    return '&bull; ' + esc(f[0]) + (quem.length ? ': ' + quem.join(', ') : '');
+  }).join('<br>');
+}
+
 function explicaCedeu(fora) {
   const partes = Object.keys(fora).map(fam => {
     const f = FAMILIA_TRAVA[fam] || ['a regra "' + fam + '"'];
