@@ -1248,6 +1248,16 @@ async function rodarGerador() {
       if (!achou) {
         linha.estado = 'nao fechou';
         linha.erro = motivoSemSolucao(sol.Status, modelo);
+        // nenhuma regra e impossivel sozinha: em vez de chutar, procura
+        // de verdade qual familia de regras esta travando (ver
+        // Gerador.porQueNaoFecha). Leva decimos de segundo por bloco.
+        if (/infeasible/i.test(sol.Status || '') && !linhaImpossivel(modelo)) {
+          linha.erro = 'nao fechou. Procurando a causa...';
+          pintarAndamento();
+          const achado = await Gerador.porQueNaoFecha(modelo, 5);
+          if (!GERANDO || GERANDO.parando) return;
+          if (achado) linha.erro = explicaFamilia(achado, modelo);
+        }
       } else {
         const r = Gerador.lerSolucao(sol, modelo);
         Object.assign(GERANDO.dias, r.dias);
@@ -1344,6 +1354,54 @@ function explicaMarca(marca, modelo) {
   return mapa[tag] || ('a regra "' + marca + '" nao tem solucao');
 }
 
+
+// Traduz o resultado de Gerador.porQueNaoFecha para portugues de gente.
+// Cada entrada e [o que e, por que nao cabe].
+const FAMILIA_TRAVA = {
+  'semana': ['a conta de dias da semana',
+    'nao cabem os dias de trabalho e de folga da escala dessas pessoas nos dias que sobraram'],
+  'semana-parcial': ['a semana cortada pela janela',
+    'a primeira ou a ultima semana da escala tem poucos dias e nao cabe o ritmo dessas pessoas'],
+  'folga5x2': ['as duas folgas coladas da 5x2',
+    'nao sobra nenhum par de dias juntos para a folga dessas pessoas'],
+  'folga4x3': ['as tres folgas coladas da 4x3',
+    'nao sobra nenhum trio de dias juntos para a folga dessas pessoas'],
+  'folga-permitida': ['o campo "Pode folgar em"',
+    'a folga so pode cair nos dias marcados no cadastro, e esses dias nao estao livres'],
+  'domingo-teto': ['o teto de domingos de folga',
+    'essas pessoas ja chegaram no limite de domingos folgados do mes'],
+  'domingo-justo': ['a divisao dos domingos',
+    'nao da para repartir os domingos de folga entre quem precisa'],
+  'cobertura-manual': ['uma cobertura do "Quem cobre quem"',
+    'o turno pedido nao e aceito pelo posto coberto, ou o dia ja esta travado na grade'],
+  'z-so-na-folga': ['o "so na folga" de quem cobre',
+    'quem pode cobrir o posto so poderia fazer isso na propria folga, e folga nao sobra'],
+  'turno-fixo': ['o turno fixo',
+    'o turno fixo dessas pessoas nao e aceito por nenhum posto do cargo delas'],
+  'descanso11': ['as 11 horas entre um turno e o seguinte',
+    'a sequencia de turnos nao deixa 11 horas de descanso'],
+  'descanso35': ['as 35 horas de descanso na semana',
+    'nao sobra folga colada o bastante para as 35 horas'],
+  'seguidos': ['o limite de dias seguidos de trabalho',
+    'essas pessoas teriam que emendar mais dias do que a regra deixa'],
+  'cobertura': ['a exigencia minima de um posto',
+    'o posto pede mais gente do que existe e nao da nem para abrir diaria'],
+};
+
+function explicaFamilia(achado, modelo) {
+  const nomes = (achado.idx || [])
+    .map(i => ((modelo.ativos || [])[i] || {}).p).filter(Boolean)
+    .map(p => nomeExibido(p.nome));
+  const quem = !nomes.length ? ''
+    : nomes.length > 3 ? nomes.slice(0, 3).join(', ') + ' e mais ' + (nomes.length - 3)
+    : nomes.join(', ');
+  const f = FAMILIA_TRAVA[achado.familia]
+    || ['a regra "' + achado.familia + '"', 'nao tem solucao junto com o resto'];
+  return `nao fecha: ${f[0]} - ${f[1]}.`
+    + (quem ? ` Quem aperta: ${quem}.` : '')
+    + ' Afrouxando so isso a escala fecha; o resto das regras esta ok.';
+}
+
 function motivoSemSolucao(status, modelo) {
   if (!/infeasible/i.test(status || '')) {
     return 'o resolvedor parou: ' + (status || 'sem resposta');
@@ -1351,17 +1409,26 @@ function motivoSemSolucao(status, modelo) {
   const r = linhaImpossivel(modelo);
   if (r) return 'nao fecha: ' + explicaMarca(r.marca, modelo);
 
-  // Nenhuma regra e impossivel sozinha: e a combinacao delas. Em vez de
-  // chutar um culpado, lista o que esta apertando este bloco.
-  const presos = (modelo.ativos || []).filter(a => a.p && (a.p.turno_fixo
-    || (a.p.dias_folga_permitidos || []).length
-    || (a.p.turnos_permitidos || []).length));
-  const nomes = presos.slice(0, 4).map(a => a.p.nome).join(', ');
-  return 'nao fecha: nenhuma regra e impossivel sozinha, e a combinacao delas.'
-       + ' O que mais aperta sao turno fixo, lista de turnos e dias de folga'
-       + (nomes ? ' - confira ' + nomes + (presos.length > 4
-            ? ' e mais ' + (presos.length - 4) : '') : '')
-       + ', e as coberturas lancadas a mao.';
+  // Nenhuma regra e impossivel sozinha. Quem chama isto ja tentou achar
+  // a familia culpada com Gerador.porQueNaoFecha; se chegou aqui, nem
+  // tirar uma familia inteira resolveu. Entao NAO inventamos culpado:
+  // citamos so os campos que alguem deste bloco realmente preencheu.
+  const campo = (f, teste) => {
+    const q = (modelo.ativos || []).filter(a => a.p && teste(a.p)).map(a => nomeExibido(a.p.nome));
+    return q.length ? `${f} (${q.slice(0, 3).join(', ')}${q.length > 3 ? ' e mais ' + (q.length - 3) : ''})` : null;
+  };
+  const pistas = [
+    campo('turno fixo', p => p.turno_fixo),
+    campo('dias de folga limitados', p => (p.dias_folga_permitidos || []).length),
+    campo('lista de turnos', p => (p.turnos_permitidos || []).length),
+    campo('hora limite', p => p.hora_limite),
+  ].filter(Boolean);
+  return 'nao fecha, e nao consegui apontar uma regra unica: e a combinacao delas.'
+       + (pistas.length
+            ? ' Neste bloco os campos que apertam o cadastro sao ' + pistas.join('; ') + '.'
+            : ' Neste bloco ninguem tem turno fixo, dias de folga limitados nem hora limite,'
+              + ' entao o aperto vem das exigencias de cobertura e do tamanho da equipe.')
+       + ' Veja tambem as coberturas lancadas em "Quem cobre quem".';
 }
 
 async function gravarGerado() {

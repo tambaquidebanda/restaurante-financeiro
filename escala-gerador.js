@@ -1058,5 +1058,81 @@ onmessage = function (ev) {
     });
   }
 
-  return { montar, lerSolucao, resolver, fecharWorker, PESO };
+
+  // =================================================================
+  // POR QUE NAO FECHOU
+  //
+  // Quando o solver devolve "infeasible", a tela antes chutava: listava
+  // quem tinha turno fixo, lista de turnos ou dias de folga e mandava o
+  // usuario conferir. Citava campos que muitas vezes ninguem tinha
+  // preenchido, e por isso cada geracao parecia acusar uma coisa nova.
+  //
+  // Agora a gente procura de verdade: remonta o LP sem UMA familia de
+  // regras por vez e resolve de novo. A familia cuja ausencia torna o
+  // modelo viavel e a que esta travando. Achada a familia, repete o
+  // teste pessoa por pessoa dentro dela, para dizer de quem e o aperto.
+  //
+  // So roda no caminho de erro, e cada bloco leva decimos de segundo.
+  // =================================================================
+
+  // o mesmo modelo, em texto LP, podendo deixar familias de fora.
+  // So interessa se FECHA, entao o objetivo vai zerado.
+  function lpSem(m, foraFam, foraLinha) {
+    const fam = new Set(foraFam || []);
+    const linha = foraLinha || (() => false);
+    const L = ['Minimize', ' obj: 0 zzz', 'Subject To'];
+    (m.estrut || []).forEach((r, i) => {
+      if (fam.has(String(r.marca || '').split('#')[0])) return;
+      if (linha(r)) return;
+      const t = r.termos.map(([c, n]) => (c < 0 ? '- ' : '+ ') + Math.abs(c) + ' ' + n).join(' ');
+      L.push(` c${i}: ${t} ${r.sinal} ${r.rhs}`);
+    });
+    L.push('Bounds', ' zzz = 0');
+    (m.topo.ger || []).forEach(g => L.push(' 0 <= ' + g + ' <= 99'));
+    (m.topo.cont || []).forEach(c => L.push(' 0 <= ' + c + ' <= 99'));
+    if ((m.topo.bin || []).length) { L.push('Binary'); (m.topo.bin).forEach(b => L.push(' ' + b)); }
+    if ((m.topo.ger || []).length) { L.push('General'); (m.topo.ger).forEach(g => L.push(' ' + g)); }
+    L.push('End');
+    return L.join('\n');
+  }
+
+  const fecha = (st) => !/infeasible/i.test(st || '');
+
+  // familias que vale testar primeiro: as que costumam travar de verdade
+  const ORDEM = ['semana', 'folga5x2', 'folga-permitida', 'domingo-teto', 'domingo-justo',
+                 'cobertura-manual', 'z-so-na-folga', 'turno-fixo', 'descanso35',
+                 'descanso11', 'seguidos', 'par', 'semana-parcial'];
+
+  // Devolve { familia, idx[] } ou null se nem tirando uma familia inteira fecha.
+  async function porQueNaoFecha(m, segundos) {
+    const t = Math.max(3, Math.min(10, segundos || 5));
+    const todas = [...new Set((m.estrut || []).map(r => String(r.marca || '').split('#')[0]))]
+      .filter(f => f);
+    const fams = ORDEM.filter(f => todas.indexOf(f) >= 0)
+      .concat(todas.filter(f => ORDEM.indexOf(f) < 0));
+
+    for (const f of fams) {
+      let r;
+      try { r = await resolver(lpSem(m, [f]), t); } catch (e) { return null; }
+      if (!fecha(r.Status)) continue;
+
+      // achou a familia: de quem sao as linhas que apertam?
+      const idxs = [...new Set((m.estrut || [])
+        .filter(x => String(x.marca || '').split('#')[0] === f)
+        .map(x => String(x.marca || '').split('#')[1])
+        .filter(x => x !== undefined))];
+      const presos = [];
+      for (const id of idxs) {
+        let r2;
+        try {
+          r2 = await resolver(lpSem(m, [], x => String(x.marca || '') === f + '#' + id), t);
+        } catch (e) { break; }
+        if (fecha(r2.Status)) presos.push(Number(id));
+      }
+      return { familia: f, idx: presos };
+    }
+    return null;
+  }
+
+  return { montar, lerSolucao, resolver, fecharWorker, porQueNaoFecha, PESO };
 })();
