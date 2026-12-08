@@ -354,11 +354,23 @@ const Gerador = (function () {
     // =============================================================
     // regra 4: no maximo 6 dias seguidos (pega a virada de mes)
     // =============================================================
+    const travadas = [];      // janelas que ja estouram e estao todas travadas
     ativos.forEach(a => {
       for (let d = -6; d + 6 < datas.length; d++) {
         const L = Linha(); let c = 0;
         for (let j = 0; j < 7; j++) c += poe(L, 1, trab(a, d + j));
-        if (!L.vazia()) por(L, '<= ' + (R.MAX_SEGUIDOS - c), 'seguidos#' + a.idx);
+        if (!L.vazia()) { por(L, '<= ' + (R.MAX_SEGUIDOS - c), 'seguidos#' + a.idx); continue; }
+        // Janela sem nenhuma variavel: os sete dias estao decididos - semana
+        // anterior importada, ferias, ou marcacao a mao que o usuario pediu
+        // para poupar. Se ela ja estoura, o gerador nao tem o que fazer, e
+        // antes isso passava calado: o validador acusava depois e parecia
+        // que o gerador tinha errado. Agora sai avisado.
+        if (c > R.MAX_SEGUIDOS && !travadas.some(t => t.pessoa === a.p.nome)) {
+          travadas.push({
+            pessoa: a.p.nome, dias: c,
+            inicio: R.maisDias(datas[0], d), fim: R.maisDias(datas[0], d + 6),
+          });
+        }
       }
     });
 
@@ -949,7 +961,7 @@ const Gerador = (function () {
     return {
       setor_id: setorIds.length === 1 ? setorIds[0] : setorIds,
       lp: lp.join('\n'),
-      ativos, parados, datas, diarias, fixo, estrut,
+      ativos, parados, datas, diarias, fixo, estrut, travadas,
       // limites de cada variavel, para o diagnostico conferir se alguma
       // restricao e impossivel sozinha em vez de chutar a causa
       topo: { bin: [...bin], ger: [...ger], cont: [...cont] },

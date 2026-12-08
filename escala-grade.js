@@ -1209,7 +1209,7 @@ async function rodarGerador() {
 
   const ctx = contextoGerador(manuais, marcados, de, poupa);
   const setores = agruparSetores(setoresDaUnidade().filter(st => marcados.has(st.id)), ctx);
-  GERANDO = { setores: [], dias: {}, parando: false, ctx };
+  GERANDO = { setores: [], dias: {}, travadas: [], parando: false, ctx };
 
   const pintarAndamento = () => {
     if (!GERANDO || !alvo) return;
@@ -1241,6 +1241,7 @@ async function rodarGerador() {
     }
     if (!modelo.ativos.length) continue;          // setor sem ninguem: nada a fazer
 
+    (modelo.travadas || []).forEach(t => GERANDO.travadas.push(t));
     const linha = { nome: st.nome, pessoas: modelo.ativos.length, estado: 'rodando' };
     GERANDO.setores.push(linha);
     pintarAndamento();
@@ -1365,6 +1366,15 @@ async function rodarGerador() {
       Conferi com o validador: <strong>${erros.length} erro(s)</strong>,
       ${diag.problemas.length - erros.length} aviso(s) e
       <strong>${totDiarias} diaria(s)</strong> no periodo.
+      ${GERANDO.travadas.length ? `<br><br><strong>${GERANDO.travadas.length} pessoa(s)
+        ja chegam com mais de ${Regras.MAX_SEGUIDOS || 6} dias seguidos e o gerador nao pode
+        consertar</strong>, porque os sete dias estao decididos: semana anterior importada,
+        ferias ou marcacao a mao que voce pediu para poupar. Para o gerador arrumar, tire a
+        marca a mao desses dias e gere de novo.<br>
+        ${GERANDO.travadas.slice(0, 6).map(t =>
+          `&bull; ${esc(nomeExibido(t.pessoa))}: ${t.dias} dias, de ${dataBR(t.inicio)}
+             a ${dataBR(t.fim)}`).join('<br>')}
+        ${GERANDO.travadas.length > 6 ? `<br>&bull; e mais ${GERANDO.travadas.length - 6}.` : ''}` : ''}
       ${erros.length ? `<br><br>${erros.slice(0, 6).map(p =>
         `&bull; ${esc(p.pessoa || '')}: ${esc(p.texto)}`).join('<br>')}
         ${erros.length > 6 ? `<br>&bull; e mais ${erros.length - 6}.` : ''}` : ''}
