@@ -361,10 +361,12 @@ const Gerador = (function () {
         for (let j = 0; j < 7; j++) c += poe(L, 1, trab(a, d + j));
         if (!L.vazia()) { por(L, '<= ' + (R.MAX_SEGUIDOS - c), 'seguidos#' + a.idx); continue; }
         // Janela sem nenhuma variavel: os sete dias estao decididos - semana
-        // anterior importada, ferias, ou marcacao a mao que o usuario pediu
-        // para poupar. Se ela ja estoura, o gerador nao tem o que fazer, e
-        // antes isso passava calado: o validador acusava depois e parecia
-        // que o gerador tinha errado. Agora sai avisado.
+        // anterior importada, ferias, ou marcacao a mao. Se ela ja estoura, o
+        // gerador nao tem o que fazer, e antes isso passava calado: o
+        // validador acusava depois e parecia que o gerador tinha errado.
+        // Agora sai avisado - como informacao, NAO como pedido para desfazer:
+        // esticar alguem de proposito, e falar com a pessoa, e decisao de
+        // quem monta a escala.
         if (c > R.MAX_SEGUIDOS && !travadas.some(t => t.pessoa === a.p.nome)) {
           travadas.push({
             pessoa: a.p.nome, dias: c,

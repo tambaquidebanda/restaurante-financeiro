@@ -1367,10 +1367,9 @@ async function rodarGerador() {
       ${diag.problemas.length - erros.length} aviso(s) e
       <strong>${totDiarias} diaria(s)</strong> no periodo.
       ${GERANDO.travadas.length ? `<br><br><strong>${GERANDO.travadas.length} pessoa(s)
-        ja chegam com mais de ${Regras.MAX_SEGUIDOS || 6} dias seguidos e o gerador nao pode
-        consertar</strong>, porque os sete dias estao decididos: semana anterior importada,
-        ferias ou marcacao a mao que voce pediu para poupar. Para o gerador arrumar, tire a
-        marca a mao desses dias e gere de novo.<br>
+        passam de ${Regras.MAX_SEGUIDOS || 6} dias seguidos em dias que o gerador nao mexeu</strong>
+        &mdash; os sete dias ja estavam decididos pela semana anterior, por ferias ou por
+        marcacao a mao. Nao e resultado desta geracao; esta aqui so para voce saber quem e.<br>
         ${GERANDO.travadas.slice(0, 6).map(t =>
           `&bull; ${esc(nomeExibido(t.pessoa))}: ${t.dias} dias, de ${dataBR(t.inicio)}
              a ${dataBR(t.fim)}`).join('<br>')}
