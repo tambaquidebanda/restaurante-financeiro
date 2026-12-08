@@ -1096,6 +1096,80 @@ onmessage = function (ev) {
     return L.join('\n');
   }
 
+  // ---------------------------------------------------------------
+  // Valvula de escape: o MESMO modelo, mas com as regras que podem
+  // ceder trocadas por "pode ceder, e paga caro". Serve para um bloco
+  // nunca mais voltar vazio. Em vez de "nao fechou" sai uma escala de
+  // verdade, com o aviso de qual regra teve de ceder e com quem.
+  //
+  // Os pesos ficam todos ACIMA do custo de uma diaria (1000) e da
+  // segunda diaria do mesmo posto (10000): o resolvedor so cede
+  // quando nao existe nenhum outro caminho. O que nao esta nesta
+  // lista nao cede nunca - sao as contas que definem o modelo (w,
+  // par, z, cobertura do "Quem cobre quem") e a cobertura minima, que
+  // ja e solta por natureza, virando diaria.
+  // ---------------------------------------------------------------
+  const CEDE = {
+    'semana': 40000, 'semana-parcial': 40000,
+    'seguidos': 20000, 'descanso11': 20000, 'descanso35': 20000,
+    'domingo-teto': 15000, 'folga-permitida': 15000, 'turno-fixo': 15000,
+  };
+
+  function lpFrouxo(m, pesos) {
+    const P = pesos || CEDE;
+    const corte = m.lp.indexOf('\nSubject To');
+    const objetivo = m.lp.slice(m.lp.indexOf('\n') + 1, corte);
+    const corpo = [], extras = [], folgas = [];
+    (m.estrut || []).forEach((r, i) => {
+      const marca = String(r.marca || '');
+      const fam = marca.split('#')[0];
+      const t = r.termos.map(([c, n]) => (c < 0 ? '- ' : '+ ') + Math.abs(c) + ' ' + n).join(' ');
+      if (!(fam in P)) { corpo.push(` c${i}: ${t} ${r.sinal} ${r.rhs}`); return; }
+      const v = 'cede' + i;
+      folgas.push({ nome: v, marca, familia: fam });
+      extras.push(' + ' + P[fam] + ' ' + v);
+      if (r.sinal === '=') {
+        corpo.push(` c${i}a: ${t} + 1 ${v} >= ${r.rhs}`);
+        corpo.push(` c${i}b: ${t} - 1 ${v} <= ${r.rhs}`);
+      } else if (r.sinal === '>=') {
+        corpo.push(` c${i}: ${t} + 1 ${v} >= ${r.rhs}`);
+      } else {
+        corpo.push(` c${i}: ${t} - 1 ${v} <= ${r.rhs}`);
+      }
+    });
+    const L = ['Minimize', objetivo + extras.join('')];
+    L.push('Subject To');
+    corpo.forEach(x => L.push(x));
+    L.push('Bounds');
+    if (/obj:\s*0 zzz/.test(objetivo)) L.push(' zzz = 0');
+    (m.topo.ger || []).forEach(g => L.push(' 0 <= ' + g + ' <= 99'));
+    (m.topo.cont || []).forEach(c => L.push(' 0 <= ' + c + ' <= 99'));
+    folgas.forEach(f => L.push(' 0 <= ' + f.nome + ' <= 99'));
+    if ((m.topo.bin || []).length) { L.push('Binary'); m.topo.bin.forEach(b => L.push(' ' + b)); }
+    const gerais = (m.topo.ger || []).concat(folgas.map(f => f.nome));
+    if (gerais.length) { L.push('General'); gerais.forEach(g => L.push(' ' + g)); }
+    L.push('End');
+    return { lp: L.join('\n'), folgas };
+  }
+
+  // quem cedeu, e quantas vezes: { familia: { vezes, pessoas: {nome: n} } }
+  function quemCedeu(frouxo, sol, m) {
+    const nomes = {};
+    (m.ativos || []).forEach(a => { nomes[a.idx] = a.nome; });
+    const fora = {};
+    (frouxo.folgas || []).forEach(f => {
+      const v = Math.round(((sol.Columns || {})[f.nome] || {}).Primal || 0);
+      if (v <= 0) return;
+      const id = f.marca.split('#')[1];
+      const quem = (id !== undefined && nomes[Number(id)]) || null;
+      const e = fora[f.familia] = fora[f.familia] || { vezes: 0, pessoas: {} };
+      e.vezes += v;
+      if (quem) e.pessoas[quem] = (e.pessoas[quem] || 0) + v;
+    });
+    return fora;
+  }
+
+
   const fecha = (st) => !/infeasible/i.test(st || '');
 
   // familias que vale testar primeiro: as que costumam travar de verdade
@@ -1134,5 +1208,6 @@ onmessage = function (ev) {
     return null;
   }
 
-  return { montar, lerSolucao, resolver, fecharWorker, porQueNaoFecha, PESO };
+  return { montar, lerSolucao, resolver, fecharWorker, porQueNaoFecha,
+           lpFrouxo, quemCedeu, CEDE, PESO };
 })();

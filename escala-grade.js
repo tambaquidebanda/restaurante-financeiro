@@ -1070,6 +1070,7 @@ function abrirGerador() {
           <option value="10">10 segundos (rapido)</option>
           <option value="30" selected>30 segundos</option>
           <option value="90">90 segundos (melhor resultado)</option>
+          <option value="180">3 minutos (bloco grande)</option>
         </select>
         <div class="sub">Se o tempo acabar, fico com a melhor escala que achei ate ali.</div>
       </div>
@@ -1218,7 +1219,10 @@ async function rodarGerador() {
           <td>${esc(x.nome)}</td>
           <td class="num">${x.pessoas}</td>
           <td>${x.erro ? `<span style="color:var(--erro)">${esc(x.erro)}</span>`
-               : x.estado === 'rodando' ? 'pensando...' : esc(x.estado)}</td>
+               : x.estado === 'rodando' ? 'pensando...'
+               : x.aviso ? `${esc(x.estado)}<br>
+                   <span style="color:var(--av-txt)">${esc(x.aviso)}</span>`
+               : esc(x.estado)}</td>
           <td class="num">${x.diarias == null ? '' : x.diarias}</td>
           <td class="num">${x.ms == null ? '' : (x.ms / 1000).toFixed(1) + 's'}</td>
         </tr>`).join('')}</tbody></table></div>`;
@@ -1257,6 +1261,30 @@ async function rodarGerador() {
           const achado = await Gerador.porQueNaoFecha(modelo, 5);
           if (!GERANDO || GERANDO.parando) return;
           if (achado) linha.erro = explicaFamilia(achado, modelo);
+        }
+        // Valvula de escape: roda o MESMO modelo deixando as regras que
+        // podem ceder cederem, e caro (ver Gerador.lpFrouxo). Uma escala
+        // com um aviso honesto de quem passou do limite vale mais que um
+        // bloco vazio - e e o que o encarregado faz na mao quando aperta.
+        if (/infeasible/i.test(sol.Status || '')) {
+          const antes = linha.erro;
+          linha.erro = (antes || '') + ' Tentando de novo, cedendo o minimo...';
+          pintarAndamento();
+          const fr = Gerador.lpFrouxo(modelo);
+          const s2 = await Gerador.resolver(fr.lp, segundos);
+          if (!GERANDO || GERANDO.parando) return;
+          const deu = /optimal|feasible|time limit/i.test(s2.Status || '')
+                   && Object.keys(s2.Columns).length;
+          if (deu) {
+            const r2 = Gerador.lerSolucao(s2, modelo);
+            Object.assign(GERANDO.dias, r2.dias);
+            linha.estado = 'pronto, cedendo em regra';
+            linha.diarias = r2.faltas.reduce((a, x) => a + x.faltam, 0);
+            linha.erro = null;
+            linha.aviso = explicaCedeu(Gerador.quemCedeu(fr, s2, modelo));
+          } else {
+            linha.erro = antes;
+          }
         }
       } else {
         const r = Gerador.lerSolucao(sol, modelo);
@@ -1400,6 +1428,23 @@ function explicaFamilia(achado, modelo) {
   return `nao fecha: ${f[0]} - ${f[1]}.`
     + (quem ? ` Quem aperta: ${quem}.` : '')
     + ' Afrouxando so isso a escala fecha; o resto das regras esta ok.';
+}
+
+// O bloco so fechou porque alguma regra cedeu: diz qual, quantas vezes
+// e com quem. Isso NAO e um erro do cadastro - e a conta nao fechando, e
+// o gerador escolhendo o menor estrago em vez de devolver nada.
+function explicaCedeu(fora) {
+  const partes = Object.keys(fora).map(fam => {
+    const f = FAMILIA_TRAVA[fam] || ['a regra "' + fam + '"'];
+    const e = fora[fam];
+    const quem = Object.keys(e.pessoas).sort((a, b) => e.pessoas[b] - e.pessoas[a]);
+    return f[0] + ' (' + e.vezes + 'x'
+      + (quem.length ? ': ' + quem.slice(0, 3).join(', ')
+          + (quem.length > 3 ? ' e mais ' + (quem.length - 3) : '') : '') + ')';
+  });
+  if (!partes.length) return 'fechou sem precisar ceder em nada.';
+  return 'Fechou cedendo em: ' + partes.join('; ')
+       + '. Confira essas pessoas na grade antes de aplicar.';
 }
 
 function motivoSemSolucao(status, modelo) {
