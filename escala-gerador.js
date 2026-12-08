@@ -1115,18 +1115,25 @@ onmessage = function (ev) {
     'domingo-teto': 15000, 'folga-permitida': 15000, 'turno-fixo': 15000,
   };
 
-  function lpFrouxo(m, pesos) {
+  // `tirar(r, i)` opcional: linhas a jogar fora de vez. Serve para a
+  // segunda rodada - sabendo QUAIS linhas tiveram de quebrar, o modelo
+  // volta ao tamanho original sem elas, e o resolvedor gasta os
+  // segundos dele melhorando a escala em vez de carregar centenas de
+  // variaveis de folga que ja nao servem para nada.
+  function lpFrouxo(m, pesos, tirar) {
     const P = pesos || CEDE;
+    const fora = tirar || (() => false);
     const corte = m.lp.indexOf('\nSubject To');
     const objetivo = m.lp.slice(m.lp.indexOf('\n') + 1, corte);
     const corpo = [], extras = [], folgas = [];
     (m.estrut || []).forEach((r, i) => {
       const marca = String(r.marca || '');
       const fam = marca.split('#')[0];
+      if (fora(r, i)) return;
       const t = r.termos.map(([c, n]) => (c < 0 ? '- ' : '+ ') + Math.abs(c) + ' ' + n).join(' ');
       if (!(fam in P)) { corpo.push(` c${i}: ${t} ${r.sinal} ${r.rhs}`); return; }
       const v = 'cede' + i;
-      folgas.push({ nome: v, marca, familia: fam });
+      folgas.push({ nome: v, marca, familia: fam, linha: i });
       extras.push(' + ' + P[fam] + ' ' + v);
       if (r.sinal === '=') {
         corpo.push(` c${i}a: ${t} + 1 ${v} >= ${r.rhs}`);
@@ -1153,6 +1160,15 @@ onmessage = function (ev) {
   }
 
   // quem cedeu, e quantas vezes: { familia: { vezes, pessoas: {nome: n} } }
+  // indices das linhas que tiveram de quebrar na rodada frouxa
+  function linhasQuebradas(frouxo, sol) {
+    const fora = new Set();
+    (frouxo.folgas || []).forEach(f => {
+      if (Math.round(((sol.Columns || {})[f.nome] || {}).Primal || 0) > 0) fora.add(f.linha);
+    });
+    return fora;
+  }
+
   function quemCedeu(frouxo, sol, m) {
     const nomes = {};
     (m.ativos || []).forEach(a => { nomes[a.idx] = a.nome; });
@@ -1209,5 +1225,5 @@ onmessage = function (ev) {
   }
 
   return { montar, lerSolucao, resolver, fecharWorker, porQueNaoFecha,
-           lpFrouxo, quemCedeu, CEDE, PESO };
+           lpFrouxo, quemCedeu, linhasQuebradas, CEDE, PESO };
 })();

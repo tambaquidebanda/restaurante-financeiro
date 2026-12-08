@@ -1257,10 +1257,11 @@ async function rodarGerador() {
         // nenhuma regra e impossivel sozinha: em vez de chutar, procura
         // de verdade qual familia de regras esta travando (ver
         // Gerador.porQueNaoFecha). Leva decimos de segundo por bloco.
+        let achado = null;
         if (/infeasible/i.test(sol.Status || '') && !linhaImpossivel(modelo)) {
           linha.erro = 'nao fechou. Procurando a causa...';
           pintarAndamento();
-          const achado = await Gerador.porQueNaoFecha(modelo, 5);
+          achado = await Gerador.porQueNaoFecha(modelo, 5);
           if (!GERANDO || GERANDO.parando) return;
           if (achado) linha.erro = explicaFamilia(achado, modelo);
         }
@@ -1268,22 +1269,52 @@ async function rodarGerador() {
         // podem ceder cederem, e caro (ver Gerador.lpFrouxo). Uma escala
         // com um aviso honesto de quem passou do limite vale mais que um
         // bloco vazio - e e o que o encarregado faz na mao quando aperta.
+        //
+        // Solta PRIMEIRO so a familia que travou. Cada regra solta junta
+        // centenas de variaveis novas no modelo, e modelo maior em 30
+        // segundos devolve resultado pior - foi assim que uma cobertura
+        // obvia (a Jessica no lugar da chefe) ficou de fora e virou
+        // diaria. Soltar tudo e o ultimo recurso.
         if (/infeasible/i.test(sol.Status || '')) {
           const antes = linha.erro;
           linha.erro = (antes || '') + ' Tentando de novo, cedendo o minimo...';
           pintarAndamento();
-          const fr = Gerador.lpFrouxo(modelo);
-          const s2 = await Gerador.resolver(fr.lp, segundos);
+          const peso = Gerador.CEDE[achado && achado.familia];
+          let fr = Gerador.lpFrouxo(modelo, peso ? { [achado.familia]: peso } : null);
+          let s2 = await Gerador.resolver(fr.lp, segundos);
           if (!GERANDO || GERANDO.parando) return;
-          const deu = /optimal|feasible|time limit/i.test(s2.Status || '')
-                   && Object.keys(s2.Columns).length;
+          let deu = /optimal|feasible|time limit/i.test(s2.Status || '')
+                 && Object.keys(s2.Columns).length;
+          if (!deu && peso) {                      // uma so nao bastou: solta todas
+            fr = Gerador.lpFrouxo(modelo);
+            s2 = await Gerador.resolver(fr.lp, segundos);
+            if (!GERANDO || GERANDO.parando) return;
+            deu = /optimal|feasible|time limit/i.test(s2.Status || '')
+               && Object.keys(s2.Columns).length;
+          }
           if (deu) {
+            const cedeu = Gerador.quemCedeu(fr, s2, modelo);
+            // Segunda rodada: agora que se sabe QUAIS linhas tiveram de
+            // quebrar, roda o modelo original sem elas. Mesmo tamanho de
+            // antes, sem as variaveis de folga - e o resolvedor usa os
+            // segundos para melhorar a escala, nao para carregar peso
+            // morto. Se nao der, fica com o resultado da rodada frouxa.
+            const quebradas = Gerador.linhasQuebradas(fr, s2);
+            if (quebradas.size) {
+              linha.erro = (antes || '') + ' Cedeu; agora melhorando...';
+              pintarAndamento();
+              const s3 = await Gerador.resolver(
+                Gerador.lpFrouxo(modelo, {}, (r, i) => quebradas.has(i)), segundos);
+              if (!GERANDO || GERANDO.parando) return;
+              if (/optimal|feasible|time limit/i.test(s3.Status || '')
+                  && Object.keys(s3.Columns).length) s2 = s3;
+            }
             const r2 = Gerador.lerSolucao(s2, modelo);
             Object.assign(GERANDO.dias, r2.dias);
             linha.estado = 'pronto, cedendo em regra';
             linha.diarias = r2.faltas.reduce((a, x) => a + x.faltam, 0);
             linha.erro = null;
-            linha.aviso = explicaCedeu(Gerador.quemCedeu(fr, s2, modelo));
+            linha.aviso = explicaCedeu(cedeu);
           } else {
             linha.erro = antes;
           }
