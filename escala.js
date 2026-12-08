@@ -1470,6 +1470,15 @@ function listaPessoasExtra(cobrem, nomeadas) {
       experiencia. Gente de cargo que voce desmarcar acima e ignorada ao salvar.</div>`;
 }
 
+// o cabecalho da coluna "Tambem conta" mostra qual turno foi escolhido
+function repintarCabExtra() {
+  const el = document.getElementById('x-cab-extra');
+  if (!el) return;
+  const cods = [...document.querySelectorAll('.x-turno-x')]
+    .filter(i => i.checked).map(i => i.value);
+  el.textContent = cods.length ? 'Tambem ' + cods.join(' / ') : 'Tambem conta';
+}
+
 // repinta a lista quando o usuario marca ou desmarca um cargo,
 // guardando quem ja estava marcado
 function repintarPessoasExtra() {
@@ -1519,40 +1528,19 @@ function abrirExigencia(cargoId, rotulo) {
     <div class="campos">
       <div class="campo largo"><label>Nome da exigencia</label>
         <input id="x-rotulo" value="${esc(rotulo || '')}" placeholder="ex.: Noite, Diurno, Total do dia"></div>
+
       <div class="campo largo">
-        <label>Turnos que contam</label>
+        <label>Turnos que contam, todo dia</label>
         <div style="display:flex;flex-wrap:wrap;gap:12px;padding-top:4px">
           ${trab.map(t => `<label class="check" style="font-size:15px">
             <input type="checkbox" class="x-turno" value="${esc(t.codigo)}" ${marcados.has(t.codigo) ? 'checked' : ''}>
             <span><span class="cod" style="background:${esc(t.cor)}">${esc(t.codigo)}</span> ${esc(t.nome)}</span>
           </label>`).join('')}
         </div>
-        <div class="sub" style="margin-top:6px">Nenhum marcado = qualquer turno de trabalho conta.</div>
-
-        <label style="margin-top:14px;display:block">Tambem contam, so nestes dias</label>
-        <div style="display:flex;flex-wrap:wrap;gap:12px;padding-top:4px">
-          ${trab.map(t => `<label class="check" style="font-size:15px">
-            <input type="checkbox" class="x-turno-x" value="${esc(t.codigo)}" ${extraT.has(t.codigo) ? 'checked' : ''}>
-            <span><span class="cod" style="background:${esc(t.cor)}">${esc(t.codigo)}</span> ${esc(t.nome)}</span>
-          </label>`).join('')}
-        </div>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px">
-          ${DIAS.map((d, i) => `<label style="text-align:center;cursor:pointer">
-            <div class="sub" style="font-size:13px">${d}</div>
-            <input type="checkbox" class="x-dia-x" value="${i}" ${extraD.has(i) ? 'checked' : ''}
-                   style="width:22px;height:22px;margin-top:4px">
-          </label>`).join('')}
-        </div>
-        <div class="sub" style="margin-top:6px">Serve para o turno que atravessa dois
-          servicos. O <strong>Intermediario</strong> (11:36 as 22:00) pega o fim do almoco e
-          o jantar: marcado aqui na <strong>Manha</strong> e na <strong>Noite</strong> da
-          aux. de cozinha, nos dias sexta e sabado, quem entrar nele conta nas duas
-          exigencias daquele dia &mdash; uma pessoa no lugar de duas diarias.
-          <br>So vale quem tiver esse turno liberado na ficha dela (<em>Turnos que ela pode
-          receber</em>): e por ai que voce escolhe QUEM pode fazer o horario esticado.
-          Deixe em branco para nao usar. Se nada estiver marcado la em cima, isto aqui e
-          ignorado, porque "qualquer turno" ja inclui tudo.</div>
+        <div class="sub" style="margin-top:6px">Nenhum marcado = qualquer turno de trabalho conta.
+          Para um turno valer <strong>so em alguns dias</strong>, use a tabela la embaixo.</div>
       </div>
+
       ${irmaos.length ? `<div class="campo largo">
         <label>Quem mais pode cobrir</label>
         <div class="grade-check">
@@ -1568,68 +1556,78 @@ function abrirExigencia(cargoId, rotulo) {
           <input type="checkbox" id="x-so-folga" ${soFolga ? 'checked' : ''}>
           <span>So quando o <strong>${esc(dono?.nome || 'cargo dono')}</strong> estiver de folga</span>
         </label>
-        <div style="margin-top:12px">
-          <label style="font-size:13px;color:var(--tinta2);text-transform:uppercase;
-            letter-spacing:.04em;font-weight:700">Acumula &mdash; responde por este posto
-            sem sair do dela</label>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">
-            ${DIAS.map((d, i) => {
-              const l = linhas.find(x => x.dia_semana === i);
-              return `<label style="text-align:center;cursor:pointer">
-                <div class="sub" style="font-size:13px">${d}</div>
-                <input type="checkbox" class="x-acum" data-dia="${i}"
-                       ${l?.extra_acumula ? 'checked' : ''}
-                       style="width:22px;height:22px;margin-top:4px">
-              </label>`;
-            }).join('')}
-          </div>
-        </div>
-        <div class="sub" style="margin-top:6px">A exigencia e do <strong>${esc(dono?.nome || 'cargo')}</strong>.
-          Marque quem tambem resolve, para o sistema nao acusar falta.
-          <br>Com a primeira caixa marcada (o normal), o substituto so conta no dia em que ninguem do
-          cargo dono esta disponivel: no Bar, o intermediario e do chefe, e o auxiliar so
-          entra na folga dele. Desmarcada, qualquer um dos dois resolve em qualquer dia.
-          <br><strong>Acumula desmarcado</strong> (o normal): a pessoa troca de posto, sai da
-          conta do cargo dela e o buraco muda de lugar &mdash; serve quando o cargo de origem
-          tem gente sobrando. <strong>Marcado</strong>: ela faz os dois no mesmo dia e continua
-          contando nos dois &mdash; serve quando o posto e so responsabilidade, como a
-          recepcionista que responde pela supervisao sem deixar a recepcao. Marque so quando
-          as duas funcoes realmente couberem na mesma pessoa, no mesmo horario.
-          <br>E dia a dia porque o movimento nao e igual todo dia: na Supervisao ela acumula
-          de segunda a sabado e no domingo sai mesmo, porque domingo a casa enche e um
-          nao da conta dos dois postos.</div>
+        <details style="margin-top:8px">
+          <summary class="sub" style="cursor:pointer">Como funciona a cobertura</summary>
+          <div class="sub" style="margin-top:6px">A exigencia e do <strong>${esc(dono?.nome || 'cargo')}</strong>.
+            Marque quem tambem resolve, para o sistema nao acusar falta.
+            <br>Com <em>so na folga</em> marcado (o normal), o substituto so conta no dia em que
+            ninguem do cargo dono esta disponivel: no Bar, o intermediario e do chefe, e o
+            auxiliar so entra na folga dele. Desmarcado, qualquer um dos dois resolve em
+            qualquer dia.</div>
+        </details>
       </div>` : ''}
+
       <div class="campo largo">
-        <label>Minimo por dia</label>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          ${DIAS.map((d, i) => {
-            const c = linhas.find(x => x.dia_semana === i);
-            return `<div style="text-align:center">
-              <div class="sub" style="font-size:13px">${d}</div>
-              <input type="number" min="0" class="x-min" data-dia="${i}" value="${c?.minimo ?? 0}"
-                     style="width:56px;text-align:center;min-height:42px;padding:4px;border:1px solid var(--borda2);border-radius:8px">
-            </div>`;
-          }).join('')}
+        <label>Dia a dia</label>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:6px 0 10px">
+          <span class="sub">Turno que conta <strong>so em alguns dias</strong>:</span>
+          ${trab.map(t => `<label class="check" style="font-size:15px">
+            <input type="checkbox" class="x-turno-x" value="${esc(t.codigo)}" ${extraT.has(t.codigo) ? 'checked' : ''}
+                   onchange="repintarCabExtra()">
+            <span><span class="cod" style="background:${esc(t.cor)}">${esc(t.codigo)}</span></span>
+          </label>`).join('')}
         </div>
-        <div class="sub" style="margin-top:4px">Quanta gente o dia precisa, no minimo.
-          Menos que isso vira diaria.</div>
-      </div>
-      <div class="campo largo">
-        <label>Maximo por dia (teto)</label>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          ${DIAS.map((d, i) => {
-            const c = linhas.find(x => x.dia_semana === i);
-            return `<div style="text-align:center">
-              <div class="sub" style="font-size:13px">${d}</div>
-              <input type="number" min="0" class="x-max" data-dia="${i}"
-                     value="${c?.maximo ?? ''}" placeholder="-"
-                     style="width:56px;text-align:center;min-height:42px;padding:4px;border:1px solid var(--borda2);border-radius:8px">
-            </div>`;
-          }).join('')}
-        </div>
-        <div class="sub" style="margin-top:4px">Em branco = sem teto, o gerador poe quanta
-          gente sobrar. Com teto, a sobra vai para os dias de teto maior - e assim voce
-          escolhe onde ela cai (sexta, sabado e domingo, por exemplo).</div>
+        <div class="tbox"><table class="tdia">
+          <thead><tr>
+            <th>Dia</th>
+            <th class="num">Minimo</th>
+            <th class="num">Teto</th>
+            <th class="num" id="x-cab-extra">${extraT.size ? 'Tambem ' + [...extraT].join(' / ') : 'Tambem conta'}</th>
+            ${irmaos.length ? '<th class="num">Acumula</th>' : ''}
+          </tr></thead>
+          <tbody>
+            ${DIAS.map((d, i) => {
+              const c = linhas.find(x => x.dia_semana === i);
+              return `<tr>
+                <td><strong>${d}</strong></td>
+                <td class="num"><input type="number" min="0" class="x-min" data-dia="${i}"
+                      value="${c?.minimo ?? 0}"></td>
+                <td class="num"><input type="number" min="0" class="x-max" data-dia="${i}"
+                      value="${c?.maximo ?? ''}" placeholder="-"></td>
+                <td class="num"><input type="checkbox" class="x-dia-x" value="${i}"
+                      ${extraD.has(i) ? 'checked' : ''}></td>
+                ${irmaos.length ? `<td class="num"><input type="checkbox" class="x-acum" data-dia="${i}"
+                      ${c?.extra_acumula ? 'checked' : ''}></td>` : ''}
+              </tr>`;
+            }).join('')}
+          </tbody>
+        </table></div>
+        <details style="margin-top:10px">
+          <summary class="sub" style="cursor:pointer">O que cada coluna faz</summary>
+          <div class="sub" style="margin-top:6px">
+            <strong>Minimo</strong> &mdash; quanta gente o dia precisa. Menos que isso vira diaria.
+            <br><strong>Teto</strong> &mdash; em branco, sem teto: o gerador poe quanta gente
+            sobrar. Com teto, a sobra vai para os dias de teto maior, e assim voce escolhe
+            onde ela cai.
+            <br><strong>Tambem conta</strong> &mdash; o turno escolhido ali em cima passa a
+            contar nesta exigencia, so nos dias marcados. Serve para o turno que atravessa
+            dois servicos: o <strong>Intermediario</strong> (11:36 as 22:00) pega o fim do
+            almoco e o jantar, entao marcado na Manha e na Noite da aux. de cozinha, na sexta
+            e no sabado, uma pessoa so conta nas duas &mdash; uma pessoa no lugar de duas
+            diarias. So vale quem tiver esse turno liberado na ficha
+            (<em>Turnos que ela pode receber</em>): e por ai que voce escolhe QUEM faz o
+            horario esticado. Se nada estiver marcado em <em>Turnos que contam, todo dia</em>,
+            esta coluna e ignorada, porque "qualquer turno" ja inclui tudo.
+            ${irmaos.length ? `<br><strong>Acumula</strong> &mdash; desmarcado (o normal), quem
+            cobre troca de posto: sai da conta do cargo dela e o buraco muda de lugar, o que
+            so serve quando o cargo de origem tem gente sobrando. Marcado, ela faz os dois no
+            mesmo dia e continua contando nos dois &mdash; serve quando o posto e
+            responsabilidade, como a recepcionista que responde pela supervisao sem deixar a
+            recepcao. E dia a dia porque o movimento nao e igual todo dia: na Supervisao ela
+            acumula de segunda a sabado e no domingo sai mesmo, porque domingo a casa enche e
+            um nao da conta dos dois postos.` : ''}
+          </div>
+        </details>
       </div>
     </div>
   `, `

@@ -162,6 +162,18 @@
     tbody tr:last-child td { border-bottom: 0; }
     tbody tr.clicavel:hover { background: var(--sup1); cursor: pointer; }
     td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    /* Tabela "dia a dia" da janela de exigencia. Minimo, teto, turno
+       extra e acumula sao todos por dia da semana: numa linha so, o
+       dia fica obvio. Espalhados em quatro grupos de sete caixinhas,
+       era facil marcar o dia errado. */
+    table.tdia th { position: static; }
+    table.tdia td.num, table.tdia th.num { text-align: center; }
+    table.tdia input[type=number] { width: 66px; text-align: center; min-height: 40px;
+      padding: 4px; border: 1px solid var(--borda2); border-radius: 8px;
+      background: var(--card); color: var(--tinta); font-size: 15px; }
+    table.tdia input[type=checkbox] { width: 22px; height: 22px; cursor: pointer; }
+    .campos details > summary { font-weight: 700; }
+    .campos details[open] > summary { margin-bottom: 2px; }
     td.falta { color: var(--av-txt); font-weight: 700; }
 
     /* sanfona dos setores: a linha do setor e o TOTAL, as de dentro sao o detalhe */
