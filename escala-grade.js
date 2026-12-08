@@ -460,6 +460,7 @@ function telaGrade() {
           <button class="${vistaGrade === 'grade' ? 'on' : ''}" onclick="trocarVista('grade')">Cobertura</button>
         </span>
         ${ehAdmin && gradeVersao ? '<button class="btn-mini" onclick="abrirEditarVersao()">periodo</button>' : ''}
+        ${ehAdmin && gradeVersao ? '<button class="btn-mini" onclick="abrirCopias()">copias</button>' : ''}
         ${gradeVersao ? '<button class="btn-sec" onclick="abrirMural()">Imprimir / mural</button>' : ''}
         ${ehAdmin && gradeVersao ? '<button class="btn-sec" onclick="abrirImportar()">Importar semana anterior</button>' : ''}
         ${ehAdmin && gradeVersao ? '<button class="btn-pri" onclick="abrirGerador()">Gerar escala</button>' : ''}
@@ -847,12 +848,144 @@ async function gravarImportacao() {
     atualizado_em: new Date().toISOString(),
   })));
 
+  if (!(await guardarCopia('antes de importar semana anterior'))) return;
+
   const { error } = await sb.from('escala_dias')
     .upsert(linhas, { onConflict: 'versao_id,funcionario_id,data' });
   if (error) { toast('Nao importou: ' + error.message, 'erro'); return; }
 
   fecharModal();
   toast(`${bons.length} pessoa(s) importadas.`, 'ok');
+  carregarGrade();
+}
+
+// ===================================================================
+// COPIAS DE SEGURANCA
+//
+// escala_dias e sobrescrita no lugar: o gerador e a importacao
+// reescrevem centenas de quadradinhos de uma vez e o que estava antes
+// se perde (aconteceu com a Supervisao da semana de 13/12/2026). Antes
+// de cada uma dessas duas operacoes a tela guarda a escala inteira da
+// versao numa linha de escala_copias, e o botao "Copias" volta para
+// qualquer uma delas. Guarda as COPIAS_GUARDADAS mais recentes.
+// ===================================================================
+
+const COPIAS_GUARDADAS = 12;     // por versao
+
+// Tira a copia. Devolve true se pode seguir em frente.
+async function guardarCopia(motivo) {
+  if (!gradeVersao) return true;
+  try {
+    const ds = await sel('escala_dias', 'funcionario_id,data,codigo,origem',
+      q => q.eq('versao_id', gradeVersao.id).order('funcionario_id').order('data'));
+    // lista enxuta, para a linha nao ficar gigante
+    const dias = (ds || []).map(d => [d.funcionario_id, d.data, d.codigo, d.origem || 'gerador']);
+    const { error } = await sb.from('escala_copias')
+      .insert({ versao_id: gradeVersao.id, motivo: motivo, quantos: dias.length, dias: dias });
+    if (error) throw new Error(error.message);
+
+    const { data: todas } = await sb.from('escala_copias').select('id')
+      .eq('versao_id', gradeVersao.id).order('criado_em', { ascending: false });
+    const velhas = (todas || []).slice(COPIAS_GUARDADAS).map(x => x.id);
+    if (velhas.length) await sb.from('escala_copias').delete().in('id', velhas);
+    return true;
+  } catch (e) {
+    return confirm('Nao consegui guardar a copia de seguranca:\n\n'
+      + (e.message || e)
+      + '\n\nSeguir sem copia? Se o resultado nao prestar NAO vai ter como voltar.');
+  }
+}
+
+function quandoCopia(iso) {
+  const d = new Date(iso);
+  const z = n => String(n).padStart(2, '0');
+  return `${z(d.getDate())}/${z(d.getMonth() + 1)} as ${z(d.getHours())}:${z(d.getMinutes())}`;
+}
+
+async function abrirCopias() {
+  if (!ehAdmin || !gradeVersao) return;
+  modal('Copias de seguranca', '<div class="vazio">Carregando...</div>',
+        '<button class="btn-sec" onclick="fecharModal()">Fechar</button>');
+
+  const { data, error } = await sb.from('escala_copias')
+    .select('id,criado_em,motivo,quantos')
+    .eq('versao_id', gradeVersao.id).order('criado_em', { ascending: false });
+
+  if (error) {
+    document.getElementById('modal-conteudo').innerHTML =
+      `<div class="vazio aviso"><strong>Nao consegui ler as copias:</strong> ${esc(error.message)}
+       <br><br>Se a mensagem fala de tabela que nao existe, falta rodar o
+       <strong>SQL_HISTORICO_ESCALA.sql</strong> no Supabase.</div>`;
+    return;
+  }
+
+  const lista = data || [];
+  document.getElementById('modal-conteudo').innerHTML = `
+    <p class="sub">Toda vez que voce manda <strong>gerar</strong> ou <strong>importar</strong>,
+    a escala de ${esc(rotuloPeriodo())} e guardada inteira antes de ser mexida.
+    Voltar para uma copia desfaz tudo o que aconteceu depois dela.</p>
+    ${!lista.length ? `<div class="vazio">Ainda nao existe copia desta escala.
+       A primeira vai ser tirada na proxima vez que voce gerar ou importar.</div>` : `
+    <div class="tbox"><table><thead><tr>
+      <th>Quando</th><th>Antes de que</th><th class="num">Quadradinhos</th><th></th>
+    </tr></thead><tbody>
+      ${lista.map(c => `<tr>
+        <td><strong>${esc(quandoCopia(c.criado_em))}</strong></td>
+        <td>${esc(c.motivo || '-')}</td>
+        <td class="num">${c.quantos}</td>
+        <td><button class="btn-mini" id="cp-${esc(c.id)}"
+              onclick="voltarCopia('${esc(c.id)}','${esc(quandoCopia(c.criado_em))}')">voltar
+            </button></td>
+      </tr>`).join('')}
+    </tbody></table></div>`}`;
+}
+
+async function voltarCopia(id, quando) {
+  if (!ehAdmin || !gradeVersao) return;
+  if (!confirm(`Voltar a escala de ${rotuloPeriodo()} para como estava em ${quando}?\n\n`
+    + 'Tudo o que foi mexido depois disso se perde.\n'
+    + 'Antes de voltar eu guardo uma copia de como esta agora, da para refazer.')) return;
+  if (!(await garantirSessao())) return;
+
+  const btn = document.getElementById('cp-' + id);
+  if (btn) { btn.disabled = true; btn.textContent = 'voltando...'; }
+  const solta = () => { if (btn) { btn.disabled = false; btn.textContent = 'voltar'; } };
+
+  if (!(await guardarCopia('antes de voltar para ' + quando))) { solta(); return; }
+
+  const { data, error } = await sb.from('escala_copias').select('dias').eq('id', id).single();
+  if (error) { toast('Nao consegui ler a copia: ' + error.message, 'erro'); solta(); return; }
+
+  const agora = new Date().toISOString();
+  const linhas = (data.dias || []).map(d => ({
+    versao_id: gradeVersao.id, funcionario_id: d[0], data: d[1],
+    codigo: d[2], origem: d[3] || 'gerador', atualizado_em: agora,
+  }));
+
+  // 1) poe de volta o que a copia tinha
+  for (let i = 0; i < linhas.length; i += 400) {
+    const r = await sb.from('escala_dias')
+      .upsert(linhas.slice(i, i + 400), { onConflict: 'versao_id,funcionario_id,data' });
+    if (r.error) { toast('Nao voltou: ' + r.error.message, 'erro'); solta(); return; }
+  }
+
+  // 2) apaga o que foi criado depois da copia e nao existia nela
+  const naCopia = new Set(linhas.map(l => l.funcionario_id + '|' + l.data));
+  const sobrando = {};
+  Object.keys(GRADE).concat(Object.keys(IMPORTADOS))
+    .filter(k => !naCopia.has(k))
+    .forEach(k => {
+      const c = k.lastIndexOf('|');
+      (sobrando[k.slice(0, c)] = sobrando[k.slice(0, c)] || []).push(k.slice(c + 1));
+    });
+  for (const pid of Object.keys(sobrando)) {
+    const r = await sb.from('escala_dias').delete()
+      .eq('versao_id', gradeVersao.id).eq('funcionario_id', pid).in('data', sobrando[pid]);
+    if (r.error) { toast('Voltou, mas sobrou dia novo: ' + r.error.message, 'erro'); break; }
+  }
+
+  fecharModal();
+  toast(`Escala de volta como estava em ${quando}.`, 'ok');
   carregarGrade();
 }
 
@@ -1235,7 +1368,13 @@ async function gravarGerado() {
   if (!GERANDO || !gradeVersao) return;
   if (!(await garantirSessao())) return;
   const btn = document.getElementById('g-ok');
-  btn.disabled = true; btn.textContent = 'Gravando...';
+  btn.disabled = true; btn.textContent = 'Guardando copia...';
+
+  // antes de reescrever em massa, guarda como esta agora
+  if (!(await guardarCopia('antes de gerar'))) {
+    btn.disabled = false; btn.textContent = 'Aplicar na grade'; return;
+  }
+  btn.textContent = 'Gravando...';
 
   const agora = new Date().toISOString();
   const linhas = Object.keys(GERANDO.dias).map(k => ({
