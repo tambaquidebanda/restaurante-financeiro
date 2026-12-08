@@ -522,7 +522,8 @@ function telaGrade() {
                   title="${esc(cobre)}${cobre && (afast || fixo) ? ' - ' : ''}${afast ? (p.status === 'afastado' ? 'afastada, pelo cadastro' : 'de ferias, pelo cadastro')
                                  : (fixo ? 'semana anterior, nao se edita aqui' : '')}"
                   ${ehAdmin && !travado ? `onclick="clicarCelula('${p.id}','${iso}')"` : ''}>
-        ${cod ? `<span class="cod" style="background:${esc(cor)}">${esc(cod)}</span>`
+        ${cod ? `<span class="cod" title="${esc(nomeTurno(cod, true))}"
+                      style="background:${esc(cor)}">${esc(cod)}</span>`
               : '<span class="vazia">&middot;</span>'}</td>`;
     }).join('');
     const nErros = probs.filter(x => x.nivel === 'erro').length;
@@ -825,7 +826,8 @@ function verImportacao() {
         `<th class="num">${DIAS[Regras.diaSemana(d)]}<br>${d.slice(8)}</th>`).join('')}</tr></thead>
       <tbody>${bons.map(l => `<tr><td>${esc(nomeExibido(l.pessoa.nome))}</td>${
         l.codigos.map(c => { const t = turnoDe(c);
-          return `<td class="num"><span class="cod" style="background:${esc((t && t.cor) || CORES_AUSENCIA[c] || '#78857f')}">${esc(c)}</span></td>`;
+          return `<td class="num"><span class="cod" title="${esc(nomeTurno(c, true))}"
+            style="background:${esc((t && t.cor) || CORES_AUSENCIA[c] || '#78857f')}">${esc(c)}</span></td>`;
         }).join('')}</tr>`).join('')}</tbody></table></div>` : ''}
     ${r.faltando.length ? `<div class="sub" style="margin-top:8px">Sem linha:
       ${r.faltando.map(p => esc(nomeExibido(p.nome))).join(', ')}. Elas ficam sem a semana

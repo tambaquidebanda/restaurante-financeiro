@@ -497,7 +497,8 @@ function linhaPessoa(f, opc = {}) {
     ${comSetor ? `<td>${esc(st?.nome || '—')}</td>` : ''}
     <td>${esc(c?.nome || f.cargo || '—')}</td>
     <td>${esc(f.tipo_escala)}${esc(turma)}</td>
-    <td>${cod ? `<span class="cod" style="background:${esc(cod.cor)}">${esc(cod.codigo)}</span>` : '—'}</td>
+    <td>${cod ? `<span class="cod" title="${esc(nomeTurno(cod.codigo, true))}"
+      style="background:${esc(cod.cor)}">${esc(cod.codigo)}</span>` : '—'}</td>
     ${temTel ? `<td>${esc(f.telefone || '—')}</td>` : ''}
     ${temAdm ? `<td>${f.data_admissao ? dataBR(f.data_admissao) : '—'}</td>` : ''}
     <td>${sit}</td>
@@ -1443,12 +1444,24 @@ function telaCobertura() {
   `;
 }
 
+// A letra sozinha nao diz nada para quem abre a tela pela primeira vez:
+// o selo vem sempre com o nome do turno ao lado.
 function selosTurnos(turnos) {
   if (!turnos || !turnos.length) return '<span class="tag t-off">qualquer turno</span>';
   return turnos.map(c => {
     const t = turnoDe(c);
-    return `<span class="cod" style="background:${esc(t?.cor || '#888')}">${esc(c)}</span>`;
-  }).join(' ');
+    return `<span style="white-space:nowrap"><span class="cod" style="background:${
+      esc(t?.cor || '#888')}">${esc(c)}</span> ${esc(t?.nome || c)}</span>`;
+  }).join(' &middot; ');
+}
+
+// nome do turno para texto corrido ("Intermediario 11:36 as 22:00")
+function nomeTurno(cod, comHora) {
+  const t = turnoDe(cod);
+  if (!t) return cod;
+  const h = comHora && t.hora_inicio && t.hora_fim
+    ? ' ' + hhmm(t.hora_inicio) + ' as ' + hhmm(t.hora_fim) : '';
+  return t.nome + h;
 }
 
 function _marcadoX(id, padrao) {
@@ -1493,7 +1506,9 @@ function repintarCabExtra() {
   if (!el) return;
   const cods = [...document.querySelectorAll('.x-turno-x')]
     .filter(i => i.checked).map(i => i.value);
-  el.textContent = cods.length ? 'Tambem ' + cods.join(' / ') : 'Tambem conta';
+  el.textContent = cods.length
+    ? 'Tambem conta ' + cods.map(c => nomeTurno(c)).join(' / ')
+    : 'Tambem conta';
 }
 
 // repinta a lista quando o usuario marca ou desmarca um cargo,
@@ -1551,7 +1566,8 @@ function abrirExigencia(cargoId, rotulo) {
         <div style="display:flex;flex-wrap:wrap;gap:12px;padding-top:4px">
           ${trab.map(t => `<label class="check" style="font-size:15px">
             <input type="checkbox" class="x-turno" value="${esc(t.codigo)}" ${marcados.has(t.codigo) ? 'checked' : ''}>
-            <span><span class="cod" style="background:${esc(t.cor)}">${esc(t.codigo)}</span> ${esc(t.nome)}</span>
+            <span><span class="cod" style="background:${esc(t.cor)}">${esc(t.codigo)}</span> ${esc(t.nome)}
+              <span class="sub">${esc(hhmm(t.hora_inicio))} as ${esc(hhmm(t.hora_fim))}</span></span>
           </label>`).join('')}
         </div>
         <div class="sub" style="margin-top:6px">Nenhum marcado = qualquer turno de trabalho conta.
@@ -1585,7 +1601,7 @@ function abrirExigencia(cargoId, rotulo) {
             ${nn.map(t => `<span class="cod" style="background:${esc(t.cor)}">${esc(t.codigo)}</span>
               <strong>${esc(t.nome)}</strong>`).join(', ')} &mdash; e so quem tiver esse turno
             marcado na ficha dela.${comuns.length ? ` O turno
-            ${comuns.map(t => `<strong>${esc(t.codigo)}</strong>`).join(' / ')} e do
+            ${comuns.map(t => `<strong>${esc(t.nome)}</strong>`).join(' / ')} e do
             <strong>dono</strong> do posto: liberar ele para mais gente nao deixa essa gente
             cobrir aqui.` : ''}</div>`;
         })()}
@@ -1612,7 +1628,8 @@ function abrirExigencia(cargoId, rotulo) {
           ${trab.map(t => `<label class="check" style="font-size:15px">
             <input type="checkbox" class="x-turno-x" value="${esc(t.codigo)}" ${extraT.has(t.codigo) ? 'checked' : ''}
                    onchange="repintarCabExtra()">
-            <span><span class="cod" style="background:${esc(t.cor)}">${esc(t.codigo)}</span></span>
+            <span><span class="cod" style="background:${esc(t.cor)}">${esc(t.codigo)}</span> ${esc(t.nome)}
+              <span class="sub">${esc(hhmm(t.hora_inicio))} as ${esc(hhmm(t.hora_fim))}</span></span>
           </label>`).join('')}
         </div>
         <div class="tbox"><table class="tdia">
@@ -1620,7 +1637,9 @@ function abrirExigencia(cargoId, rotulo) {
             <th>Dia</th>
             <th class="num">Minimo</th>
             <th class="num">Teto</th>
-            <th class="num" id="x-cab-extra">${extraT.size ? 'Tambem ' + [...extraT].join(' / ') : 'Tambem conta'}</th>
+            <th class="num" id="x-cab-extra">${extraT.size
+              ? 'Tambem conta ' + [...extraT].map(c => nomeTurno(c)).join(' / ')
+              : 'Tambem conta'}</th>
             ${irmaos.length ? '<th class="num">Acumula</th>' : ''}
           </tr></thead>
           <tbody>
