@@ -17,6 +17,11 @@ let PREFIXO = {};                         // dias do mes anterior, so leitura
 let gradeDiag = null;                     // resultado do validador
 let pincel = null;                        // codigo que o clique pinta
 let IMPORTADOS = {};                      // dias fixos da escala anterior, so leitura
+// Os quadradinhos que o USUARIO marcou, nao o gerador. O banco ja
+// guardava isso em escala_dias.origem e a tela jogava fora. Serve para
+// o "Refazer" poder respeitar a semana montada a mao sem travar o
+// periodo inteiro por data.
+let MANUAIS = new Set();                  // 'pessoaId|AAAA-MM-DD'
 let gradeCarregando = false;
 let gradeErro = null;
 let painel = 'problemas';                 // problemas | diarias
@@ -117,14 +122,16 @@ async function carregarGrade(alvo) {
     }
     gradeVersao = v;
 
-    GRADE = {}; IMPORTADOS = {};
+    GRADE = {}; IMPORTADOS = {}; MANUAIS = new Set();
     if (gradeVersao) {
       // sel() le em paginas de 1000: o mes inteiro passa disso com folga
       const ds = await sel('escala_dias', 'funcionario_id,data,codigo,origem',
         q => q.eq('versao_id', gradeVersao.id).order('funcionario_id').order('data'));
       (ds || []).forEach(d => {
         const k = d.funcionario_id + '|' + d.data;
-        if (d.origem === 'importado') IMPORTADOS[k] = d.codigo; else GRADE[k] = d.codigo;
+        if (d.origem === 'importado') { IMPORTADOS[k] = d.codigo; return; }
+        GRADE[k] = d.codigo;
+        if (d.origem === 'manual') MANUAIS.add(k);
       });
     }
 
@@ -372,7 +379,8 @@ async function porCodigo(pid, iso, cod) {
   const antes = GRADE[k];
   if (antes === cod) return;
 
-  if (cod) GRADE[k] = cod; else delete GRADE[k];
+  const eraManual = MANUAIS.has(k);
+  if (cod) { GRADE[k] = cod; MANUAIS.add(k); } else { delete GRADE[k]; MANUAIS.delete(k); }
   revalidar(); pintar();                               // responde na hora
 
   if (!(await garantirSessao())) return;
@@ -388,6 +396,7 @@ async function porCodigo(pid, iso, cod) {
   }
   if (error) {
     if (antes) GRADE[k] = antes; else delete GRADE[k];  // desfaz
+    if (eraManual) MANUAIS.add(k); else MANUAIS.delete(k);
     revalidar(); pintar();
     toast('Nao salvou: ' + error.message, 'erro');
   }
@@ -913,6 +922,13 @@ function abrirGerador() {
           <strong>antes</strong> dessa data fica como esta, mesmo em <em>Refazer</em> -
           mas continua valendo para as regras (folga da semana, teto de domingo,
           nao repetir o dia da folga).</div>
+        <label class="check" style="margin-top:10px">
+          <input type="checkbox" id="g-poupa" checked>
+          <span>Nao mexer no que eu marquei <strong>a mao</strong>${
+            MANUAIS.size ? ` (${MANUAIS.size} quadradinho${MANUAIS.size > 1 ? 's' : ''})` : ''}</span>
+        </label>
+        <div class="sub">Vale em <em>Refazer</em>, em qualquer data. O que voce clicou na
+          grade fica; o resto o gerador refaz em volta.</div>
       </div>
 
       <div class="campo">
@@ -955,7 +971,7 @@ function fecharGerador() {
 
 // marcados = ids dos setores que o usuario mandou gerar. "Refazer" so vale
 // para a gente desses setores; quem ficou de fora continua intocado.
-function contextoGerador(manuais, marcados, de) {
+function contextoGerador(manuais, marcados, de, poupa) {
   const ini = inicioDaEscala(), fim = ultimoDia();
   // dia a partir do qual o gerador pode decidir; antes disso, o que esta
   // na grade e lei - serve para travar a semana montada a mao
@@ -968,6 +984,8 @@ function contextoGerador(manuais, marcados, de) {
   });
   const vaiRefazer = (pid, iso) => manuais === 'refazer'
     && iso >= aPartirDe
+    // o que o usuario marcou a mao fica, se ele pediu
+    && !(poupa && MANUAIS.has(pid + '|' + iso))
     && (!marcados || marcados.has(setorDaPessoa[pid]));
 
   // tudo que o gerador NAO pode mexer
@@ -1043,6 +1061,7 @@ async function rodarGerador() {
   const alvo = document.getElementById('g-andamento');
   const manuais = (document.getElementById('g-manuais') || {}).value || 'manter';
   const de = (document.getElementById('g-de') || {}).value || inicioDaEscala();
+  const poupa = !!(document.getElementById('g-poupa') || {}).checked;
   const segundos = Number((document.getElementById('g-tempo') || {}).value || 30);
   btn.disabled = true;
   btn.textContent = 'Gerando...';
@@ -1052,7 +1071,7 @@ async function rodarGerador() {
   if (!marcados.size) { toast('Marque ao menos um setor.', 'erro'); btn.disabled = false;
     btn.textContent = 'Gerar'; return; }
 
-  const ctx = contextoGerador(manuais, marcados, de);
+  const ctx = contextoGerador(manuais, marcados, de, poupa);
   const setores = agruparSetores(setoresDaUnidade().filter(st => marcados.has(st.id)), ctx);
   GERANDO = { setores: [], dias: {}, parando: false, ctx };
 
@@ -1227,6 +1246,8 @@ async function gravarGerado() {
     origem: 'gerador',
     atualizado_em: agora,
   }));
+  // o que o gerador reescreveu deixa de ser marcacao do usuario
+  Object.keys(GERANDO.dias).forEach(k => MANUAIS.delete(k));
 
   // em lotes, para nao estourar o limite da requisicao
   for (let i = 0; i < linhas.length; i += 400) {
