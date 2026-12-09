@@ -1970,6 +1970,9 @@ function blocoEspeciais() {
          todos saem as ${esc((e.hora_fim || '').slice(0, 5))}`
       : `<span class="tag t-av">${esc(e.turno_codigo || '?')}</span>
          ${t ? `Turno unico &middot; ${esc(t.nome)} &middot; ${faixa}` : '<em>turno nao encontrado</em>'}`;
+    const quem = (e.turnos_origem || []).length
+      ? `<br><span class="sub">trabalha quem e do turno ${esc((e.turnos_origem || []).join(', '))}</span>`
+      : '';
     const nums = (e.ajustes || []).length
       ? `<br><span class="sub">numeros proprios: ${(e.ajustes || []).map(x =>
           esc(((CARGOS.find(c => c.id === x.cargo_id) || {}).nome || '?')
@@ -1983,7 +1986,7 @@ function blocoEspeciais() {
       <td>${esc(e.descricao || '')}${(e.setores_abrem || []).length
         ? `<br><span class="sub">abre tambem: ${(e.setores_abrem || [])
             .map(id => esc((SETORES.find(x => x.id === id) || {}).nome || '?')).join(', ')}</span>`
-        : ''}${nums}</td>
+        : ''}${quem}${nums}</td>
       <td style="text-align:right">${ehAdmin
         ? `<button class="btn-mini" onclick="abrirEspecial('${e.id}')">Editar</button>` : ''}</td>
     </tr>`;
@@ -2072,6 +2075,23 @@ function abrirEspecial(id) {
       </div>
     </div>
 
+    <div class="campo largo" style="border-top:1px solid var(--bd);padding-top:12px;margin-top:10px">
+      <label>Quem trabalha neste dia?</label>
+      <div style="display:flex;flex-wrap:wrap;gap:10px 18px;margin-top:6px">
+        ${ts.map(t => `<label class="check" style="margin:0">
+          <input type="checkbox" class="de-origem" value="${esc(t.codigo)}"
+            ${(e?.turnos_origem || []).indexOf(t.codigo) >= 0 ? 'checked' : ''}>
+          <span>quem e do <strong>${esc(t.codigo)}</strong> &middot; ${esc(t.nome)}
+            (${t.hora_inicio.slice(0, 5)} as ${t.hora_fim.slice(0, 5)})</span></label>`).join('')}
+      </div>
+      <small class="dica">Deixe tudo desmarcado e o sistema escolhe quem trabalha, olhando
+        so a cobertura. Marcando, so trabalha neste dia quem tem um desses como
+        <strong>turno de sempre</strong> no cadastro &mdash; e assim a casa se divide pelo
+        horario de cada um: em 24 e 25 de dezembro o pessoal da noite, em 31 de dezembro e
+        1&ordm; de janeiro o da manha. Quem tem turno de sempre que voce nao marcou em
+        <em>nenhum</em> dia continua livre, como as turmas do Salao.</small>
+    </div>
+
     <div class="campo largo"><label>Observacao</label>
       <input id="de-desc" value="${esc(e?.descricao || '')}" placeholder="ex.: vespera de Natal, so almoco"></div>
 
@@ -2132,6 +2152,7 @@ async function salvarEspecial(id) {
   const marcados = tipo === 'turno_unico'
     ? [...document.querySelectorAll('.de-setor')].filter(x => x.checked).map(x => x.value)
     : [];
+  const origem = [...document.querySelectorAll('.de-origem')].filter(x => x.checked).map(x => x.value);
 
   // numeros proprios do dia: so o que foi preenchido
   const porChave = {};
@@ -2150,6 +2171,7 @@ async function salvarEspecial(id) {
     unidade_id: unidadeAtual, data, tipo, turno_codigo, hora_fim: hora_fim || null,
     descricao: document.getElementById('de-desc').value.trim() || null,
     setores_abrem: marcados.length ? marcados : null,
+    turnos_origem: origem.length ? origem : null,
     ajustes: ajustes.length ? ajustes : null,
   };
   const r = id

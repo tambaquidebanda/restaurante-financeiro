@@ -263,6 +263,77 @@ const Gerador = (function () {
       return Math.min(f, lim);
     };
 
+    // ---------------------------------------------------------------
+    // DIA QUE FECHA MAIS CEDO - quem entra tarde demais
+    // -------------------------------------------------------------
+    // Em 24/12 a casa abre so o almoco e fecha 17:24. Quem e do turno
+    // da manha (08:00) ou do intermediario (11:36) entra no horario de
+    // sempre e pega o almoco inteiro. Quem e da NOITE entra 15:00 -
+    // trabalharia 2h24 e iria embora sem pegar o servico.
+    //
+    // Decisao de 09/12/2026: nesse dia ela entra no PRIMEIRO horario da
+    // casa, e o quadradinho mostra esse turno. Nao e troca escondida -
+    // a grade e a folha impressa mostram o horario de verdade.
+    //
+    // A linha de corte e 4h de relogio dentro do dia. Com fechamento as
+    // 17:24: a noite rende 2h24 e troca; o intermediario rende 5h48 e
+    // fica; a Turma B do Salao rende 5h24 e fica. Quem fica cumpre o
+    // horario dele, so saindo mais cedo.
+    // ---------------------------------------------------------------
+    const MIN_FECHA_CEDO = 4 * 60;
+    const datasFechaCedo = datas.filter(iso => fechaCedoDe[iso]);
+
+    // ---------------------------------------------------------------
+    // QUEM TRABALHA NO DIA ESPECIAL, pelo turno de origem
+    // -------------------------------------------------------------
+    // Nos setores fora do Salao a casa se divide pelo horario de cada
+    // um: em 24 e 25 de dezembro trabalha o pessoal da NOITE (e o
+    // intermediario, que fecha a casa junto); em 31 e 01 o da MANHA.
+    // O dia guarda essa lista em `turnos_origem`.
+    //
+    // Quem NAO aparece em lista nenhuma fica livre, e o gerador decide
+    // - e o caso do Salao, que rodizia a hora de entrada e cujas
+    // turmas A e B nao sao manha nem noite.
+    const origemDoDia = {};        // data -> Set de turnos de origem
+    const origemListada = new Set();
+    (ctx.especiais || []).forEach(e => {
+      const l = e.turnos_origem;
+      if (!l || !l.length) return;
+      origemDoDia[e.data] = new Set(l);
+      l.forEach(c => origemListada.add(c));
+    });
+    const temOrigem = Object.keys(origemDoDia).length > 0;
+
+    // true quando o dia NAO e dela: o turno de sempre dela esta numa
+    // das listas, mas nao na deste dia
+    function foraPelaOrigem(p, iso) {
+      if (!temOrigem) return false;
+      const meu = p.turno_padrao;
+      if (!meu || !origemListada.has(meu)) return false;   // livre
+      const aqui = origemDoDia[iso];
+      return !aqui || !aqui.has(meu);
+    }
+
+    // quanto tempo de relogio o turno rende naquele dia
+    const rendeNoDia = (iso, t) => {
+      const i = R.inicioMin(t), f = fimNoDia(iso, t);
+      return (i === null || f === null) ? 0 : Math.max(0, f - i);
+    };
+
+    // o horario de abertura do dia: o mais cedo que ainda rende
+    const aberturaCache = {};
+    const aberturaDe = (iso) => {
+      if (iso in aberturaCache) return aberturaCache[iso];
+      let melhor = null;
+      trabalhaveis.forEach(t => {
+        if (t.especial) return;
+        if (rendeNoDia(iso, t) < MIN_FECHA_CEDO) return;
+        if (!melhor || R.inicioMin(t) < R.inicioMin(melhor)) melhor = t;
+      });
+      aberturaCache[iso] = melhor;
+      return melhor;
+    };
+
     // Numeros proprios de um dia especial (minimo/maximo por cargo).
     const ajustesDe = {};
     (ctx.especiais || []).forEach(e => {
@@ -365,7 +436,18 @@ const Gerador = (function () {
       const extra = codsEspeciais
         .filter(cod => !ts.some(t => t.codigo === cod))
         .map(cod => turnoPor[cod]).filter(Boolean);
-      ativos.push({ p, turnos: ts.concat(extra), turnosBase: ts, idx: ativos.length });
+      // Em dia que fecha mais cedo, quem entra tarde demais passa para
+      // o horario de abertura. Esse turno nao e dela no dia a dia, mas
+      // precisa estar na lista aqui, senao o modelo nem chega a criar a
+      // escolha - `podeNoDia` cuida de ele so valer naquele dia.
+      const cedo = [];
+      datasFechaCedo.forEach(iso => {
+        if (ts.some(t => rendeNoDia(iso, t) >= MIN_FECHA_CEDO)) return;   // o dela serve
+        const ab = aberturaDe(iso);
+        if (ab && !ts.some(t => t.codigo === ab.codigo)
+               && !cedo.some(t => t.codigo === ab.codigo)) cedo.push(ab);
+      });
+      ativos.push({ p, turnos: ts.concat(extra, cedo), turnosBase: ts, idx: ativos.length });
     });
     const porIdPessoa = {};
     ativos.forEach(a => { porIdPessoa[a.p.id] = a; });
@@ -426,9 +508,22 @@ const Gerador = (function () {
     // Que turnos a pessoa pode receber NESTE dia. No dia de horario
     // especial, so o turno do dia; nos outros, a lista normal dela.
     const podeNoDia = (a, iso, cod) => {
+      if (foraPelaOrigem(a.p, iso)) return false;
       const esp = especialDe[iso];
       if (esp !== undefined) return cod === esp;
-      return (a.turnosBase || a.turnos).some(t => t.codigo === cod);
+      const base = a.turnosBase || a.turnos;
+      if (fechaCedoDe[iso]) {
+        const t = turnoPor[cod];
+        if (!t) return false;
+        // o turno dela, se ainda rende o dia
+        if (base.some(x => x.codigo === cod)) return rendeNoDia(iso, t) >= MIN_FECHA_CEDO;
+        // nao e o turno dela: so vale se TODOS os dela nao rendem e
+        // este e o horario de abertura
+        const nenhumRende = base.every(x => rendeNoDia(iso, x) < MIN_FECHA_CEDO);
+        const ab = aberturaDe(iso);
+        return nenhumRende && !!ab && cod === ab.codigo;
+      }
+      return base.some(t => t.codigo === cod);
     };
 
     ativos.forEach(a => {

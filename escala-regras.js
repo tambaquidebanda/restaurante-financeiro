@@ -351,6 +351,27 @@ const Regras = (function () {
       return Math.max(0, (f - i) - inter);
     }
 
+    // Quem trabalha em cada dia especial, pelo turno de origem: em 24 e
+    // 25 de dezembro o pessoal da noite, em 31 e 01 o da manha. Quem
+    // nao aparece em lista nenhuma fica livre - e o caso do Salao, que
+    // rodizia a hora de entrada.
+    const origemDoDia = {};
+    const origemListada = new Set();
+    (ctx.especiais || []).forEach(e => {
+      const l = e.turnos_origem;
+      if (!l || !l.length) return;
+      origemDoDia[e.data] = new Set(l);
+      l.forEach(c => origemListada.add(c));
+    });
+    const temOrigem = Object.keys(origemDoDia).length > 0;
+    function foraPelaOrigem(p, iso) {
+      if (!temOrigem) return false;
+      const meu = p && p.turno_padrao;
+      if (!meu || !origemListada.has(meu)) return false;
+      const aqui = origemDoDia[iso];
+      return !aqui || !aqui.has(meu);
+    }
+
     // A hora em que a pessoa SAI naquele dia. Em dia que fecha mais
     // cedo e a hora do dia, nao a do turno dela: e isso que o descanso
     // de 11h e as 35h tem de usar.
@@ -496,7 +517,13 @@ const Regras = (function () {
         // estiver no turno do dia e pego pela regra 15.
         // O horario limite continua valendo: esse e limite da pessoa.
         const turnoUnicoDoDia = especialDe[iso];
-        const ehOTurnoDoDia = turnoUnicoDoDia !== undefined && cod === turnoUnicoDoDia;
+        // Em dia que FECHA MAIS CEDO quem entra tarde demais para
+        // render o dia vem no horario de abertura (a cozinheira da
+        // noite, que entra 15:00, chega 08:00 em 24/12). O turno dela
+        // no cadastro continua sendo o da noite, entao nao se cobra
+        // dela o horario de sempre naquele dia.
+        const ehOTurnoDoDia = (turnoUnicoDoDia !== undefined && cod === turnoUnicoDoDia)
+                           || fechaCedoDe[iso] !== undefined;
 
         // regra 10 - turno permitido para esta pessoa
         if (!ehOTurnoDoDia) {
@@ -697,6 +724,19 @@ const Regras = (function () {
       // nao e problema.
 
       // ---- regra 15: dia com horario especial ----
+      // Alem do turno, o dia pode dizer QUEM trabalha, pelo horario de
+      // sempre de cada um: 24 e 25 sao do pessoal da noite, 31 e 01 do
+      // da manha. Quem esta escalado no dia do outro grupo e erro.
+      Object.keys(origemDoDia).forEach(iso => {
+        if (iso < ctx.inicio || iso > ctx.fim) return;
+        if (!trabalhaEm(p.id, iso)) return;
+        if (!foraPelaOrigem(p, iso)) return;
+        const lista = [...origemDoDia[iso]].join(', ');
+        avisar(15, 'erro', p, iso,
+          `${dataBR(iso)}: neste dia trabalha quem e do turno ${lista},`
+          + ` e o turno de sempre dela e ${p.turno_padrao}.`);
+      });
+
       // Dia em que a casa abre so um periodo. Naquele dia existe UM
       // turno e mais nenhum: quem trabalha, trabalha nele.
       Object.keys(especialDe).forEach(iso => {
