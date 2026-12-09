@@ -201,6 +201,7 @@ function revalidar() {
     setores: SETORES.filter(x => x.unidade_id === unidadeAtual),
     cobertura: COBERTURA.filter(c => cargosDaUnidade().some(g => g.id === c.cargo_id)),
     feriados: FERIADOS.filter(f => f.unidade_id === unidadeAtual),
+    especiais: ESPECIAIS.filter(e => e.unidade_id === unidadeAtual),
     coberturas: coberturasDoPeriodo(),
     dias: GRADE, prefixo: PREFIXO,
     inicio: inicioDaEscala(), fim: ultimoDia(),
@@ -1148,6 +1149,7 @@ function contextoGerador(manuais, marcados, de, poupa) {
     setores: SETORES.filter(x => x.unidade_id === unidadeAtual),
     cobertura: COBERTURA.filter(c => cargosU.some(g => g.id === c.cargo_id)),
     feriados: FERIADOS.filter(f => f.unidade_id === unidadeAtual),
+    especiais: ESPECIAIS.filter(e => e.unidade_id === unidadeAtual),
     coberturas: coberturasDoPeriodo(),
     fixos, inicio: ini, fim,
   };
@@ -1353,6 +1355,7 @@ async function rodarGerador() {
   const diag = Regras.validar({
     pessoas: ctx.pessoas, turnos: ctx.turnos, cargos: ctx.cargos,
     cobertura: ctx.cobertura, feriados: ctx.feriados,
+    especiais: ctx.especiais,
     // os setores vao junto: e neles que mora o comeco do rodizio da
     // 12x36. Sem eles o validador acha que o Salao nao reveza e cobra
     // de todo mundo a semana da 5x2.
@@ -1461,8 +1464,6 @@ const FAMILIA_TRAVA = {
     'quem pode cobrir o posto so poderia fazer isso na propria folga, e folga nao sobra'],
   'turno-fixo': ['o turno fixo',
     'o turno fixo dessas pessoas nao e aceito por nenhum posto do cargo delas'],
-  'descanso11': ['as 11 horas entre um turno e o seguinte',
-    'a sequencia de turnos nao deixa 11 horas de descanso'],
   'seguidos': ['o limite de dias seguidos de trabalho',
     'essas pessoas teriam que emendar mais dias do que a regra deixa'],
   '12x36': ['o rodizio da 12x36',

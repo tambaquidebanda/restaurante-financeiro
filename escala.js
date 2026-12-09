@@ -51,6 +51,7 @@ let menuAtual = 'cadastro';
 let abaAtual = 'equipe';
 let unidadeAtual = UNIDADES_ESCALA[0];
 let UNIDADES = [], SETORES = [], CARGOS = [], TURNOS = [], COBERTURA = [], FERIADOS = [], EQUIPE = [];
+let ESPECIAIS = [];                       // dias em que a casa abre so um periodo
 let CONFIG_ESCALA = [];                   // escala_config, uma linha por unidade
 let QUEM_COBRE = [];                      // escala_coberturas (nao confundir com COBERTURA,
                                           // que e a cobertura MINIMA por cargo e dia)
@@ -179,7 +180,7 @@ async function carregar() {
     ehAdmin = perfil?.is_admin === true;
 
     [UNIDADES, SETORES, CARGOS, TURNOS, COBERTURA, FERIADOS, EQUIPE, CONFIG_ESCALA,
-     QUEM_COBRE] = await Promise.all([
+     QUEM_COBRE, ESPECIAIS] = await Promise.all([
       sel('unidades', 'id,nome', q => q.in('id', UNIDADES_ESCALA)),
       sel('escala_setores', '*', q => q.order('ordem')),
       sel('escala_cargos', '*', q => q.order('ordem')),
@@ -189,6 +190,7 @@ async function carregar() {
       sel('rh_funcionarios', '*', q => q.order('nome')),
       sel('escala_config', '*').catch(() => []),
       sel('escala_coberturas', '*', q => q.order('data_inicio')).catch(() => []),
+      sel('escala_dias_especiais', '*', q => q.order('data')).catch(() => []),
     ]);
 
     const selU = document.getElementById('sel-unidade');
@@ -1876,7 +1878,116 @@ function telaFeriados() {
       marcada com 7 dias de antecedencia. Quem ja estava de folga ou faltou nao ganha.</div>
     ${tabela(futuros, 'Nenhum feriado daqui para frente.')}
     ${passados.length ? `<div class="linha-tit"><h2 class="disp">Ja passaram</h2></div>${tabela(passados, '')}` : ''}
+    ${blocoEspeciais()}
   `;
+}
+
+// ════════════════════════════════════════════════════════════════
+// DIAS COM HORARIO ESPECIAL
+// Dia em que a casa abre so um periodo. Naquele dia existe UM turno
+// e mais nenhum - nem o turno de sempre da pessoa, nem o turno fixo
+// dela. Vale para todos os setores.
+// ════════════════════════════════════════════════════════════════
+function blocoEspeciais() {
+  const hoje = new Date().toISOString().slice(0, 10);
+  const lista = ESPECIAIS
+    .filter(e => e.unidade_id === unidadeAtual && e.data >= hoje)
+    .sort((a, b) => a.data.localeCompare(b.data));
+
+  const linhas = lista.map(e => {
+    const [a, m, d] = e.data.split('-').map(Number);
+    const t = TURNOS.find(x => x.unidade_id === unidadeAtual && x.codigo === e.turno_codigo);
+    const faixa = t ? `${t.hora_inicio.slice(0, 5)} as ${t.hora_fim.slice(0, 5)}` : '';
+    return `<tr>
+      <td><strong>${dataBR(e.data)}</strong></td>
+      <td>${DIAS[new Date(a, m - 1, d).getDay()]}</td>
+      <td><span class="tag t-av">${esc(e.turno_codigo)}</span>
+        ${t ? `${esc(t.nome)} &middot; ${faixa}` : '<em>turno nao encontrado</em>'}</td>
+      <td>${esc(e.descricao || '')}</td>
+      <td style="text-align:right">${ehAdmin
+        ? `<button class="btn-mini" onclick="abrirEspecial('${e.id}')">Editar</button>` : ''}</td>
+    </tr>`;
+  }).join('');
+
+  return `
+    <div class="linha-tit" style="margin-top:28px">
+      <h2 class="disp">Dias com horario especial</h2>
+      ${ehAdmin ? '<button class="btn-pri" onclick="abrirEspecial()">+ Novo dia</button>' : ''}
+    </div>
+    <div class="sub">Dia em que a casa abre so um periodo. Naquele dia existe
+      <strong>um turno so</strong>, e ele vale para todo mundo &mdash; inclusive para
+      quem tem turno fixo ou turno de sempre. A cobertura tambem acompanha: as
+      exigencias do periodo que nao abre deixam de ser cobradas, e nao viram diaria.
+      <br>Ex.: 24 e 31 de dezembro so almoco; 25 de dezembro e 1&ordm; de janeiro so jantar.</div>
+    ${lista.length
+      ? `<div class="tbox"><table>
+          <thead><tr><th>Data</th><th>Dia</th><th>Turno unico</th><th>Observacao</th><th></th></tr></thead>
+          <tbody>${linhas}</tbody></table></div>`
+      : '<div class="vazio">Nenhum dia com horario especial daqui para frente.</div>'}
+  `;
+}
+
+function abrirEspecial(id) {
+  if (!ehAdmin) return;
+  const e = id ? ESPECIAIS.find(x => x.id === id) : null;
+  const ts = TURNOS.filter(t => t.unidade_id === unidadeAtual && t.trabalha)
+    .sort((a, b) => (a.hora_inicio || '').localeCompare(b.hora_inicio || ''));
+  modal(e ? 'Dia com horario especial' : 'Novo dia com horario especial', `
+    <div class="campos">
+      <div class="campo"><label>Data</label>
+        <input type="date" id="de-data" value="${esc(e?.data || '')}"></div>
+      <div class="campo"><label>Turno unico do dia</label>
+        <select id="de-turno">
+          <option value="">escolha...</option>
+          ${ts.map(t => `<option value="${esc(t.codigo)}" ${e?.turno_codigo === t.codigo ? 'selected' : ''}
+            >${esc(t.codigo)} &middot; ${esc(t.nome)} (${t.hora_inicio.slice(0, 5)} as ${t.hora_fim.slice(0, 5)})</option>`).join('')}
+        </select></div>
+      <div class="campo largo"><label>Observacao</label>
+        <input id="de-desc" value="${esc(e?.descricao || '')}" placeholder="ex.: vespera de Natal, so almoco"></div>
+    </div>
+    <div class="sub" style="margin-top:10px">Nesse dia os outros turnos deixam de existir
+      para todos os setores. Quem trabalha, trabalha neste. Quem estiver de folga,
+      ferias ou atestado continua como esta.</div>
+  `, `
+    ${e ? `<button class="btn-mini btn-perigo" onclick="excluirEspecial('${e.id}')">Excluir</button>` : '<span></span>'}
+    <div style="display:flex;gap:10px">
+      <button class="btn-sec" onclick="fecharModal()">Cancelar</button>
+      <button class="btn-pri" onclick="salvarEspecial(${e ? `'${e.id}'` : 'null'})">Salvar</button>
+    </div>
+  `);
+}
+
+async function salvarEspecial(id) {
+  if (!(await garantirSessao())) return;
+  const data = document.getElementById('de-data').value;
+  const turno_codigo = document.getElementById('de-turno').value;
+  if (!data || !turno_codigo) { toast('Informe a data e o turno.', 'erro'); return; }
+  const dados = {
+    unidade_id: unidadeAtual, data, turno_codigo,
+    descricao: document.getElementById('de-desc').value.trim() || null,
+  };
+  const r = id
+    ? await sb.from('escala_dias_especiais').update(dados).eq('id', id).select().single()
+    : await sb.from('escala_dias_especiais').insert(dados).select().single();
+  if (r.error) {
+    toast(/duplicate key/i.test(r.error.message)
+      ? 'Ja existe um horario especial nessa data.'
+      : 'Nao salvou: ' + r.error.message, 'erro');
+    return;
+  }
+  ESPECIAIS = id ? ESPECIAIS.map(x => x.id === id ? r.data : x) : ESPECIAIS.concat(r.data);
+  ESPECIAIS.sort((a, b) => a.data.localeCompare(b.data));
+  fecharModal(); pintar(); toast('Salvo.', 'ok');
+}
+
+async function excluirEspecial(id) {
+  const e = ESPECIAIS.find(x => x.id === id);
+  if (!e || !confirm(`Tirar o horario especial de ${dataBR(e.data)}?`)) return;
+  if (!(await garantirSessao())) return;
+  const { error } = await sb.from('escala_dias_especiais').delete().eq('id', id);
+  if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
+  ESPECIAIS = ESPECIAIS.filter(x => x.id !== id);
+  fecharModal(); pintar(); toast('Excluido.', 'ok');
 }
 
 function abrirFeriado(id) {

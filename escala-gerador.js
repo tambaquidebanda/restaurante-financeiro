@@ -152,6 +152,21 @@ const Gerador = (function () {
       return !!(t && t.trabalha);
     };
 
+    // =============================================================
+    // DIAS COM HORARIO ESPECIAL
+    // Dia em que a casa abre so um periodo: 24 e 31 de dezembro so
+    // almoco, 25 e 01 so jantar. Nesse dia existe UM turno e mais
+    // nenhum - nem o turno de sempre da pessoa, nem o turno fixo dela,
+    // nem os turnos de pessoa nomeada. Quem trabalha, trabalha nele.
+    // =============================================================
+    const especialDe = {};
+    (ctx.especiais || []).forEach(e => {
+      const t = turnoPor[e.turno_codigo];
+      if (t && t.trabalha) especialDe[e.data] = e.turno_codigo;
+    });
+    const codsEspeciais = [...new Set(Object.keys(especialDe).map(k => especialDe[k]))];
+    const ehEspecial = (iso) => especialDe[iso] !== undefined;
+
     // ---- turnos que cada pessoa pode receber (espelha a regra 10) ----
     function turnosDe(p) {
       const escala = R.tipoEscalaDe(p, cargoPor[p.cargo_id]);
@@ -214,7 +229,14 @@ const Gerador = (function () {
       if (!datas.some(iso => !fixo(p.id, iso))) {
         parados.push({ pessoa: p, motivo: 'mes ja preenchido' }); return;
       }
-      ativos.push({ p, turnos: ts, idx: ativos.length });
+      // No dia de horario especial o turno vale para TODO MUNDO, mesmo
+      // para quem tem turno fixo ou lista de turnos permitidos: naquele
+      // dia os outros horarios nao existem. Por isso ele entra na lista
+      // da pessoa - e `podeNoDia` cuida de ele so valer naquele dia.
+      const extra = codsEspeciais
+        .filter(cod => !ts.some(t => t.codigo === cod))
+        .map(cod => turnoPor[cod]).filter(Boolean);
+      ativos.push({ p, turnos: ts.concat(extra), turnosBase: ts, idx: ativos.length });
     });
     const porIdPessoa = {};
     ativos.forEach(a => { porIdPessoa[a.p.id] = a; });
@@ -271,11 +293,20 @@ const Gerador = (function () {
     // =============================================================
     // variaveis de pessoa x dia x turno
     // =============================================================
+    // Que turnos a pessoa pode receber NESTE dia. No dia de horario
+    // especial, so o turno do dia; nos outros, a lista normal dela.
+    const podeNoDia = (a, iso, cod) => {
+      const esp = especialDe[iso];
+      if (esp !== undefined) return cod === esp;
+      return (a.turnosBase || a.turnos).some(t => t.codigo === cod);
+    };
+
     ativos.forEach(a => {
       datas.forEach((iso, d) => {
         if (fixo(a.p.id, iso)) return;                 // dia ja decidido
         const L = Linha();
         a.turnos.forEach(t => {
+          if (!podeNoDia(a, iso, t.codigo)) return;
           bin.add(vx(a.idx, d, t.codigo));
           L.add(1, vx(a.idx, d, t.codigo));
         });
@@ -303,7 +334,7 @@ const Gerador = (function () {
       }
       const iso = datas[d];
       if (fixo(a.p.id, iso)) return { tipo: 'const', valor: fixo(a.p.id, iso) === cod ? 1 : 0 };
-      if (!a.turnos.some(t => t.codigo === cod)) return { tipo: 'const', valor: 0 };
+      if (!podeNoDia(a, iso, cod)) return { tipo: 'const', valor: 0 };
       return { tipo: 'var', nome: vx(a.idx, d, cod) };
     };
     // poe o termo na linha; o que for constante volta como numero
@@ -541,48 +572,13 @@ const Gerador = (function () {
 
     // =============================================================
     // regras 6 e 7: 11h entre jornadas, 35h em volta da folga unica
+    // -------------------------------------------------------------
+    // Nenhuma das duas trava a escala. As 11h do art. 66 e as 35h da
+    // Sumula 110 do TST, quando faltam, se pagam como hora extra - e
+    // nao vale deixar um posto descoberto, nem chamar diarista, por
+    // causa delas. Quem aponta e o validador, em ambar, para o RH
+    // lancar as horas que faltaram.
     // =============================================================
-    ativos.forEach(a => {
-      for (let d = -1; d < datas.length; d++) {
-        trabalhaveis.forEach(t1 => {
-          const fim1 = R.fimMin(t1);
-          if (fim1 === null) return;
-          const a1 = trabT(a, d, t1.codigo);
-          if (a1.tipo === 'const' && !a1.valor) return;        // nao faz esse turno nesse dia
-
-          // Uma linha por dia de saida, juntando todos os turnos de
-          // entrada proibidos: como a pessoa faz no maximo 1 turno por
-          // dia, somar os proibidos da o mesmo efeito com bem menos
-          // linhas (e o solver anda mais rapido).
-          // So o salto 1 (as 11h entre uma jornada e a seguinte) e
-          // proibicao. As 35h em volta de uma folga unica, pela Sumula
-          // 110 do TST, se pagam como hora extra - nao se evita gente
-          // na escala por causa delas, e muito menos se chama diarista.
-          // O validador continua avisando quando acontece.
-          [1].forEach(salto => {
-            const d2 = d + salto;
-            if (d2 < 0 || d2 >= datas.length) return;
-
-            const L = Linha(); let c = 0, achou = false;
-            c += poe(L, 1, a1);
-            trabalhaveis.forEach(t2 => {
-              const ini2 = R.inicioMin(t2);
-              if (ini2 === null) return;
-              const descanso = salto * 1440 + ini2 - fim1;
-              if (descanso >= (salto === 1 ? R.LIMITE_11H : R.LIMITE_35H)) return;
-              const a2 = trabT(a, d2, t2.codigo);
-              if (a2.tipo === 'const' && !a2.valor) return;
-              achou = true;
-              c += poe(L, 1, a2);
-            });
-            if (!achou) return;
-            // no salto 2 so e proibido quando o dia do meio for folga
-            if (salto === 2) c += poe(L, -1, trab(a, d + 1));
-            por(L, '<= ' + (1 - c), (salto === 1 ? 'descanso11#' : 'descanso35#') + a.idx);
-          });
-        });
-      }
-    });
 
     // =============================================================
     // preferencia: ficar no turno de costume
@@ -598,10 +594,10 @@ const Gerador = (function () {
         const nome = `tr${a.idx}_${d}`;
         bin.add(nome); obj.add(PESO.troca, nome);
         minhas.push(nome);
-        const L = Linha();
-        fora.forEach(t => L.add(1, vx(a.idx, d, t.codigo)));
+        const L = Linha(); let cf = 0;
+        fora.forEach(t => { cf += poe(L, 1, trabT(a, d, t.codigo)); });
         L.add(-1, nome);
-        por(L, '<= 0', 'troca');
+        por(L, '<= ' + (0 - cf), 'troca');
       });
 
       // ---- revezar: a conta cresce a cada troca da MESMA pessoa ----
@@ -672,9 +668,14 @@ const Gerador = (function () {
       datas.forEach((iso, d) => {
         const g = `g${gi}_${d}`;
         bin.add(g);
+        // Dia de horario especial: a turma deixa de ser fechada. Como
+        // todo mundo faz o mesmo horario nesse dia, o grupo pode se
+        // dividir - e e disso que o rodizio de Natal x Ano Novo
+        // precisa, que nao segue Almoco e Jantar.
+        const fechadaHoje = fechada && !ehEspecial(iso);
         membros.forEach(a => {
           const w = trab(a, d);
-          if (fechada) {
+          if (fechadaHoje) {
             // Dia ja decidido - ferias, atestado, semana importada,
             // marcacao a mao - nao entra: senao as ferias de uma pessoa
             // mandariam o grupo inteiro folgar junto com ela.
@@ -684,6 +685,7 @@ const Gerador = (function () {
             por(L, '= 0', 'turma-fechada#' + a.idx);
             return;
           }
+          if (fechada && ehEspecial(iso)) return;   // grupo liberado nesse dia
           const dv = `jt${gi}_${a.idx}_${d}`;
           bin.add(dv); obj.add(PESO.junto, dv);
           // trabalhou num dia em que a turma folgou
@@ -891,6 +893,7 @@ const Gerador = (function () {
 
       datas.forEach((iso, d) => {
         if (R.diaSemana(iso) !== c.dia_semana) return;
+        if (ehEspecial(iso) && !aceita(especialDe[iso])) return;
         c.cargos_extra.forEach(origem => {
           (pessoasDoCargo[origem] || []).forEach(p => {
             if (soEstes && !soEstes.has(p.id)) return;
@@ -952,6 +955,11 @@ const Gerador = (function () {
 
       datas.forEach((iso, d) => {
         if (R.diaSemana(iso) !== c.dia_semana) return;
+        // Dia de horario especial: so vale a exigencia que o turno do
+        // dia atende. Em 24/12, que e so almoco, a linha "Noite" nao se
+        // cobra - e nao vira buraco nem diaria; e a "Total do dia", que
+        // nao diz turno, continua valendo inteira.
+        if (ehEspecial(iso) && !aceita(especialDe[iso])) return;
 
         const L = Linha(); let c0 = 0;
 
@@ -1286,7 +1294,7 @@ onmessage = function (ev) {
     // acima de todo o resto.
     'turma-fechada': 50000,
     'semana': 40000, 'semana-parcial': 40000,
-    'seguidos': 20000, 'descanso11': 20000,
+    'seguidos': 20000,
     'feriado-par': 45000,
     'folga-permitida': 15000, 'turno-fixo': 15000,
   };
@@ -1375,7 +1383,7 @@ onmessage = function (ev) {
   const ORDEM = ['cobertura-nomeada', 'feriado-par', '12x36', 'turma-fechada',
                  'semana', 'folga-colada', 'folga-permitida', 'domingo-justo',
                  'cobertura-manual', 'z-so-na-folga', 'turno-fixo',
-                 'descanso11', 'seguidos', 'par', 'semana-parcial'];
+                 'seguidos', 'par', 'semana-parcial'];
 
   // Devolve { familia, idx[] } ou null se nem tirando uma familia inteira fecha.
   async function porQueNaoFecha(m, segundos) {

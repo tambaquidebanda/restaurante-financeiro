@@ -257,6 +257,14 @@ const Regras = (function () {
     const cargoPor = {};
     (ctx.cargos || []).forEach(c => { cargoPor[c.id] = c; });
 
+    // Dias com horario especial: a casa abre so um periodo, e naquele
+    // dia existe UM turno e mais nenhum. data -> codigo do turno.
+    const especialDe = {};
+    (ctx.especiais || []).forEach(e => {
+      const t = turnoPor[e.turno_codigo];
+      if (t && t.trabalha) especialDe[e.data] = e.turno_codigo;
+    });
+
     const feriadoEm = {};
     (ctx.feriados || []).forEach(f => { feriadoEm[f.data] = f; });
 
@@ -446,8 +454,13 @@ const Regras = (function () {
           const folga = (n + salto) * 1440 + inicioMin(t2) - fimAbs;
 
           if (salto === 1 && folga < LIMITE_11H) {
-            avisar(6, 'erro', p, iso2,
-              `sai ${t1.codigo} as ${t1.hora_fim.slice(0, 5)} de ${dataBR(iso)} e entra ${t2.codigo} as ${t2.hora_inicio.slice(0, 5)} de ${dataBR(iso2)}: ${(folga / 60).toFixed(1)}h de descanso, o minimo e 11h.`);
+            // Art. 66 da CLT. Faltando descanso, as horas que faltaram
+            // se pagam como hora extra - nao e proibicao, e nao vale
+            // chamar diarista por isso. Aviso, para o RH lancar.
+            const faltam = LIMITE_11H - folga;
+            avisar(6, 'aviso', p, iso2,
+              `sai ${t1.codigo} as ${t1.hora_fim.slice(0, 5)} de ${dataBR(iso)} e entra ${t2.codigo} as ${t2.hora_inicio.slice(0, 5)} de ${dataBR(iso2)}: ${(folga / 60).toFixed(1)}h de descanso, o minimo e 11h.`
+              + ` RH: lancar ${emHoras(faltam)} como hora extra.`);
           }
           if (salto === 2 && folga < LIMITE_35H) {
             // Sumula 110 do TST: faltando as 35h em volta da folga unica,
@@ -549,6 +562,21 @@ const Regras = (function () {
       // (regra 5, acima) e nao ha maximo. Folgar mais domingos e bom,
       // nao e problema.
 
+      // ---- regra 15: dia com horario especial ----
+      // Dia em que a casa abre so um periodo. Naquele dia existe UM
+      // turno e mais nenhum: quem trabalha, trabalha nele.
+      Object.keys(especialDe).forEach(iso => {
+        if (iso < ctx.inicio || iso > ctx.fim) return;
+        const cod = codigoEm(p.id, iso);
+        if (!cod) return;
+        const t = turnoPor[cod];
+        if (!t || !t.trabalha) return;                 // folga, ferias, atestado: tudo bem
+        if (cod === especialDe[iso]) return;
+        avisar(15, 'erro', p, iso,
+          `${dataBR(iso)} e dia de horario especial: so existe o turno`
+          + ` ${especialDe[iso]}, e ela esta em ${cod}.`);
+      });
+
       // ---- regra 14: teto de horas da semana ----
       // EC 141/2026: 42h por semana ate 15/12/2027, 40h dali em diante.
       // Soma so a jornada (sem o intervalo) e conta a hora noturna
@@ -644,7 +672,16 @@ const Regras = (function () {
     datas.forEach(iso => {
       const ds = diaSemana(iso);
       porDia[iso] = {};
-      const doDia = (ctx.cobertura || []).filter(c => c.dia_semana === ds);
+      // Dia de horario especial: so vale a exigencia que o turno do dia
+      // atende. Em 24/12, que e so almoco, a linha "Noite" nao se cobra
+      // - nao vira buraco nem diaria. A "Total do dia", que nao diz
+      // turno, continua valendo inteira.
+      const espHoje = especialDe[iso];
+      const doDia = (ctx.cobertura || []).filter(c => {
+        if (c.dia_semana !== ds) return false;
+        if (espHoje === undefined) return true;
+        return !c.turnos || !c.turnos.length || c.turnos.indexOf(espHoje) >= 0;
+      });
 
       // ---- pre-passo: quem do "quem mais pode cobrir" sai do posto hoje
       // O gerador desconta a pessoa do cargo dela (emprestado). Aqui tem
