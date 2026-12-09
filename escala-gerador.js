@@ -38,7 +38,8 @@ const Gerador = (function () {
     diaria: 1000,     // faltou alguem para a cobertura minima
     diaria2: 10000,   // o SEGUNDO buraco do mesmo cargo no mesmo dia:
                       // melhor um setor com um furo do que um setor vazio
-    excesso: 200,     // passou do teto de gente que o cargo aceita no dia
+    // (o teto de gente no dia deixou de ser peso em 09/12/2026 -
+    //  virou restricao, veja 'teto' mais abaixo e na lista do CEDE)
     separada: 12,     // 5x2 com as duas folgas separadas
     junto: 25,        // destoou do dia de folga do seu grupo
     troca: 4,         // trabalhou fora do turno de costume
@@ -64,12 +65,29 @@ const Gerador = (function () {
     reveza: 40,       // trabalhou nos DOIS feriados do par, ou folgou
                       // nos dois. O combinado e revezar: quem trabalha
                       // no Natal folga no Ano Novo, e vice-versa.
-    descanso11: 15,   // emendou um turno que fecha a casa com outro que
-                      // abre cedo, deixando menos de 11h de descanso.
-                      // Nao e proibicao - o que falta se paga como hora
-                      // extra - mas quando o modelo PODE escolher o
-                      // horario (setor em rodizio) nao ha razao para
-                      // escolher o que custa hora extra.
+    // ---------------------------------------------------------------
+    // A ordem de prioridade do Salao, combinada em 09/12/2026:
+    //   1. minimo e maximo por dia   (restricao, nao peso)
+    //   2. descanso de 11h           descanso11 = 150
+    //   3. equilibrio A/B por pessoa equilibraAB = 100
+    //   4. evitar a hora extra das 35h descanso35 = 15
+    // Os numeros so precisam respeitar essa ordem entre si e ficar
+    // abaixo da diaria (1000), que e o item 1. O maximo do dia nem
+    // peso tem mais: e restricao.
+    // ---------------------------------------------------------------
+    descanso11: 150,  // emendou um turno que fecha a casa com outro que
+                      // abre cedo, deixando menos de 11h. Quase
+                      // proibicao: so cede quando a unica saida e
+                      // deixar o salao fora do minimo ou do maximo - e
+                      // ai o aviso ambar vai para o RH lancar a hora
+                      // extra. Fica abaixo da diaria (1000) de
+                      // proposito: a cobertura manda nele.
+    equilibraAB: 100, // cada dia de diferenca ALEM DE 2 entre quantas
+                      // vezes a pessoa entrou no primeiro horario e no
+                      // segundo. Abaixo das 11h e acima das 35h.
+    descanso35: 15,   // folga unica com menos de 35h em volta. O mais
+                      // fraco dos quatro: se evitar isto desequilibrar
+                      // A e B alem de 2, aceita a hora extra.
     parelho: 60,      // cada dia de distancia entre quem mais trabalha e
                       // quem menos trabalha dentro do mesmo cargo. Vale
                       // mais que folga seguida (12) e que o 4o dia (30),
@@ -188,17 +206,60 @@ const Gerador = (function () {
     };
 
     // =============================================================
-    // DIAS COM HORARIO ESPECIAL
-    // Dia em que a casa abre so um periodo: 24 e 31 de dezembro so
-    // almoco, 25 e 01 so jantar. Nesse dia existe UM turno e mais
-    // nenhum - nem o turno de sempre da pessoa, nem o turno fixo dela,
-    // nem os turnos de pessoa nomeada. Quem trabalha, trabalha nele.
+    // DIAS COM HORARIO ESPECIAL - dois jeitos
+    // -------------------------------------------------------------
+    // TURNO UNICO (25/12, 01/01): a casa abre so a noite e existe UM
+    //   turno, que vale para todo mundo - nem o turno de sempre da
+    //   pessoa, nem o fixo, nem os de pessoa nomeada.
+    //
+    // FECHA MAIS CEDO (24/12, 31/12): a casa abre so o almoco, mas
+    //   cada um entra no horario normal dele e todos saem na mesma
+    //   hora. Para o modelo e um dia COMUM: mesmos turnos, mesma
+    //   cobertura do dia da semana. A unica diferenca esta na hora de
+    //   saida, que o descanso de 11h e as 35h tem de usar.
     // =============================================================
     const especialDe = {};
+    const fechaCedoDe = {};
     (ctx.especiais || []).forEach(e => {
+      if (e.tipo === 'fecha_cedo' || (!e.turno_codigo && e.hora_fim)) {
+        if (e.hora_fim) fechaCedoDe[e.data] = String(e.hora_fim).slice(0, 5);
+        return;
+      }
       const t = turnoPor[e.turno_codigo];
       if (t && t.trabalha) especialDe[e.data] = e.turno_codigo;
     });
+    // hora de saida da pessoa NAQUELE dia
+    const fimNoDia = (iso, t) => {
+      const h = fechaCedoDe[iso];
+      const f = R.fimMin(t);
+      if (!h || f === null) return f;
+      const lim = R.hhmmEmMin(h), i = R.inicioMin(t);
+      if (i !== null && i >= lim) return f;
+      return Math.min(f, lim);
+    };
+
+    // Numeros proprios de um dia especial (minimo/maximo por cargo).
+    const ajustesDe = {};
+    (ctx.especiais || []).forEach(e => {
+      (e.ajustes || []).forEach(x => {
+        ajustesDe[e.data + '|' + x.cargo_id + '|' + (x.rotulo || '')] = x;
+      });
+    });
+    const temAjuste = Object.keys(ajustesDe).length > 0;
+    function minMaxNoDia(iso, c) {
+      let mn = c.minimo || 0;
+      let mx = (c.maximo === null || c.maximo === undefined || c.maximo === '')
+        ? null : Number(c.maximo);
+      if (temAjuste) {
+        const a = ajustesDe[iso + '|' + c.cargo_id + '|' + (c.rotulo || '')];
+        if (a) {
+          if (a.minimo !== null && a.minimo !== undefined && a.minimo !== '') mn = Number(a.minimo);
+          if ('maximo' in a) mx = (a.maximo === '' || a.maximo === null) ? null : Number(a.maximo);
+        }
+      }
+      if (mx !== null) mx = Math.max(mx, mn);
+      return { minimo: mn, maximo: mx };
+    }
     const codsEspeciais = [...new Set(Object.keys(especialDe).map(k => especialDe[k]))];
     const ehEspecial = (iso) => especialDe[iso] !== undefined;
 
@@ -243,6 +304,11 @@ const Gerador = (function () {
       }
       if (p.hora_limite) {
         const lim = R.hhmmEmMin(p.hora_limite);
+        // De proposito o filtro e por TURNO, nao por dia: em dia que
+        // fecha mais cedo ate a Turma B sairia dentro do limite, mas
+        // dar esse turno a ela aqui o deixaria valendo no mes inteiro.
+        // Fica de fora - o validador ja sabe que naquele dia nao e
+        // furo, entao escalar a mao continua possivel.
         lista = lista.filter(t => {
           const f = R.fimMin(t);
           if (f === null) return true;
@@ -752,38 +818,107 @@ const Gerador = (function () {
     // CLT mandam PAGAR o que faltou, nao proibem a escala. O aviso
     // ambar para o RH continua saindo do validador do mesmo jeito.
     // =============================================================
+    // Pares de horario (sai no dia 1, entra no dia 2) que deixam menos
+    // descanso do que a lei pede. `salto` 1 e dia seguido, 2 e com a
+    // folga unica no meio (35h). A hora de SAIDA vem do dia, nao do
+    // turno: em dia que fecha mais cedo todo mundo sai junto.
+    const MIN_SEGUIDO = 11 * 60, MIN_FOLGA = 35 * 60;
+    function curtoEntre(a, iso1, iso2, salto) {
+      const alvo = salto === 1 ? MIN_SEGUIDO : MIN_FOLGA;
+      const fora = [];
+      a.turnos.forEach(t1 => {
+        const fim = fimNoDia(iso1, t1);
+        if (fim === null) return;
+        a.turnos.forEach(t2 => {
+          const ini = R.inicioMin(t2);
+          if (ini === null) return;
+          if ((ini + salto * 1440) - fim < alvo) fora.push([t1.codigo, t2.codigo]);
+        });
+      });
+      return fora;
+    }
+
+    // Horarios que a cobertura de um cargo cobra por nome, em ordem.
+    // No Salao: "Turma A" pede ["A"] e "Turma B" pede ["B"].
+    const rodizioPorCargo = {};
+    function horariosDoRodizio(cid) {
+      if (cid in rodizioPorCargo) return rodizioPorCargo[cid];
+      const vistos = [];
+      (ctx.cobertura || []).forEach(c => {
+        if (c.cargo_id !== cid) return;
+        if (!c.turnos || c.turnos.length !== 1) return;   // so o rotulo de UM turno
+        if (vistos.indexOf(c.turnos[0]) < 0) vistos.push(c.turnos[0]);
+      });
+      rodizioPorCargo[cid] = vistos;
+      return vistos;
+    }
+
     if (temRodizio) {
-      const DESCANSO_MIN = 11 * 60;
       ativos.forEach(a => {
         if (!rodiziaTurnoDe(a.p)) return;
-        // pares de horario (ontem, hoje) que deixam menos de 11h
-        const curtos = [];
-        a.turnos.forEach(t1 => {
-          a.turnos.forEach(t2 => {
-            const fim = R.fimMin(t1), ini = R.inicioMin(t2);
-            if (fim === null || ini === null) return;
-            // fim pode passar da meia-noite (B sai 24:00); o dia
-            // seguinte comeca em 1440
-            const folga = (ini + 1440) - fim;
-            if (folga < DESCANSO_MIN) curtos.push([t1.codigo, t2.codigo]);
+        // comeca em -1 para pegar a emenda com o mes anterior: o dia
+        // de la ja esta decidido, mas o primeiro dia daqui ainda nao
+        for (let d = -1; d + 1 < datas.length; d++) {
+          const iso1 = d < 0 ? R.maisDias(datas[0], d) : datas[d];
+          const iso2 = datas[d + 1];
+          curtoEntre(a, iso1, iso2, 1).forEach(([c1, c2]) => {
+            const v1 = trabT(a, d, c1), v2 = trabT(a, d + 1, c2);
+            // os dois ja decididos: nada a escolher, nao vale variavel
+            if (v1.tipo !== 'var' && v2.tipo !== 'var') return;
+            const nome = `d11_${a.idx}_${d}_${c1}_${c2}`;
+            bin.add(nome); obj.add(PESO.descanso11, nome);
+            const L = Linha(); let c = 0;
+            c += poe(L, 1, v1);
+            c += poe(L, 1, v2);
+            L.add(-1, nome);
+            por(L, '<= ' + (1 - c), 'descanso11');
           });
-        });
-        if (curtos.length) {
-          // comeca em -1 para pegar a emenda com o mes anterior: o dia
-          // de la ja esta decidido, mas o primeiro dia daqui ainda nao
-          for (let d = -1; d + 1 < datas.length; d++) {
-            curtos.forEach(([c1, c2]) => {
-              const v1 = trabT(a, d, c1), v2 = trabT(a, d + 1, c2);
-              // os dois ja decididos: nada a escolher, nao vale variavel
-              if (v1.tipo !== 'var' && v2.tipo !== 'var') return;
-              const nome = `d11_${a.idx}_${d}_${c1}_${c2}`;
-              bin.add(nome); obj.add(PESO.descanso11, nome);
-              const L = Linha(); let c = 0;
-              c += poe(L, 1, v1);
-              c += poe(L, 1, v2);
-              L.add(-1, nome);
-              por(L, '<= ' + (1 - c), 'descanso11');
+        }
+
+        // ---- equilibrio entre os horarios de entrada ----
+        // Sem isto a conta fecha torta: na escala de dezembro a
+        // Lisaianny entrou 12 vezes as 10:00 e 2 as 12:00, e o Diego 3
+        // e 11. Ninguem combinou isso - e so o que sobrou depois que o
+        // resto do modelo se acomodou. A regra: no periodo inteiro, a
+        // diferenca entre um horario e outro fica em no maximo 2.
+        //
+        // Passar disso nao e proibido, custa `equilibraAB` por dia de
+        // diferenca a mais. Assim ele desempata a favor do parelho, mas
+        // cede para o minimo, para o maximo e para as 11h - e as 35h,
+        // que custam menos, e que cedem para ele.
+        // Quais horarios se comparam: os que a cobertura DO CARGO
+        // cobra por nome - no Salao, "Turma A" (A) e "Turma B" (B).
+        // Nao da para comparar com M, I ou N: ninguem faz esses no dia
+        // a dia, e exigir parelho com eles nao quer dizer nada.
+        const codsAB = horariosDoRodizio(a.p.cargo_id)
+          .filter(cod => a.turnos.some(t => t.codigo === cod));
+        if (codsAB.length >= 2) {
+          const linhasPorCod = [], constPorCod = [];
+          codsAB.forEach(cod => {
+            const L = Linha(); let c = 0;
+            datas.forEach((iso, d) => {
+              // dia de turno unico nao e nem A nem B: fica de fora
+              if (ehEspecial(iso)) return;
+              c += poe(L, 1, trabT(a, d, cod));
             });
+            linhasPorCod.push(L); constPorCod.push(c);
+          });
+          const algumLivre = linhasPorCod.some(L => !L.vazia());
+          if (algumLivre) {
+            const g = `ab_${a.idx}`;
+            ger.add(g); obj.add(PESO.equilibraAB, g);
+            // para cada par de horarios: n_i - n_j <= 2 + g
+            for (let i = 0; i < codsAB.length; i++) {
+              for (let j = 0; j < codsAB.length; j++) {
+                if (i === j) continue;
+                const L = Linha();
+                linhasPorCod[i].pares().forEach(([k, n]) => L.add(k, n));
+                linhasPorCod[j].pares().forEach(([k, n]) => L.add(-k, n));
+                L.add(-1, g);
+                if (L.vazia()) continue;
+                por(L, '<= ' + (2 - constPorCod[i] + constPorCod[j]), 'equilibra-ab');
+              }
+            }
           }
         }
 
@@ -796,26 +931,18 @@ const Gerador = (function () {
         // So importa onde o modelo ESCOLHE o horario. Voltar as 12:00 em
         // vez de 10:00 fecha as 35h e nao tira ninguem do salao, entao
         // nao ha razao para pagar a hora extra.
-        const DESCANSO_FOLGA = 35 * 60;
-        const curtos2 = [];
-        a.turnos.forEach(t1 => {
-          a.turnos.forEach(t2 => {
-            const fim = R.fimMin(t1), ini = R.inicioMin(t2);
-            if (fim === null || ini === null) return;
-            if ((ini + 2880) - fim < DESCANSO_FOLGA) curtos2.push([t1.codigo, t2.codigo]);
-          });
-        });
-        if (!curtos2.length) return;
         // idem: -2 pega a folga unica que comecou no mes anterior
         for (let d = -2; d + 2 < datas.length; d++) {
           const meio = trab(a, d + 1);
           // o dia do meio ja decidido como TRABALHO: nao e folga unica
           if (meio.tipo === 'const' && meio.valor === 1) continue;
-          curtos2.forEach(([c1, c2]) => {
+          const isoA = d < 0 ? R.maisDias(datas[0], d) : datas[d];
+          const isoB = datas[d + 2];
+          curtoEntre(a, isoA, isoB, 2).forEach(([c1, c2]) => {
             const v1 = trabT(a, d, c1), v2 = trabT(a, d + 2, c2);
             if (v1.tipo !== 'var' && v2.tipo !== 'var') return;
             const nome = `d35_${a.idx}_${d}_${c1}_${c2}`;
-            bin.add(nome); obj.add(PESO.descanso11, nome);
+            bin.add(nome); obj.add(PESO.descanso35, nome);
             // trabalhou em c1, folgou no meio e voltou em c2
             //   v1 + v2 - meio - nome <= 1
             const L = Linha(); let c = 0;
@@ -1037,28 +1164,44 @@ const Gerador = (function () {
       const ano   = ['-12-31', '-01-01'].map(acha).filter(d => d !== null);
       if (!natal.length || !ano.length) return;      // os quatro dias nao caem nesta escala
 
-      // dentro de cada par, os dias andam juntos
-      const juntar = (a, lista, marca) => {
-        for (let i = 0; i + 1 < lista.length; i++) {
-          const t1 = trab(a, lista[i]), t2 = trab(a, lista[i + 1]);
-          if (t1.tipo === 'const' && t2.tipo === 'const') continue;
-          const L = Linha(); let c = 0;
-          c += poe(L, 1, t1);
-          c += poe(L, -1, t2);
-          por(L, '= ' + (0 - c), marca + '#' + a.idx);
-        }
+      // Cada pessoa pertence a UM par e nunca trabalha no outro.
+      // Dentro do seu par ela trabalha o que a cobertura pedir - pode
+      // folgar um dos dois dias. Ajuste de 09/12/2026: antes era
+      // "trabalha nos dois ou folga nos dois", e quando o dia pedia
+      // menos gente que o tamanho do grupo (24 e 31 sao quintas, com 4
+      // garcons, e o grupo tem 5) o modelo tinha de passar do maximo.
+      // Agora um folga - e segue sem trabalhar no outro par.
+      //
+      // Na conta: g = 1 quer dizer "esta pessoa e do Ano Novo".
+      //   trabalha(24) + trabalha(25) <= 2*(1-g)
+      //   trabalha(31) + trabalha(01) <= 2*g
+      const gPar = (a) => 'fp' + a.idx;
+
+      const ladoDo = (a, lista, quando) => {
+        // quando = 0 (Natal, proibido se g=1) ou 1 (Ano Novo, se g=0)
+        const L = Linha(); let c = 0, livres = 0;
+        lista.forEach(d => {
+          const t = trab(a, d);
+          c += poe(L, 1, t);
+          if (t.tipo === 'var') livres++;
+        });
+        if (!livres) return c;                 // os dias ja estao decididos
+        const n = lista.length;
+        // quando=0:  soma + n*g <= n       |  quando=1:  soma - n*g <= 0
+        L.add(quando === 0 ? n : -n, gPar(a));
+        por(L, '<= ' + ((quando === 0 ? n : 0) - c), 'feriado-par#' + a.idx);
+        return c;
       };
 
       ativos.forEach(a => {
-        juntar(a, natal, 'feriado-par');
-        juntar(a, ano, 'feriado-par');
-        // e os dois pares sao opostos: trabalha num, folga no outro
-        const t1 = trab(a, natal[0]), t2 = trab(a, ano[0]);
-        if (t1.tipo === 'const' && t2.tipo === 'const') return;
-        const L = Linha(); let c = 0;
-        c += poe(L, 1, t1);
-        c += poe(L, 1, t2);
-        por(L, '= ' + (1 - c), 'feriado-par#' + a.idx);
+        const livre = natal.concat(ano).some(d => trab(a, d).tipo === 'var');
+        if (!livre) return;                    // tudo ja gravado a mao
+        bin.add(gPar(a));
+        const cN = ladoDo(a, natal, 0);
+        const cA = ladoDo(a, ano, 1);
+        // dias ja gravados como TRABALHO mandam de que lado ela esta
+        if (cN > 0) por(Linha().add(1, gPar(a)), '= 0', 'feriado-par#' + a.idx);
+        if (cA > 0) por(Linha().add(1, gPar(a)), '= 1', 'feriado-par#' + a.idx);
       });
     })();
 
@@ -1279,6 +1422,11 @@ const Gerador = (function () {
           ? ((cod) => cod === especialDe[iso]) : aceitaBase;
         const cods = ehEspecial(iso) ? [especialDe[iso]] : codsBase;
 
+        // numeros DAQUELE dia: o cadastro do dia especial pode pedir
+        // menos (ou mais) gente que a cobertura normal do dia da semana
+        const nums = minMaxNoDia(iso, c);
+        const mnDia = nums.minimo;
+
         const L = Linha(); let c0 = 0;
 
         // gente do proprio cargo neste turno
@@ -1358,9 +1506,9 @@ const Gerador = (function () {
         diarias.push({
           nome: s, data: iso, cargo_id: c.cargo_id,
           cargo: (cargoPor[c.cargo_id] || {}).nome || '?',
-          rotulo: c.rotulo, turnos: c.turnos, minimo: c.minimo || 0,
+          rotulo: c.rotulo, turnos: c.turnos, minimo: mnDia,
         });
-        por(L, '>= ' + ((c.minimo || 0) - c0), 'cobertura');
+        por(L, '>= ' + (mnDia - c0), 'cobertura');
 
         // ---- ideal: o alvo, acima do minimo ----
         // O minimo e o piso: abaixo dele abre diaria. O ideal e onde a
@@ -1368,8 +1516,9 @@ const Gerador = (function () {
         // objetivo e sai no relatorio, mas nao chama ninguem de fora.
         // Por isso a folga do ideal pesa menos que uma diaria.
         const idl = (c.ideal === null || c.ideal === undefined || c.ideal === '')
-          ? null : Math.max(Number(c.ideal), c.minimo || 0);
-        if (idl !== null && idl > (c.minimo || 0)) {
+          ? null : Math.min(Math.max(Number(c.ideal), mnDia),
+                            nums.maximo === null ? Infinity : nums.maximo);
+        if (idl !== null && idl > mnDia) {
           const Li = Linha(); let ci0 = 0;
           (pessoasDoCargo[c.cargo_id] || []).forEach(p => {
             const a = porIdPessoa[p.id];
@@ -1387,10 +1536,14 @@ const Gerador = (function () {
         }
 
         // ---- teto: quanta gente o cargo aceita neste dia ----
-        // E solto de proposito: se nao der para respeitar, o gerador
-        // passa do teto e paga o preco, em vez de travar.
-        const teto = (c.maximo === null || c.maximo === undefined || c.maximo === '')
-          ? null : Math.max(Number(c.maximo), c.minimo || 0);
+        // RESTRICAO, nao preferencia (decisao de 09/12/2026). Antes era
+        // solta: passar do teto custava caro e o gerador passava quando
+        // o resto apertava - foi assim que sairam 7 cumins num sabado
+        // de 6 e 5 garcons numa quinta de 4. Agora ele nao passa.
+        // Se nao existir escala NENHUMA respeitando o teto, a familia
+        // 'teto' esta na lista do CEDE: o modelo afrouxa o minimo
+        // possivel e a tela diz onde e quanto, em vez de ceder calado.
+        const teto = nums.maximo;
         if (teto !== null) {
           const Lt = Linha(); let ct = 0;
           (pessoasDoCargo[c.cargo_id] || []).forEach(p => {
@@ -1402,9 +1555,6 @@ const Gerador = (function () {
             if (aceita(e.cod)) Lt.add(-1, e.z);
           });
           (zDaExigencia[ci + '|' + d] || []).forEach(z => Lt.add(1, z));
-          const ex = `ex${ci}_${d}`;
-          ger.add(ex); obj.add(PESO.excesso, ex);
-          Lt.add(-1, ex);
           por(Lt, '<= ' + (teto - ct), 'teto');
         }
       });
@@ -1640,6 +1790,10 @@ onmessage = function (ev) {
     'seguidos': 20000,
     'feriado-par': 45000,
     'folga-permitida': 15000, 'turno-fixo': 15000,
+    // O maximo de gente no dia e restricao desde 09/12/2026. Cede
+    // alto: so quando nao existe escala nenhuma com ele em pe, e ai a
+    // tela diz em que dia e por quanto passou.
+    'teto': 48000,
   };
 
   // `tirar(r, i)` opcional: linhas a jogar fora de vez. Serve para a

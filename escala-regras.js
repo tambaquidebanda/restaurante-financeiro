@@ -311,13 +311,59 @@ const Regras = (function () {
       return !!(st && st.rodizio_turno);
     }
 
-    // Dias com horario especial: a casa abre so um periodo, e naquele
-    // dia existe UM turno e mais nenhum. data -> codigo do turno.
-    const especialDe = {};
+    // ---------------------------------------------------------------
+    // DIAS COM HORARIO ESPECIAL - dois jeitos diferentes
+    // ---------------------------------------------------------------
+    // TURNO UNICO (25/12, 01/01): a casa abre so a noite e existe UM
+    //   turno, que vale para todo mundo. Ninguem fica no horario de
+    //   sempre dele.
+    //
+    // FECHA MAIS CEDO (24/12, 31/12): a casa abre so o almoco, mas cada
+    //   um entra no horario normal dele - Turma A 10:00, Turma B 12:00,
+    //   M 08:00, I 11:36 - e TODOS saem na mesma hora. Como as pessoas
+    //   continuam em A e em B de verdade, a cobertura do dia e a normal
+    //   do dia da semana, e as linhas "Turma A" e "Turma B" valem
+    //   igual a qualquer outra quinta.
+    //
+    // So o turno unico precisa daquela escolha de qual cobertura vale
+    // no dia (o rotulo que atravessa o dia, a caixinha dos setores que
+    // abrem): e para ela que essa regra nasceu.
+    const especialDe = {};       // data -> codigo do turno (turno unico)
+    const fechaCedoDe = {};      // data -> hora de saida, 'HH:MM'
     (ctx.especiais || []).forEach(e => {
+      if (e.tipo === 'fecha_cedo' || (!e.turno_codigo && e.hora_fim)) {
+        if (e.hora_fim) fechaCedoDe[e.data] = String(e.hora_fim).slice(0, 5);
+        return;
+      }
       const t = turnoPor[e.turno_codigo];
       if (t && t.trabalha) especialDe[e.data] = e.turno_codigo;
     });
+
+    // Quanto ela trabalha naquele dia, ja com a hora noturna reduzida.
+    // Em dia que fecha mais cedo nao existe hora noturna nenhuma: todo
+    // mundo sai antes das 22h.
+    function jornadaDoDia(iso, t) {
+      const h = fechaCedoDe[iso];
+      if (!h) return jornadaComNoturnaMin(t);
+      const i = inicioMin(t), f = fimDoDia(iso, t);
+      if (i === null || f === null || f <= i) return 0;
+      const inter = Number(t.intervalo_min || 0) || 0;
+      return Math.max(0, (f - i) - inter);
+    }
+
+    // A hora em que a pessoa SAI naquele dia. Em dia que fecha mais
+    // cedo e a hora do dia, nao a do turno dela: e isso que o descanso
+    // de 11h e as 35h tem de usar.
+    function fimDoDia(iso, t) {
+      const h = fechaCedoDe[iso];
+      if (!h) return fimMin(t);
+      const f = fimMin(t), lim = hhmmEmMin(h);
+      if (f === null) return null;
+      const i = inicioMin(t);
+      // o turno comeca depois da hora de fechar? entao nao e desse dia
+      if (i !== null && i >= lim) return f;
+      return Math.min(f, lim);
+    }
 
     const feriadoEm = {};
     (ctx.feriados || []).forEach(f => { feriadoEm[f.data] = f; });
@@ -479,11 +525,16 @@ const Regras = (function () {
               `${dataBR(iso)}: ${cod} e turno de ${t.tipo_escala} e ela e ${escala}.`);
           }
         }
-        if (p.hora_limite && fimMin(t) !== null) {
+        // o limite e da PESSOA e vale sempre - mas a hora que importa
+        // e a de saida NAQUELE dia: em dia que fecha mais cedo ate a
+        // Turma B sai as 17:24, e aí o limite nao e furado
+        const fDia = fimDoDia(iso, t);
+        if (p.hora_limite && fDia !== null) {
           const lim = hhmmEmMin(p.hora_limite);
-          if (fimMin(t) > (lim <= hhmmEmMin(t.hora_inicio) ? lim + 1440 : lim)) {
+          if (fDia > (lim <= hhmmEmMin(t.hora_inicio) ? lim + 1440 : lim)) {
+            const saiEm = fechaCedoDe[iso] || t.hora_fim.slice(0, 5);
             avisar(10, 'erro', p, iso,
-              `${dataBR(iso)}: nao pode sair depois das ${p.hora_limite.slice(0, 5)} e ${cod} sai as ${t.hora_fim.slice(0, 5)}.`);
+              `${dataBR(iso)}: nao pode sair depois das ${p.hora_limite.slice(0, 5)} e ${cod} sai as ${saiEm}.`);
           }
         }
       });
@@ -510,8 +561,11 @@ const Regras = (function () {
       for (let n = emDias(ctx.inicio) - 1; n < emDias(ctx.fim); n++) {
         const iso = deDias(n);
         const t1 = turnoPor[codigoEm(p.id, iso)];
-        if (!t1 || !t1.trabalha || fimMin(t1) === null) continue;
-        const fimAbs = n * 1440 + fimMin(t1);
+        if (!t1 || !t1.trabalha) continue;
+        // em dia que fecha mais cedo vale a hora de saida DO DIA
+        const f1 = fimDoDia(iso, t1);
+        if (f1 === null) continue;
+        const fimAbs = n * 1440 + f1;
 
         for (const salto of [1, 2]) {
           const iso2 = deDias(n + salto);
@@ -672,7 +726,9 @@ const Regras = (function () {
           const cod = codigoEm(p.id, iso);
           if (!cod) { completa = false; break; }
           const t = turnoPor[cod];
-          if (t && t.trabalha) min += jornadaComNoturnaMin(t);
+          // em dia que fecha mais cedo a jornada e menor: a casa manda
+          // todo mundo embora na mesma hora
+          if (t && t.trabalha) min += jornadaDoDia(iso, t);
         }
         if (!completa) return;                  // semana pela metade nao se cobra
         const teto = tetoSemanalMin(dom);
@@ -716,8 +772,34 @@ const Regras = (function () {
       abreNoDia[e.data] = new Set(e.setores_abrem || []);
     });
 
+    // Numeros proprios de um dia especial: no cadastro do dia da para
+    // dizer, cargo a cargo, o minimo e o maximo daquele dia. Em branco
+    // vale a cobertura normal do dia da semana. Serve para o dia que
+    // abre so um periodo e pede menos gente que uma sexta inteira.
+    const ajustesDe = {};
+    (ctx.especiais || []).forEach(e => {
+      (e.ajustes || []).forEach(x => {
+        ajustesDe[e.data + '|' + x.cargo_id + '|' + (x.rotulo || '')] = x;
+      });
+    });
+    const temAjuste = Object.keys(ajustesDe).length > 0;
+    function comAjuste(iso, c) {
+      if (!temAjuste) return c;
+      const a = ajustesDe[iso + '|' + c.cargo_id + '|' + (c.rotulo || '')];
+      if (!a) return c;
+      const fora = Object.assign({}, c);
+      if (a.minimo !== null && a.minimo !== undefined && a.minimo !== '') {
+        fora.minimo = Number(a.minimo);
+      }
+      if ('maximo' in a) fora.maximo = (a.maximo === '' ? null : a.maximo);
+      if ('ideal' in a) fora.ideal = (a.ideal === '' ? null : a.ideal);
+      fora.ajustado = true;
+      return fora;
+    }
+
     function coberturaDoDia(iso, ds) {
-      const todas = (ctx.cobertura || []).filter(c => c.dia_semana === ds);
+      const todas = (ctx.cobertura || []).filter(c => c.dia_semana === ds)
+        .map(c => comAjuste(iso, c));
       const esp = especialDe[iso];
       if (esp === undefined) return todas;
 

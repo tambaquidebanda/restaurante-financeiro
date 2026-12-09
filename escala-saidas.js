@@ -65,10 +65,24 @@ function codigoDoDia(pid, iso) {
   return null;
 }
 
+// Dia em que a casa fecha mais cedo: cada um entra no horario de
+// sempre, mas todos saem na hora do dia. A folha tem de mostrar a hora
+// de verdade, senao o garcom le "10:00-22:00" em 24 de dezembro.
+// data -> hora de saida, 'HH:MM'
+function fechaCedoEm(iso) {
+  const e = (typeof ESPECIAIS !== 'undefined' ? ESPECIAIS : [])
+    .find(x => x.data === iso && x.unidade_id === unidadeAtual
+            && (x.tipo === 'fecha_cedo' || (!x.turno_codigo && x.hora_fim)));
+  return e && e.hora_fim ? String(e.hora_fim).slice(0, 5) : null;
+}
+
 // --- "10:00-22:00": curto, porque a coluna do dia tem ~29mm ------
-function faixaDoTurno(t) {
+function faixaDoTurno(t, iso) {
   if (!t || !t.trabalha) return '';
-  return `${hhmm(t.hora_inicio)}-${hhmm(t.hora_fim)}`;
+  const ini = hhmm(t.hora_inicio);
+  const cedo = iso ? fechaCedoEm(iso) : null;
+  if (cedo && ini < cedo) return `${ini}-${cedo}`;
+  return `${ini}-${hhmm(t.hora_fim)}`;
 }
 
 // --- "int. 1h" --------------------------------------------------
@@ -342,7 +356,7 @@ function folhasSemana(uni) {
         const iv = intervaloDoTurno(t);
         const cob = coberturaDoDia(p.id, iso);
         return `<td class="c ${cob ? 'cobrindo' : ''}"><span class="sigla">${esc(cod)}</span>
-          <span class="h">${esc(faixaDoTurno(t))}</span>
+          <span class="h">${esc(faixaDoTurno(t, iso))}</span>
           ${iv ? `<span class="h i">${esc(iv)}</span>` : ''}
           ${cob ? `<span class="h cob">${esc(cob)}</span>` : ''}</td>`;
       }).join('');

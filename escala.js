@@ -1962,17 +1962,28 @@ function blocoEspeciais() {
 
   const linhas = lista.map(e => {
     const [a, m, d] = e.data.split('-').map(Number);
+    const cedo = e.tipo === 'fecha_cedo' || (!e.turno_codigo && e.hora_fim);
     const t = TURNOS.find(x => x.unidade_id === unidadeAtual && x.codigo === e.turno_codigo);
     const faixa = t ? `${t.hora_inicio.slice(0, 5)} as ${t.hora_fim.slice(0, 5)}` : '';
+    const como = cedo
+      ? `<strong>Fecha mais cedo</strong> &middot; cada um no seu horario,
+         todos saem as ${esc((e.hora_fim || '').slice(0, 5))}`
+      : `<span class="tag t-av">${esc(e.turno_codigo || '?')}</span>
+         ${t ? `Turno unico &middot; ${esc(t.nome)} &middot; ${faixa}` : '<em>turno nao encontrado</em>'}`;
+    const nums = (e.ajustes || []).length
+      ? `<br><span class="sub">numeros proprios: ${(e.ajustes || []).map(x =>
+          esc(((CARGOS.find(c => c.id === x.cargo_id) || {}).nome || '?')
+            + (x.rotulo ? ' / ' + x.rotulo : '')
+            + ' ' + (x.minimo ?? '-') + ' a ' + (x.maximo ?? '-'))).join('; ')}</span>`
+      : '';
     return `<tr>
       <td><strong>${dataBR(e.data)}</strong></td>
       <td>${DIAS[new Date(a, m - 1, d).getDay()]}</td>
-      <td><span class="tag t-av">${esc(e.turno_codigo)}</span>
-        ${t ? `${esc(t.nome)} &middot; ${faixa}` : '<em>turno nao encontrado</em>'}</td>
+      <td>${como}</td>
       <td>${esc(e.descricao || '')}${(e.setores_abrem || []).length
         ? `<br><span class="sub">abre tambem: ${(e.setores_abrem || [])
             .map(id => esc((SETORES.find(x => x.id === id) || {}).nome || '?')).join(', ')}</span>`
-        : ''}</td>
+        : ''}${nums}</td>
       <td style="text-align:right">${ehAdmin
         ? `<button class="btn-mini" onclick="abrirEspecial('${e.id}')">Editar</button>` : ''}</td>
     </tr>`;
@@ -1983,14 +1994,16 @@ function blocoEspeciais() {
       <h2 class="disp">Dias com horario especial</h2>
       ${ehAdmin ? '<button class="btn-pri" onclick="abrirEspecial()">+ Novo dia</button>' : ''}
     </div>
-    <div class="sub">Dia em que a casa abre so um periodo. Naquele dia existe
-      <strong>um turno so</strong>, e ele vale para todo mundo &mdash; inclusive para
-      quem tem turno fixo ou turno de sempre. A cobertura tambem acompanha: as
-      exigencias do periodo que nao abre deixam de ser cobradas, e nao viram diaria.
-      <br>Ex.: 24 e 31 de dezembro so almoco; 25 de dezembro e 1&ordm; de janeiro so jantar.</div>
+    <div class="sub">Dia em que a casa nao funciona como de costume. Existem dois jeitos:
+      <br><strong>Fecha mais cedo</strong> &mdash; cada um entra no horario normal dele e
+      todos saem na mesma hora. A cobertura e a mesma de qualquer outro dia daquele dia da
+      semana. Ex.: 24 e 31 de dezembro, so almoco, todos saem as 17:24.
+      <br><strong>Turno unico</strong> &mdash; existe um turno so, e ele vale para todo mundo,
+      inclusive para quem tem turno fixo. As exigencias do periodo que nao abre deixam de ser
+      cobradas e nao viram diaria. Ex.: 25 de dezembro e 1&ordm; de janeiro, so jantar.</div>
     ${lista.length
       ? `<div class="tbox"><table>
-          <thead><tr><th>Data</th><th>Dia</th><th>Turno unico</th><th>Observacao</th><th></th></tr></thead>
+          <thead><tr><th>Data</th><th>Dia</th><th>Como funciona</th><th>Observacao</th><th></th></tr></thead>
           <tbody>${linhas}</tbody></table></div>`
       : '<div class="vazio">Nenhum dia com horario especial daqui para frente.</div>'}
   `;
@@ -2001,38 +2014,95 @@ function abrirEspecial(id) {
   const e = id ? ESPECIAIS.find(x => x.id === id) : null;
   const ts = TURNOS.filter(t => t.unidade_id === unidadeAtual && t.trabalha)
     .sort((a, b) => (a.hora_inicio || '').localeCompare(b.hora_inicio || ''));
+  const tipo = (e && e.tipo) || (e && !e.turno_codigo && e.hora_fim ? 'fecha_cedo' : 'turno_unico');
+
+  // cargos da unidade, para os numeros proprios do dia
+  const cgs = CARGOS.filter(c => {
+    const st = SETORES.find(x => x.id === c.setor_id);
+    return st && st.unidade_id === unidadeAtual && c.ativo !== false;
+  }).sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
+  const aj = {};
+  (e?.ajustes || []).forEach(x => { aj[x.cargo_id + '|' + (x.rotulo || '')] = x; });
+  const rotulosDe = (cid) => {
+    const rs = [...new Set(COBERTURA.filter(c => c.cargo_id === cid).map(c => c.rotulo || ''))];
+    return rs.length ? rs : [''];
+  };
+
   modal(e ? 'Dia com horario especial' : 'Novo dia com horario especial', `
     <div class="campos">
       <div class="campo"><label>Data</label>
         <input type="date" id="de-data" value="${esc(e?.data || '')}"></div>
-      <div class="campo"><label>Turno unico do dia</label>
+      <div class="campo"><label>Como funciona neste dia</label>
+        <select id="de-tipo" onchange="mudarTipoEspecial()">
+          <option value="fecha_cedo" ${tipo === 'fecha_cedo' ? 'selected' : ''}>Fecha mais cedo (cada um no seu horario)</option>
+          <option value="turno_unico" ${tipo === 'turno_unico' ? 'selected' : ''}>Turno unico (todos no mesmo horario)</option>
+        </select></div>
+    </div>
+
+    <div class="campos" id="de-bl-cedo" style="display:${tipo === 'fecha_cedo' ? '' : 'none'}">
+      <div class="campo"><label>Todos saem as</label>
+        <input type="time" id="de-fim" value="${esc((e?.hora_fim || '').slice(0, 5))}"></div>
+      <div class="campo largo"><small class="dica">Cada um entra no horario de sempre dele
+        &mdash; Turma A 10:00, Turma B 12:00, M 08:00, I 11:36 &mdash; e todos vao embora
+        nesta hora. Quem entra depois dela nao trabalha neste dia. A jornada fica menor
+        para quem entra mais tarde, e o descanso de 11h ja conta com a saida mais cedo.</small></div>
+    </div>
+
+    <div class="campos" id="de-bl-unico" style="display:${tipo === 'turno_unico' ? '' : 'none'}">
+      <div class="campo largo"><label>Turno unico do dia</label>
         <select id="de-turno">
           <option value="">escolha...</option>
           ${ts.map(t => `<option value="${esc(t.codigo)}" ${e?.turno_codigo === t.codigo ? 'selected' : ''}
             >${esc(t.codigo)} &middot; ${esc(t.nome)} (${t.hora_inicio.slice(0, 5)} as ${t.hora_fim.slice(0, 5)})</option>`).join('')}
         </select></div>
-      <div class="campo largo"><label>Observacao</label>
-        <input id="de-desc" value="${esc(e?.descricao || '')}" placeholder="ex.: vespera de Natal, so almoco"></div>
-    </div>
-    <div class="campo largo" style="border-top:1px solid var(--bd);padding-top:12px;margin-top:10px">
-      <label>Quais setores abrem mesmo fora do horario deles?</label>
-      <div style="display:flex;flex-wrap:wrap;gap:10px 18px;margin-top:6px">
-        ${SETORES.filter(x => x.unidade_id === unidadeAtual && x.ativo !== false)
-          .sort((a, b) => (a.ordem || 0) - (b.ordem || 0))
-          .map(x => `<label class="check" style="margin:0">
-            <input type="checkbox" class="de-setor" value="${x.id}"
-              ${(e?.setores_abrem || []).indexOf(x.id) >= 0 ? 'checked' : ''}>
-            <span>${esc(x.nome)}</span></label>`).join('')}
+      <div class="campo largo">
+        <label>Quais setores abrem mesmo fora do horario deles?</label>
+        <div style="display:flex;flex-wrap:wrap;gap:10px 18px;margin-top:6px">
+          ${SETORES.filter(x => x.unidade_id === unidadeAtual && x.ativo !== false)
+            .sort((a, b) => (a.ordem || 0) - (b.ordem || 0))
+            .map(x => `<label class="check" style="margin:0">
+              <input type="checkbox" class="de-setor" value="${x.id}"
+                ${(e?.setores_abrem || []).indexOf(x.id) >= 0 ? 'checked' : ''}>
+              <span>${esc(x.nome)}</span></label>`).join('')}
+        </div>
+        <small class="dica">Deixe desmarcado o normal. Um setor so e exigido neste dia
+          quando a cobertura dele bate com o turno do dia, ou quando o turno dele
+          atravessa o dia inteiro (o Intermediario). Marque aqui o setor que abre assim
+          mesmo &mdash; por exemplo o <strong>Delivery</strong> num dia de so jantar.</small>
       </div>
-      <small class="dica">Deixe desmarcado o normal. Um setor so e exigido neste dia
-        quando a cobertura dele bate com o turno do dia, ou quando o turno dele
-        atravessa o dia inteiro (o Intermediario). Marque aqui o setor que abre assim
-        mesmo &mdash; por exemplo o <strong>Delivery</strong> num dia de so jantar.
-        A cobertura dele passa a ser cobrada no turno do dia.</small>
     </div>
-    <div class="sub" style="margin-top:10px">Nesse dia os outros turnos deixam de existir
-      para todos os setores. Quem trabalha, trabalha neste. Quem estiver de folga,
-      ferias ou atestado continua como esta.</div>
+
+    <div class="campo largo"><label>Observacao</label>
+      <input id="de-desc" value="${esc(e?.descricao || '')}" placeholder="ex.: vespera de Natal, so almoco"></div>
+
+    <details style="border-top:1px solid var(--bd);padding-top:12px;margin-top:12px"
+      ${Object.keys(aj).length ? 'open' : ''}>
+      <summary style="cursor:pointer;font-weight:600">Este dia pede outro numero de gente?</summary>
+      <small class="dica" style="display:block;margin:8px 0">Em branco vale a cobertura
+        normal do dia da semana. Preencha so o cargo que neste dia pede diferente &mdash;
+        por exemplo o Cumim no dia de so jantar, que precisa de menos gente que numa sexta
+        inteira. Abaixo do minimo abre diaria; acima do maximo o gerador nao escala.</small>
+      <div class="tbox"><table><thead><tr>
+        <th>Cargo</th><th>Linha da cobertura</th><th style="width:90px">Minimo</th><th style="width:90px">Maximo</th>
+      </tr></thead><tbody>
+        ${cgs.map(c => rotulosDe(c.id).map(rot => {
+          const k = c.id + '|' + rot;
+          const a = aj[k] || {};
+          const base = COBERTURA.filter(x => x.cargo_id === c.id && (x.rotulo || '') === rot);
+          const dica = base.length
+            ? `normal: ${Math.min(...base.map(x => x.minimo || 0))}-${Math.max(...base.map(x => x.maximo == null ? 0 : x.maximo))}`
+            : '';
+          return `<tr>
+            <td>${esc(c.nome)}</td>
+            <td>${esc(rot || 'Total do dia')} <small class="dica">${esc(dica)}</small></td>
+            <td><input class="de-aj" data-cargo="${c.id}" data-rotulo="${esc(rot)}" data-campo="minimo"
+                 type="number" min="0" style="width:70px" value="${a.minimo ?? ''}"></td>
+            <td><input class="de-aj" data-cargo="${c.id}" data-rotulo="${esc(rot)}" data-campo="maximo"
+                 type="number" min="0" style="width:70px" value="${a.maximo ?? ''}"></td>
+          </tr>`;
+        }).join('')).join('')}
+      </tbody></table></div>
+    </details>
   `, `
     ${e ? `<button class="btn-mini btn-perigo" onclick="excluirEspecial('${e.id}')">Excluir</button>` : '<span></span>'}
     <div style="display:flex;gap:10px">
@@ -2042,17 +2112,45 @@ function abrirEspecial(id) {
   `);
 }
 
+function mudarTipoEspecial() {
+  const t = document.getElementById('de-tipo').value;
+  document.getElementById('de-bl-cedo').style.display = t === 'fecha_cedo' ? '' : 'none';
+  document.getElementById('de-bl-unico').style.display = t === 'turno_unico' ? '' : 'none';
+}
+
 async function salvarEspecial(id) {
   if (!(await garantirSessao())) return;
   const data = document.getElementById('de-data').value;
-  const turno_codigo = document.getElementById('de-turno').value;
-  if (!data || !turno_codigo) { toast('Informe a data e o turno.', 'erro'); return; }
-  const marcados = [...document.querySelectorAll('.de-setor')]
-    .filter(x => x.checked).map(x => x.value);
+  const tipo = document.getElementById('de-tipo').value;
+  if (!data) { toast('Informe a data.', 'erro'); return; }
+
+  const turno_codigo = tipo === 'turno_unico' ? document.getElementById('de-turno').value : null;
+  const hora_fim = tipo === 'fecha_cedo' ? document.getElementById('de-fim').value : null;
+  if (tipo === 'turno_unico' && !turno_codigo) { toast('Escolha o turno unico do dia.', 'erro'); return; }
+  if (tipo === 'fecha_cedo' && !hora_fim) { toast('Informe a hora em que todos saem.', 'erro'); return; }
+
+  const marcados = tipo === 'turno_unico'
+    ? [...document.querySelectorAll('.de-setor')].filter(x => x.checked).map(x => x.value)
+    : [];
+
+  // numeros proprios do dia: so o que foi preenchido
+  const porChave = {};
+  [...document.querySelectorAll('.de-aj')].forEach(inp => {
+    const v = inp.value.trim();
+    if (v === '') return;
+    const k = inp.dataset.cargo + '|' + inp.dataset.rotulo;
+    porChave[k] = porChave[k] || { cargo_id: inp.dataset.cargo, rotulo: inp.dataset.rotulo };
+    porChave[k][inp.dataset.campo] = Number(v);
+  });
+  const ajustes = Object.values(porChave);
+  const ruim = ajustes.find(a => a.minimo != null && a.maximo != null && a.maximo < a.minimo);
+  if (ruim) { toast('Tem um cargo com maximo menor que o minimo.', 'erro'); return; }
+
   const dados = {
-    unidade_id: unidadeAtual, data, turno_codigo,
+    unidade_id: unidadeAtual, data, tipo, turno_codigo, hora_fim: hora_fim || null,
     descricao: document.getElementById('de-desc').value.trim() || null,
     setores_abrem: marcados.length ? marcados : null,
+    ajustes: ajustes.length ? ajustes : null,
   };
   const r = id
     ? await sb.from('escala_dias_especiais').update(dados).eq('id', id).select().single()
