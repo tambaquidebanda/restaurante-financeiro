@@ -1966,12 +1966,17 @@ function blocoEspeciais() {
     const t = TURNOS.find(x => x.unidade_id === unidadeAtual && x.codigo === e.turno_codigo);
     const faixa = t ? `${t.hora_inicio.slice(0, 5)} as ${t.hora_fim.slice(0, 5)}` : '';
     const como = cedo
-      ? `<strong>Fecha mais cedo</strong> &middot; cada um no seu horario,
-         todos saem as ${esc((e.hora_fim || '').slice(0, 5))}`
+      ? `<strong>Fecha mais cedo</strong> &middot; ${e.turno_codigo
+            ? `todos entram no ${esc(e.turno_codigo)}` : 'cada um no seu horario'},
+         saem as ${esc((e.hora_fim || '').slice(0, 5))}`
       : `<span class="tag t-av">${esc(e.turno_codigo || '?')}</span>
          ${t ? `Turno unico &middot; ${esc(t.nome)} &middot; ${faixa}` : '<em>turno nao encontrado</em>'}`;
     const quem = (e.turnos_origem || []).length
       ? `<br><span class="sub">trabalha quem e do turno ${esc((e.turnos_origem || []).join(', '))}</span>`
+      : '';
+    const fch = (e.setores_fora || []).length
+      ? `<br><span class="sub">nao abre: ${(e.setores_fora || [])
+          .map(id => esc((SETORES.find(x => x.id === id) || {}).nome || '?')).join(', ')}</span>`
       : '';
     const nums = (e.ajustes || []).length
       ? `<br><span class="sub">numeros proprios: ${(e.ajustes || []).map(x =>
@@ -1986,7 +1991,7 @@ function blocoEspeciais() {
       <td>${esc(e.descricao || '')}${(e.setores_abrem || []).length
         ? `<br><span class="sub">abre tambem: ${(e.setores_abrem || [])
             .map(id => esc((SETORES.find(x => x.id === id) || {}).nome || '?')).join(', ')}</span>`
-        : ''}${quem}${nums}</td>
+        : ''}${quem}${fch}${nums}</td>
       <td style="text-align:right">${ehAdmin
         ? `<button class="btn-mini" onclick="abrirEspecial('${e.id}')">Editar</button>` : ''}</td>
     </tr>`;
@@ -2045,10 +2050,19 @@ function abrirEspecial(id) {
     <div class="campos" id="de-bl-cedo" style="display:${tipo === 'fecha_cedo' ? '' : 'none'}">
       <div class="campo"><label>Todos saem as</label>
         <input type="time" id="de-fim" value="${esc((e?.hora_fim || '').slice(0, 5))}"></div>
-      <div class="campo largo"><small class="dica">Cada um entra no horario de sempre dele
-        &mdash; Turma A 10:00, Turma B 12:00, M 08:00, I 11:36 &mdash; e todos vao embora
-        nesta hora. Quem entra depois dela nao trabalha neste dia. A jornada fica menor
-        para quem entra mais tarde, e o descanso de 11h ja conta com a saida mais cedo.</small></div>
+      <div class="campo"><label>Todos entram as</label>
+        <select id="de-turno-cedo">
+          <option value="">cada um no horario de sempre dele</option>
+          ${ts.map(t => `<option value="${esc(t.codigo)}" ${e?.turno_codigo === t.codigo ? 'selected' : ''}
+            >${esc(t.codigo)} &middot; entra ${t.hora_inicio.slice(0, 5)}</option>`).join('')}
+        </select></div>
+      <div class="campo largo"><small class="dica">Nao adianta quem e da noite chegar 15:00
+        num dia que fecha mais cedo. Escolhendo um horario aqui, <strong>todo mundo entra
+        nele</strong> e sai na hora acima. <strong>O setor que rodizia a hora de entrada fica
+        de fora dessa regra</strong> &mdash; o Salao nao tem turno de sempre para trocar,
+        entao cada um segue no horario que caiu para ele (Turma A 10:00, Turma B 12:00) e sai
+        junto com a casa. A jornada fica menor para quem entra mais tarde, e o descanso de
+        11h ja conta com a saida mais cedo.</small></div>
     </div>
 
     <div class="campos" id="de-bl-unico" style="display:${tipo === 'turno_unico' ? '' : 'none'}">
@@ -2090,6 +2104,22 @@ function abrirEspecial(id) {
         horario de cada um: em 24 e 25 de dezembro o pessoal da noite, em 31 de dezembro e
         1&ordm; de janeiro o da manha. Quem tem turno de sempre que voce nao marcou em
         <em>nenhum</em> dia continua livre, como as turmas do Salao.</small>
+    </div>
+
+    <div class="campo largo">
+      <label>Algum setor nao abre neste dia?</label>
+      <div style="display:flex;flex-wrap:wrap;gap:10px 18px;margin-top:6px">
+        ${SETORES.filter(x => x.unidade_id === unidadeAtual && x.ativo !== false)
+          .sort((a, b) => (a.ordem || 0) - (b.ordem || 0))
+          .map(x => `<label class="check" style="margin:0">
+            <input type="checkbox" class="de-fora" value="${x.id}"
+              ${(e?.setores_fora || []).indexOf(x.id) >= 0 ? 'checked' : ''}>
+            <span>${esc(x.nome)}</span></label>`).join('')}
+      </div>
+      <small class="dica">Marque o setor que fica fechado neste dia &mdash; por exemplo o
+        <strong>Estoque</strong> e o caixa do <strong>Delivery</strong>, que so funcionam nos
+        dias de almoco. Ninguem do setor marcado e escalado, e a cobertura dele nao e cobrada
+        nem vira diaria.</small>
     </div>
 
     <div class="campo largo"><label>Observacao</label>
@@ -2144,7 +2174,9 @@ async function salvarEspecial(id) {
   const tipo = document.getElementById('de-tipo').value;
   if (!data) { toast('Informe a data.', 'erro'); return; }
 
-  const turno_codigo = tipo === 'turno_unico' ? document.getElementById('de-turno').value : null;
+  const turno_codigo = tipo === 'turno_unico'
+    ? document.getElementById('de-turno').value
+    : (document.getElementById('de-turno-cedo').value || null);
   const hora_fim = tipo === 'fecha_cedo' ? document.getElementById('de-fim').value : null;
   if (tipo === 'turno_unico' && !turno_codigo) { toast('Escolha o turno unico do dia.', 'erro'); return; }
   if (tipo === 'fecha_cedo' && !hora_fim) { toast('Informe a hora em que todos saem.', 'erro'); return; }
@@ -2153,6 +2185,7 @@ async function salvarEspecial(id) {
     ? [...document.querySelectorAll('.de-setor')].filter(x => x.checked).map(x => x.value)
     : [];
   const origem = [...document.querySelectorAll('.de-origem')].filter(x => x.checked).map(x => x.value);
+  const foraSet = [...document.querySelectorAll('.de-fora')].filter(x => x.checked).map(x => x.value);
 
   // numeros proprios do dia: so o que foi preenchido
   const porChave = {};
@@ -2172,6 +2205,7 @@ async function salvarEspecial(id) {
     descricao: document.getElementById('de-desc').value.trim() || null,
     setores_abrem: marcados.length ? marcados : null,
     turnos_origem: origem.length ? origem : null,
+    setores_fora: foraSet.length ? foraSet : null,
     ajustes: ajustes.length ? ajustes : null,
   };
   const r = id
