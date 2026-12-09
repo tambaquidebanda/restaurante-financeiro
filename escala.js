@@ -82,19 +82,14 @@ function cargoDe(id) { return CARGOS.find(s => s.id === id); }
 // quem na verdade esta na 12x36 do cargo dela.
 function escalaDe(f) { return Regras.tipoEscalaDe(f, cargoDe(f && f.cargo_id)); }
 
-// Como a escala da pessoa aparece nas listas.
-// Na 12x36 o que identifica a pessoa e o GRUPO DE DIAS (Almoco, Jantar):
-// e ele que diz em quais dias ela trabalha. A letra A/B so diz a hora de
-// entrada, e nessa escala quem escolhe a hora e o gerador, dia a dia -
-// mostrar a letra ali so confundia quem procura a turma na lista.
-// Nas outras escalas segue valendo a letra, que ali e fixa.
+// Como a escala da pessoa aparece nas listas: a escala e o GRUPO DE DIAS
+// (Almoco, Jantar), que e o que diz em quais dias ela trabalha e folga.
+// A hora de entrada nao entra aqui: ela esta no quadradinho do turno,
+// na coluna ao lado.
 function rotuloEscala(f) {
   const tipo = escalaDe(f);
-  if (tipo === '12x36') {
-    const g = String((f && f.grupo_dias) || '').trim();
-    return g ? tipo + ' ' + g : tipo;
-  }
-  return tipo + (f && f.turma ? ' ' + f.turma : '');
+  const g = String((f && f.grupo_dias) || '').trim();
+  return g ? tipo + ' ' + g : tipo;
 }
 
 // os grupos de dias ja usados nesta unidade, para sugerir na ficha
@@ -619,14 +614,6 @@ function abrirPessoa(id) {
         </select>
         <small class="dica" id="dica-escala"></small>
       </div>
-      <div class="campo" id="box-turma">
-        <label>Turma</label>
-        <select id="p-turma">
-          <option value="">—</option>
-          <option value="A" ${f?.turma === 'A' ? 'selected' : ''}>A</option>
-          <option value="B" ${f?.turma === 'B' ? 'selected' : ''}>B</option>
-        </select>
-      </div>
       <div class="campo" id="box-grupo">
         <label>Grupo de dias (folga junto)</label>
         <input id="p-grupo" list="lista-grupos" value="${esc(f?.grupo_dias || '')}"
@@ -635,8 +622,8 @@ function abrirPessoa(id) {
           ${gruposUsados().map(g => `<option value="${esc(g)}">`).join('')}
         </datalist>
         <small class="dica">Quem tem o mesmo grupo o gerador tenta botar para
-          trabalhar e folgar nos mesmos dias. Nao e a hora de entrada - isso e
-          a Turma.</small>
+          trabalhar e folgar nos mesmos dias. Diz o DIA, nao a hora de entrada:
+          a hora e o Turno de sempre, logo ao lado.</small>
       </div>
       <div class="campo" id="box-turno">
         <label>Turno de sempre</label>
@@ -716,10 +703,10 @@ function abrirPessoa(id) {
   mudouStatus();
 }
 
-// Diarista nao tem escala fixa nem turma: e contratada por dia.
+// Diarista nao tem escala fixa nem grupo de dias: e contratada por dia.
 function mudouContrato() {
   const diar = document.getElementById('p-contrato')?.value === 'diarista';
-  ['box-escala', 'box-turma', 'box-fixo'].forEach(id => {
+  ['box-escala', 'box-grupo', 'box-fixo'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = diar ? 'none' : '';
   });
@@ -738,10 +725,6 @@ function mudouEscala() {
     sel.disabled = !!(c && c.tipo_escala);
     if (c && c.tipo_escala) sel.value = c.tipo_escala;
   }
-  const atual = sel?.value;
-  const box = document.getElementById('box-turma');
-  if (box) box.style.display = (atual === '4x3' || atual === '12x36') ? '' : 'none';
-
   if (dica) {
     dica.textContent = (c && c.tipo_escala)
       ? `Vem do cargo ${c.nome}. Para mudar a escala desta pessoa, `
@@ -803,7 +786,6 @@ async function salvarPessoa(id) {
     tipo_contrato: contrato,
     status: v('p-status'),
     tipo_escala: diar ? '5x2' : v('p-escala'),
-    turma: (!diar && ['4x3', '12x36'].includes(v('p-escala')) && v('p-turma')) ? v('p-turma') : null,
     grupo_dias: v('p-grupo') || null,
     turno_padrao: v('p-turno') || null,
     telefone: v('p-telefone') || null,
