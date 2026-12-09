@@ -1116,29 +1116,10 @@ const Regras = (function () {
           ? null : Math.max(Number(c.ideal), c.minimo || 0);
         const abaixoDoIdeal = (ideal === null || falta) ? 0 : Math.max(0, ideal - tem);
 
-        // ---- carga pesada ----
-        // Quantas pessoas marcadas como "carrega mesa" este rotulo
-        // precisa ter. Conta separada do minimo geral, e nao vira
-        // diaria: e aviso para quem monta, porque contratar diarista
-        // nao resolve carga pesada.
-        const mnCarga = Number(c.minimo_carrega || 0) || 0;
-        let temCarga = null;
-        if (mnCarga > 0) {
-          const aceitaC = aceitaDe(c);
-          temCarga = (ctx.pessoas || []).filter(p =>
-            p.cargo_id === c.cargo_id && p.carrega_mesa
-            && aceitaC(codigoEm(p.id, iso))).length;
-          if (temCarga < mnCarga) {
-            avisar(16, 'erro', null, iso,
-              `${dataBR(iso)}: ${(cargoPor[c.cargo_id] || {}).nome || '?'}`
-              + ` / ${c.rotulo}: ${temCarga} de ${mnCarga} que carregam mesa.`);
-          }
-        }
-
         porDia[iso][c.cargo_id] = porDia[iso][c.cargo_id] || {};
         porDia[iso][c.cargo_id][c.rotulo] = {
           minimo: c.minimo, tem, falta, turnos: c.turnos, maximo: teto, sobra,
-          ideal, abaixoDoIdeal, minimoCarga: mnCarga || null, temCarga,
+          ideal, abaixoDoIdeal,
         };
         if (abaixoDoIdeal) {
           avisar(8, 'aviso', null, iso,
@@ -1193,6 +1174,36 @@ const Regras = (function () {
             rotulo: nome, turnos: r.turnos, faltam: r.falta,
           });
         });
+      });
+    });
+
+    // =============================================================
+    // regra 16: carga pesada - quem carrega mesa no turno
+    // -------------------------------------------------------------
+    // A conta e do SETOR, somando os cargos: a Turma A do Salao precisa
+    // de 3 pessoas marcadas como "pode carregar mesa", venham elas dos
+    // garcons ou dos cumins. Nao vira diaria - diarista nao resolve
+    // carga pesada - entao e erro na tela para quem monta decidir.
+    // Em dia de horario especial vale no turno do dia.
+    // =============================================================
+    (ctx.setores || []).forEach(sx => {
+      const mn = Number(sx.carrega_minimo || 0) || 0;
+      const codsBase = (sx.carrega_turnos || []).filter(c => turnoPor[c]);
+      if (mn <= 0 || !codsBase.length) return;
+      const gente = (ctx.pessoas || []).filter(p => {
+        if (!p.carrega_mesa) return false;
+        const cg = cargoPor[p.cargo_id];
+        return !!(cg && cg.setor_id === sx.id);
+      });
+      datas.forEach(iso => {
+        const umSo = especialDe[iso] !== undefined ? especialDe[iso]
+          : (baseFechaCedo[iso] !== undefined ? baseFechaCedo[iso] : undefined);
+        const cods = (umSo !== undefined) ? [umSo] : codsBase;
+        const tem = gente.filter(p => cods.indexOf(codigoEm(p.id, iso)) >= 0).length;
+        if (tem >= mn) return;
+        const quais = cods.map(c => (turnoPor[c] || {}).nome || c).join(' / ');
+        avisar(16, 'erro', null, iso,
+          `${dataBR(iso)}: ${sx.nome} / ${quais}: ${tem} de ${mn} que carregam mesa.`);
       });
     });
 

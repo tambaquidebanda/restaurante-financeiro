@@ -1047,6 +1047,34 @@ function abrirSetor(id) {
       </div>
 
       <div class="campo largo" style="border-top:1px solid var(--bd);padding-top:12px;margin-top:4px">
+        <label>Carga pesada: quantos que carregam mesa cada turno precisa ter</label>
+        <div style="display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap">
+          <div style="max-width:110px">
+            <input type="number" min="0" id="st-carrega-min"
+              value="${st?.carrega_minimo ?? ''}" placeholder="-">
+          </div>
+          <div>
+            <div class="sub" style="margin-bottom:4px">Em quais horarios de entrada</div>
+            <div style="display:flex;flex-wrap:wrap;gap:12px">
+              ${TURNOS.filter(t => t.unidade_id === unidadeAtual && t.trabalha)
+                .sort((a, b) => String(a.hora_inicio).localeCompare(String(b.hora_inicio)))
+                .map(t => `<label class="check" style="margin:0">
+                  <input type="checkbox" class="st-carrega-t" value="${esc(t.codigo)}"
+                    ${(st?.carrega_turnos || []).indexOf(t.codigo) >= 0 ? 'checked' : ''}>
+                  <span>${esc(t.codigo)} &middot; ${esc(t.nome)}</span></label>`).join('')}
+            </div>
+          </div>
+        </div>
+        <small class="dica">Em branco, nao se cobra. Com numero, e quantas pessoas
+          <strong>marcadas na ficha como "pode carregar mesa"</strong> os horarios
+          escolhidos precisam ter, <strong>somando todos os cargos do setor</strong>.
+          No Salao: 3 na Turma A, contando garcons e cumins juntos &mdash; por cargo nao
+          caberia, porque de segunda a quinta sao 4 garcons com 2 na Turma B.
+          Nao vira diaria, porque diarista nao resolve carga pesada: o sistema avisa em
+          vermelho e voce decide. Em dia de horario especial vale no turno do dia.</small>
+      </div>
+
+      <div class="campo largo" style="border-top:1px solid var(--bd);padding-top:12px;margin-top:4px">
         <label>Rodizio da 12x36 (so para setor que trabalha dia sim, dia nao)</label>
         <small class="dica">Numa 12x36 as turmas se revezam: uma trabalha, a outra
           folga, e no dia seguinte troca. Diga aqui em que dia o rodizio comeca e
@@ -1086,6 +1114,15 @@ async function salvarSetor(id) {
     rev_grupo: (document.getElementById('st-rev-grupo')?.value || '').trim() || null,
     turma_fechada: !!document.getElementById('st-turma-fechada')?.checked,
     rodizio_turno: !!document.getElementById('st-rodizio-turno')?.checked,
+    carrega_minimo: (() => {
+      const v = (document.getElementById('st-carrega-min')?.value || '').trim();
+      return v === '' ? null : Math.max(0, Number(v) || 0);
+    })(),
+    carrega_turnos: (() => {
+      const l = [...document.querySelectorAll('.st-carrega-t')]
+        .filter(x => x.checked).map(x => x.value);
+      return l.length ? l : null;
+    })(),
     max_dias_seguidos: (() => {
       const v = String(document.getElementById('st-seguidos')?.value || '').trim();
       return v === '' ? null : Math.max(1, Number(v) || 0);
@@ -1785,7 +1822,6 @@ function abrirExigencia(cargoId, rotulo) {
             <th class="num">Minimo</th>
             <th class="num">Ideal</th>
             <th class="num">Teto</th>
-            <th class="num" title="Quantas pessoas marcadas como 'carrega mesa' este turno precisa ter">Carrega mesa</th>
             <th class="num" id="x-cab-extra">${extraT.size
               ? 'Tambem conta ' + [...extraT].map(c => nomeTurno(c)).join(' / ')
               : 'Tambem conta'}</th>
@@ -1802,8 +1838,6 @@ function abrirExigencia(cargoId, rotulo) {
                       value="${c?.ideal ?? ''}" placeholder="-"></td>
                 <td class="num"><input type="number" min="0" class="x-max" data-dia="${i}"
                       value="${c?.maximo ?? ''}" placeholder="-"></td>
-                <td class="num"><input type="number" min="0" class="x-carga" data-dia="${i}"
-                      value="${c?.minimo_carrega ?? ''}" placeholder="-"></td>
                 <td class="num"><input type="checkbox" class="x-dia-x" value="${i}"
                       ${extraD.has(i) ? 'checked' : ''}></td>
                 ${irmaos.length ? `<td class="num"><input type="checkbox" class="x-acum" data-dia="${i}"
@@ -1822,11 +1856,6 @@ function abrirExigencia(cargoId, rotulo) {
             <br><strong>Teto</strong> &mdash; em branco, sem teto: o gerador poe quanta gente
             sobrar. Com teto, a sobra vai para os dias de teto maior, e assim voce escolhe
             onde ela cai.
-            <br><strong>Carrega mesa</strong> &mdash; em branco, nao se cobra. Com numero,
-            e quantas pessoas <strong>marcadas na ficha como "pode carregar mesa"</strong>
-            este turno precisa ter. Serve para a Turma A do Salao, que levanta e arruma as
-            mesas. Nao vira diaria: diarista nao resolve carga pesada, entao o sistema
-            avisa em vermelho e voce decide.
             <br><strong>Tambem conta</strong> &mdash; o turno escolhido ali em cima passa a
             contar nesta exigencia, so nos dias marcados. Serve para o turno que atravessa
             dois servicos: o <strong>Intermediario</strong> (11:36 as 22:00) pega o fim do
@@ -1894,11 +1923,6 @@ async function salvarExigencia(cargoId, rotuloAntigo) {
     })(),
     ideal: (() => {
       const campo = document.querySelector(`.x-ideal[data-dia="${i.dataset.dia}"]`);
-      const v = campo ? campo.value.trim() : '';
-      return v === '' ? null : Math.max(0, Number(v) || 0);
-    })(),
-    minimo_carrega: (() => {
-      const campo = document.querySelector(`.x-carga[data-dia="${i.dataset.dia}"]`);
       const v = campo ? campo.value.trim() : '';
       return v === '' ? null : Math.max(0, Number(v) || 0);
     })(),

@@ -68,20 +68,34 @@ const Gerador = (function () {
     // ---------------------------------------------------------------
     // A ordem de prioridade do Salao, combinada em 09/12/2026:
     //   1. minimo e maximo por dia   (restricao, nao peso)
-    //   2. descanso de 11h           descanso11 = 150
-    //   3. equilibrio A/B por pessoa equilibraAB = 100
-    //   4. evitar a hora extra das 35h descanso35 = 15
+    //   2. descanso de 11h            descanso11  = 700
+    //   3. 3 que carregam mesa na A   cargaPesada = 500
+    //   4. piso de dias na semana     pisoSemana  = 250
+    //   5. equilibrio A/B por pessoa  equilibraAB = 100
+    //      (quem carrega mesa: cargaAB = 8, cede ate para as 35h)
+    //   6. evitar a hora extra das 35h descanso35 = 15
+    // Ordem confirmada pelo Wagner em 09/12/2026.
     // Os numeros so precisam respeitar essa ordem entre si e ficar
     // abaixo da diaria (1000), que e o item 1. O maximo do dia nem
     // peso tem mais: e restricao.
     // ---------------------------------------------------------------
-    descanso11: 150,  // emendou um turno que fecha a casa com outro que
+    descanso11: 700,  // emendou um turno que fecha a casa com outro que
                       // abre cedo, deixando menos de 11h. Quase
                       // proibicao: so cede quando a unica saida e
                       // deixar o salao fora do minimo ou do maximo - e
                       // ai o aviso ambar vai para o RH lancar a hora
                       // extra. Fica abaixo da diaria (1000) de
                       // proposito: a cobertura manda nele.
+    cargaPesada: 500, // faltou gente que carrega mesa no turno (3 na
+                      // Turma A do Salao). Abaixo das 11h e acima do
+                      // piso de dias: nao vale emendar 10h de descanso
+                      // para arrumar quem levanta a mesa.
+    pisoSemana: 250,  // alguem abaixo do piso de dias da semana do
+                      // cargo. Acima do equilibrio A/B e abaixo da
+                      // carga pesada.
+    cargaAB: 8,       // quem carrega mesa pode passar da diferenca de 2
+                      // entre A e B: a Turma A precisa dela, entao o
+                      // parelho dela cede ate para as 35h (15).
     equilibraAB: 100, // cada dia de diferenca ALEM DE 2 entre quantas
                       // vezes a pessoa entrou no primeiro horario e no
                       // segundo. Abaixo das 11h e acima das 35h.
@@ -628,6 +642,59 @@ const Gerador = (function () {
     const chavesSemana = Object.keys(semanas).sort();
 
     // =============================================================
+    // CARGA PESADA - quantos que carregam mesa cada turno precisa ter
+    // -------------------------------------------------------------
+    // A Turma A do Salao levanta e arruma as mesas e precisa de 3
+    // pessoas que peguem peso. A conta e do SETOR, nao do cargo:
+    // somam-se garcons e cumins. Por cargo nao cabia - de segunda a
+    // quinta sao 4 garcons com 2 na Turma B, entao exigir 3 na Turma A
+    // deixaria a B com 1 e a escala nao fecharia.
+    //
+    // Nao e restricao dura: custa `cargaPesada` e cede, porque emendar
+    // 10h de descanso para arrumar quem levanta a mesa e pior. Em dia
+    // de horario especial vale no turno do dia.
+    // =============================================================
+    (ctx.setores || []).forEach(sx => {
+      const mn = Number(sx.carrega_minimo || 0) || 0;
+      if (mn <= 0) return;
+      if (setorIds && setorIds.length && setorIds.indexOf(sx.id) < 0) return;
+      const codsBaseC = (sx.carrega_turnos || []).filter(cod => turnoPor[cod]);
+      if (!codsBaseC.length) return;
+      const minhas = ativos.filter(a => {
+        if (!a.p.carrega_mesa) return false;
+        const cg = cargoPor[a.p.cargo_id];
+        return !!(cg && cg.setor_id === sx.id);
+      });
+      const fixasDoSetor = pessoas.filter(p => {
+        if (!p.carrega_mesa || porIdPessoa[p.id]) return false;
+        const cg = cargoPor[p.cargo_id];
+        return !!(cg && cg.setor_id === sx.id);
+      });
+
+      datas.forEach((iso, d) => {
+        // dia de turno unico, ou dia que poe todo mundo num turno so:
+        // a exigencia vale no turno do dia
+        const umSo = (especialDe[iso] !== undefined) ? especialDe[iso]
+          : (baseFechaCedo[iso] !== undefined && !setorRodizio[sx.id]
+              ? baseFechaCedo[iso] : undefined);
+        const cods = (umSo !== undefined) ? [umSo] : codsBaseC;
+
+        const L = Linha(); let c = 0;
+        minhas.forEach(a => {
+          cods.forEach(cod => { c += poe(L, 1, trabT(a, d, cod)); });
+        });
+        fixasDoSetor.forEach(p => {
+          if (cods.indexOf(fixo(p.id, iso)) >= 0) c += 1;
+        });
+        if (L.vazia()) return;                       // nada a decidir hoje
+        const g = `cm_${sx.id.slice(0, 8)}_${d}`;
+        ger.add(g); obj.add(PESO.cargaPesada, g);
+        L.add(1, g);
+        por(L, '>= ' + (mn - c), 'carrega-mesa');
+      });
+    });
+
+    // =============================================================
     // PISO DE DIAS NA SEMANA, por cargo
     // -------------------------------------------------------------
     // Os garcons sao 10 e a cobertura pede 31 turnos por semana: 3,1
@@ -649,7 +716,12 @@ const Gerador = (function () {
       (ctx.cobertura || []).forEach(c => {
         const k = c.cargo_id + '|' + c.dia_semana;
         const e = porCargoDia[k] = porCargoDia[k] || { geral: 0, porTurno: 0 };
-        const mn = c.minimo || 0;
+        // o alvo e o IDEAL quando ele existe, nao o minimo: nos cumins
+        // a casa quer 5 de segunda a quinta (38 na semana), e e por
+        // esse numero que a gente do cargo se divide. Decidido pelo
+        // Wagner em 09/12/2026.
+        const mn = (c.ideal === null || c.ideal === undefined || c.ideal === '')
+          ? (c.minimo || 0) : Math.max(Number(c.ideal), c.minimo || 0);
         if (c.turnos && c.turnos.length) e.porTurno += mn;
         else e.geral = Math.max(e.geral, mn);
       });
@@ -740,9 +812,17 @@ const Gerador = (function () {
           // ...mas nao abaixo do que a conta do cargo da para todos.
           const piso = Math.min(alvo, pisoDoCargo[a.p.cargo_id] || 0);
           if (piso > 0) {
-            const Lp = Linha();
-            dias.forEach(d => { poe(Lp, 1, trab(a, d)); });
-            por(Lp, '>= ' + (piso - c), 'piso-semana#' + a.idx);
+            const Lp = Linha(); let cp = 0;
+            dias.forEach(d => { cp += poe(Lp, 1, trab(a, d)); });
+            if (!Lp.vazia()) {
+              // folga paga: o piso cede, custando `pisoSemana` por dia
+              // abaixo dele. Nao e proibido ficar abaixo - e so pior
+              // que ficar parelho.
+              const gp = `ps_${a.idx}_${k}`;
+              ger.add(gp); obj.add(PESO.pisoSemana, gp);
+              Lp.add(1, gp);
+              por(Lp, '>= ' + (piso - cp), 'piso-semana#' + a.idx);
+            }
           }
         } else if (inteira) {
           por(L, '= ' + (alvo - c), 'semana#' + a.idx);
@@ -1142,7 +1222,11 @@ const Gerador = (function () {
           const algumLivre = linhasPorCod.some(L => !L.vazia());
           if (algumLivre) {
             const g = `ab_${a.idx}`;
-            ger.add(g); obj.add(PESO.equilibraAB, g);
+            // quem carrega mesa e chamada para a Turma A com mais
+            // frequencia: o parelho dela custa quase nada, senao a
+            // Turma A nao fecha os 3
+            ger.add(g);
+            obj.add(a.p.carrega_mesa ? PESO.cargaAB : PESO.equilibraAB, g);
             // para cada par de horarios: n_i - n_j <= 2 + g
             for (let i = 0; i < codsAB.length; i++) {
               for (let j = 0; j < codsAB.length; j++) {
@@ -1700,25 +1784,6 @@ const Gerador = (function () {
           cods.forEach(cod => { c0 += poe(L, 1, trabT(a, d, cod)); });
         });
 
-        // ---- quantos de carga pesada este rotulo precisa ----
-        // O Salao pede 3 que carreguem mesa na Turma A. A conta e a
-        // mesma da cobertura, so que contando apenas quem esta marcado
-        // na ficha. Fica numa linha propria: nao substitui o minimo
-        // geral, soma-se a ele.
-        const mnCarga = Number(c.minimo_carrega || 0) || 0;
-        if (mnCarga > 0) {
-          const Lc = Linha(); let cc = 0;
-          (pessoasDoCargo[c.cargo_id] || []).forEach(p => {
-            if (!p.carrega_mesa) return;
-            const a = porIdPessoa[p.id];
-            if (!a) { cc += aceita(fixo(p.id, iso)) ? 1 : 0; return; }
-            cods.forEach(cod => { cc += poe(Lc, 1, trabT(a, d, cod)); });
-          });
-          if (!Lc.vazia() || cc < mnCarga) {
-            por(Lc, '>= ' + (mnCarga - cc), 'carrega-mesa');
-          }
-        }
-
         // menos quem do meu cargo foi emprestado para outro posto hoje
         (emprestado[c.cargo_id + '|' + d] || []).forEach(e => {
           if (aceita(e.cod)) L.add(-1, e.z);
@@ -2073,12 +2138,11 @@ onmessage = function (ev) {
     'seguidos': 20000,
     'feriado-par': 45000,
     'folga-permitida': 15000, 'turno-fixo': 15000,
-    // o piso de dias na semana cede antes de quase tudo: e justica de
-    // distribuicao, nao pode inviabilizar a casa
-    'piso-semana': 8000,
-    // carga pesada: cede so depois da cobertura, mas antes do resto -
-    // e seguranca de quem trabalha, nao preferencia de montagem
-    'carrega-mesa': 30000,
+    // o piso de dias na semana e a carga pesada NAO estao aqui de
+    // proposito: as duas sao peso no objetivo (pisoSemana = 250 e
+    // cargaPesada = 500), para caberem na ordem que o Wagner deu -
+    // abaixo do descanso de 11h, que e o que uma restricao dura nao
+    // deixaria acontecer.
     // O maximo de gente no dia e restricao desde 09/12/2026. Cede
     // alto: so quando nao existe escala nenhuma com ele em pe, e ai a
     // tela diz em que dia e por quanto passou.
