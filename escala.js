@@ -82,6 +82,21 @@ function cargoDe(id) { return CARGOS.find(s => s.id === id); }
 // quem na verdade esta na 12x36 do cargo dela.
 function escalaDe(f) { return Regras.tipoEscalaDe(f, cargoDe(f && f.cargo_id)); }
 
+// Como a escala da pessoa aparece nas listas.
+// Na 12x36 o que identifica a pessoa e o GRUPO DE DIAS (Almoco, Jantar):
+// e ele que diz em quais dias ela trabalha. A letra A/B so diz a hora de
+// entrada, e nessa escala quem escolhe a hora e o gerador, dia a dia -
+// mostrar a letra ali so confundia quem procura a turma na lista.
+// Nas outras escalas segue valendo a letra, que ali e fixa.
+function rotuloEscala(f) {
+  const tipo = escalaDe(f);
+  if (tipo === '12x36') {
+    const g = String((f && f.grupo_dias) || '').trim();
+    return g ? tipo + ' ' + g : tipo;
+  }
+  return tipo + (f && f.turma ? ' ' + f.turma : '');
+}
+
 // os grupos de dias ja usados nesta unidade, para sugerir na ficha
 function gruposUsados() {
   const vistos = new Set();
@@ -481,7 +496,6 @@ function linhaPessoa(f, opc = {}) {
   const { temTel = true, temAdm = true, comSetor = true } = opc;
   const c = cargoDe(f.cargo_id);
   const st = c ? setorDe(c.setor_id) : null;
-  const turma = f.turma ? ` ${f.turma}` : '';
   const cod = turnoDe(f.turno_fixo || f.turno_padrao);
   const sit = {
     ativo: '<span class="tag t-ok">ativo</span>',
@@ -500,7 +514,7 @@ function linhaPessoa(f, opc = {}) {
     <td class="${comSetor ? '' : 'recuo'} nome">${falta}${esc(nomeExibido(f.nome_completo || f.nome))}${dia}${exp}${fixo}${lim}</td>
     ${comSetor ? `<td>${esc(st?.nome || '—')}</td>` : ''}
     <td>${esc(c?.nome || f.cargo || '—')}</td>
-    <td>${esc(escalaDe(f))}${esc(turma)}</td>
+    <td>${esc(rotuloEscala(f))}</td>
     <td>${cod ? `<span class="cod" title="${esc(nomeTurno(cod.codigo, true))}"
       style="background:${esc(cod.cor)}">${esc(cod.codigo)}</span>` : '—'}</td>
     ${temTel ? `<td>${esc(f.telefone || '—')}</td>` : ''}

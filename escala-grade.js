@@ -531,7 +531,7 @@ function telaGrade() {
     return `<tr>
       <th class="nome-fixo ${nErros ? 'ruim' : ''}">
         ${esc(nomeExibido(p.nome))}
-        <div class="sub2">${esc(escalaDe(p))}${p.turma ? ' ' + esc(p.turma) : ''}${
+        <div class="sub2">${esc(rotuloEscala(p))}${
           nErros ? ` &middot; <strong>${nErros} problema(s)</strong>` : ''}</div>
       </th>${cels}</tr>`;
   };
