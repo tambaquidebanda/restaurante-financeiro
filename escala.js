@@ -539,7 +539,28 @@ function mudouUnidadeDaPessoa() {
   if (av) av.style.display = (u === unidadeAtual) ? 'none' : 'block';
 }
 
-function abrirPessoa(id) {
+// Abrir a ficha busca os dados FRESCOS do banco antes de montar o
+// formulario. Motivo: salvar manda a ficha inteira, nao so o campo
+// mexido. Se a pagina estiver aberta ha horas, o que ela tem na
+// memoria pode estar velho - e salvar um campo so desfaz calado tudo
+// que mudou no meio tempo. Foi o que aconteceu em 09/12/2026: ajustar
+// o turno de entrada devolveu o Grupo de dias e a escala antigos do
+// Salao inteiro.
+async function abrirPessoa(id) {
+  if (id) {
+    try {
+      const [fresca] = await sel('rh_funcionarios', '*', q => q.eq('id', id));
+      if (fresca) {
+        const i = EQUIPE.findIndex(x => x.id === id);
+        if (i >= 0) EQUIPE[i] = fresca; else EQUIPE.push(fresca);
+      }
+      CARGOS = await sel('escala_cargos', '*', q => q.order('nome'));
+    } catch (e) {
+      // sem rede: abre com o que tem, melhor do que nao abrir
+      toast('Nao deu para conferir a ficha no banco agora. '
+          + 'Se a pagina esta aberta ha muito tempo, recarregue antes de salvar.', 'erro');
+    }
+  }
   const f = id ? EQUIPE.find(x => x.id === id) : null;
   const uniDela = f?.unidade_id || unidadeAtual;
   const turnosTrab = TURNOS.filter(t => t.unidade_id === unidadeAtual && t.trabalha);
