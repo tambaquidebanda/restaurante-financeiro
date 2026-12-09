@@ -479,6 +479,10 @@ function telaGrade() {
         </span>
         ${ehAdmin && gradeVersao ? '<button class="btn-mini" onclick="abrirEditarVersao()">periodo</button>' : ''}
         ${ehAdmin && gradeVersao ? '<button class="btn-mini" onclick="abrirCopias()">copias</button>' : ''}
+        ${ehAdmin && gradeVersao ? `<button class="btn-mini" onclick="abrirAprovados()"
+            title="Dar um setor por fechado, para a proxima geracao nao refazer ele"
+            >setores aprovados${(APROVADOS || []).length
+              ? ` (${APROVADOS.length})` : ''}</button>` : ''}
         ${gradeVersao ? '<button class="btn-sec" onclick="abrirMural()">Imprimir / mural</button>' : ''}
         ${ehAdmin && gradeVersao ? '<button class="btn-sec" onclick="abrirImportar()">Importar semana anterior</button>' : ''}
         ${ehAdmin && gradeVersao ? '<button class="btn-pri" onclick="abrirGerador()">Gerar escala</button>' : ''}
@@ -945,6 +949,40 @@ async function guardarCopia(motivo, protegida) {
 // ===================================================================
 function aprovacaoDe(setorId) {
   return (APROVADOS || []).find(x => x.setor_id === setorId) || null;
+}
+
+// Lista todos os setores com o estado de cada um, para aprovar ou
+// liberar em qualquer vista - o botao no cabecalho da grade so aparece
+// na vista Cobertura, e o Wagner trabalha na vista Semana.
+function abrirAprovados() {
+  if (!ehAdmin || !gradeVersao) return;
+  const cargosU = cargosDaUnidade();
+  const equipe = (equipeDaUnidade() || []).filter(naEscala);
+  const linhas = setoresDaUnidade().map(st => {
+    const ids = cargosU.filter(c => c.setor_id === st.id).map(c => c.id);
+    const n = equipe.filter(p => ids.includes(p.cargo_id)).length;
+    if (!n) return '';
+    const ap = aprovacaoDe(st.id);
+    return `<tr>
+      <td><strong>${esc(st.nome)}</strong><br><span class="sub">${n} pessoa${n === 1 ? '' : 's'}</span></td>
+      <td>${ap
+        ? `<span class="selo-ok">aprovado</span><br><span class="sub">${esc(quandoCopia(ap.aprovado_em))}${
+            ap.observacao ? ' &middot; ' + esc(ap.observacao) : ''}</span>`
+        : '<span class="sub">em aberto</span>'}</td>
+      <td><button class="btn-mini" onclick="abrirAprovarSetor('${esc(st.id)}')"
+            >${ap ? 'liberar' : 'aprovar'}</button></td>
+    </tr>`;
+  }).join('');
+
+  modal('Setores aprovados', `
+    <p class="sub" style="line-height:1.6">Aprovar um setor <strong>nao tranca a grade</strong>:
+    voce continua mexendo nos quadradinhos a mao. O que muda e que ele passa a vir
+    <strong>desmarcado</strong> na tela de gerar, com pergunta antes de refazer, e fica
+    guardada uma copia daquele momento que as proximas geracoes nao apagam.</p>
+    <div class="tbox"><table><thead><tr>
+      <th>Setor</th><th>Como esta</th><th></th>
+    </tr></thead><tbody>${linhas || '<tr><td colspan="3" class="vazio">Nenhum setor com gente cadastrada.</td></tr>'}</tbody></table></div>
+  `, '<button class="btn-sec" onclick="fecharModal()">Fechar</button>');
 }
 
 function abrirAprovarSetor(setorId) {
