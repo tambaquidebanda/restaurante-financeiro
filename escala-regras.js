@@ -540,8 +540,12 @@ const Regras = (function () {
           // regra 10 - dia de folga permitido para esta pessoa. So a folga
           // comum entra: ferias, atestado e falta nao se escolhe, e a folga
           // concedida (FG) e uma data combinada a parte.
+          // Folga de dia de festa nao conta: em 24 e 25 so trabalha o
+          // jantar, em 31 e 01 so a manha, e setor fechado nao abre. Nao
+          // foi ela que escolheu folgar nesse dia da semana.
           const dp = p.dias_folga_permitidos;
-          if (cod === 'F' && dp && dp.length && !dp.includes(diaSemana(iso))) {
+          if (cod === 'F' && dp && dp.length && !dp.includes(diaSemana(iso))
+              && !foraPelaOrigem(p, iso)) {
             avisar(10, 'erro', p, iso,
               `${dataBR(iso)}: folgou ${NOMES_DIA[diaSemana(iso)].toLowerCase()}, `
               + `que nao esta nos dias de folga dela (${dp.map(i => NOMES_DIA[i].toLowerCase()).join(', ')}).`);
@@ -695,9 +699,12 @@ const Regras = (function () {
         const semana = [];
         for (let i = 0; i < 7; i++) semana.push(maisDias(dom, i));
 
-        // Semana com ferias ou afastamento no meio nao e semana de trabalho:
-        // a conta da 5x2/4x3 nao fecha nela e cobrar daria erro falso.
-        if (semana.some(iso => afastadoEm(p, iso))) return;
+        // Semana com ferias, afastamento ou dia de festa que nao e dela
+        // no meio nao e semana de trabalho: a conta da 5x2/4x3 nao fecha
+        // nela e cobrar daria erro falso. O dia de festa entra aqui
+        // porque ela esta parada por ordem de quem monta a escala - em
+        // 24 e 25 so trabalha o jantar, em 31 e 01 so a manha.
+        if (semana.some(iso => afastadoEm(p, iso) || foraPelaOrigem(p, iso))) return;
 
         let trab = 0, folgasF = [], ausencias = 0, concedidas = 0, branco = 0;
         semana.forEach((iso, i) => {

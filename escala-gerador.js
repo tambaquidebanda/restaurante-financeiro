@@ -656,13 +656,27 @@ const Gerador = (function () {
           const t = turnoPor[cod];
           return !!(t && !t.trabalha);
         }).length;
-        const alvo = Math.max(0, trabAlvo - fg - ausFixas);
+
+        // Dia de festa que nao e dela, ou setor fechado naquele dia: ela
+        // esta parada por ordem de quem monta a escala, nao por escolha
+        // do gerador. Conta igual a ferias - senao a semana de 20/12
+        // pedia 5 dias de trabalho em 5 dias disponiveis, sem folga
+        // possivel, e TODOS os setores fechavam cedendo na conta da
+        // semana.
+        const foraFesta = dias.filter(d => {
+          const iso = datas[d];
+          if (fixo(a.p.id, iso)) return false;      // ja contado acima
+          return foraPelaOrigem(a.p, iso);
+        }).length;
+
+        const paradas = ausFixas + foraFesta;
+        const alvo = Math.max(0, trabAlvo - fg - paradas);
 
         const L = Linha(); let c = 0;
         dias.forEach(d => { c += poe(L, 1, trab(a, d)); });
         if (L.vazia()) return;                         // semana toda fixa
 
-        if (inteira && ausFixas) {
+        if (inteira && paradas) {
           // Semana com ferias ou afastamento no meio nao e semana de
           // trabalho: nao se cobra dela o numero exato de dias. Antes
           // disto a conta "4 dias menos 4 de ferias" dava ZERO, e a
@@ -674,7 +688,7 @@ const Gerador = (function () {
           // alguns, entao trabalha a mesma fatia. Quem volta com 3 dias
           // livres numa escala de 4 por semana faz no maximo 2
           // (3 x 4 / 7 = 1,7, arredondado para cima).
-          const livres = Math.max(0, dias.length - ausFixas - fg);
+          const livres = Math.max(0, dias.length - paradas - fg);
           const teto = Math.min(trabAlvo, Math.ceil(livres * trabAlvo / 7));
           por(L, '<= ' + (teto - c), 'semana-parcial#' + a.idx);
           return;
@@ -696,11 +710,11 @@ const Gerador = (function () {
         }
 
         // ---- pares de folga seguidas dentro da semana ----
-        // Semana partida por ferias ou atestado nao tem "duas folgas
-        // coladas": os proprios dias parados ja aparecem colados, e na
-        // 4x3 o "exatamente um par" viraria contradicao. O validador
-        // tambem nao cobra a semana nesse caso.
-        if (ausFixas) return;
+        // Semana partida por ferias, atestado ou dia de festa que nao e
+        // dela nao tem "duas folgas coladas": os proprios dias parados
+        // ja aparecem colados, e na 4x3 o "exatamente um par" viraria
+        // contradicao. O validador tambem nao cobra a semana nesse caso.
+        if (paradas) return;
         const pares = [];
         for (let j = 0; j < 6; j++) {
           const t1 = trab(a, dias[j]), t2 = trab(a, dias[j + 1]);
