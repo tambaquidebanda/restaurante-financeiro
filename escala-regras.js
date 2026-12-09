@@ -423,30 +423,42 @@ const Regras = (function () {
           return;                                // nada mais a checar num dia parado
         }
 
+        // Dia com horario especial: a casa abre so um periodo e existe UM
+        // turno, que vale para todo mundo. Nesse dia nao se cobra da
+        // pessoa o turno de sempre dela, a lista dela, nem o tipo de
+        // escala do turno - o M e turno de 5x2, mas em 24/12 ele e de
+        // todos, inclusive de quem faz 4x3 ou "ate 4 dias". Quem NAO
+        // estiver no turno do dia e pego pela regra 15.
+        // O horario limite continua valendo: esse e limite da pessoa.
+        const turnoUnicoDoDia = especialDe[iso];
+        const ehOTurnoDoDia = turnoUnicoDoDia !== undefined && cod === turnoUnicoDoDia;
+
         // regra 10 - turno permitido para esta pessoa
-        if (p.turno_fixo && cod !== p.turno_fixo) {
-          avisar(10, 'erro', p, iso,
-            `${dataBR(iso)}: tem turno fixo ${p.turno_fixo} e recebeu ${cod}.`);
-        }
-        const lista = p.turnos_permitidos;
-        if (lista && lista.length && !lista.includes(cod)) {
-          avisar(10, 'erro', p, iso,
-            `${dataBR(iso)}: ${cod} nao esta na lista de turnos dela.`);
-        }
-        // sem lista escolhida a mao, o turno do cadastro e o dela.
-        // Fica como aviso: da para por outro turno de proposito num dia.
-        if (!p.turno_fixo && !(lista && lista.length) && p.turno_padrao
-            && !t.especial && cod !== p.turno_padrao) {
-          avisar(10, 'aviso', p, iso,
-            `${dataBR(iso)}: o turno dela no cadastro e ${p.turno_padrao} e recebeu ${cod}.`);
-        }
-        if (t.especial && !(lista && lista.includes(cod))) {
-          avisar(10, 'erro', p, iso,
-            `${dataBR(iso)}: ${cod} (${t.nome}) e de pessoa nomeada, e ela nao esta na lista.`);
-        }
-        if (t.tipo_escala && t.tipo_escala !== escala) {
-          avisar(10, 'erro', p, iso,
-            `${dataBR(iso)}: ${cod} e turno de ${t.tipo_escala} e ela e ${escala}.`);
+        if (!ehOTurnoDoDia) {
+          if (p.turno_fixo && cod !== p.turno_fixo) {
+            avisar(10, 'erro', p, iso,
+              `${dataBR(iso)}: tem turno fixo ${p.turno_fixo} e recebeu ${cod}.`);
+          }
+          const lista = p.turnos_permitidos;
+          if (lista && lista.length && !lista.includes(cod)) {
+            avisar(10, 'erro', p, iso,
+              `${dataBR(iso)}: ${cod} nao esta na lista de turnos dela.`);
+          }
+          // sem lista escolhida a mao, o turno do cadastro e o dela.
+          // Fica como aviso: da para por outro turno de proposito num dia.
+          if (!p.turno_fixo && !(lista && lista.length) && p.turno_padrao
+              && !t.especial && cod !== p.turno_padrao) {
+            avisar(10, 'aviso', p, iso,
+              `${dataBR(iso)}: o turno dela no cadastro e ${p.turno_padrao} e recebeu ${cod}.`);
+          }
+          if (t.especial && !(lista && lista.includes(cod))) {
+            avisar(10, 'erro', p, iso,
+              `${dataBR(iso)}: ${cod} (${t.nome}) e de pessoa nomeada, e ela nao esta na lista.`);
+          }
+          if (t.tipo_escala && t.tipo_escala !== escala) {
+            avisar(10, 'erro', p, iso,
+              `${dataBR(iso)}: ${cod} e turno de ${t.tipo_escala} e ela e ${escala}.`);
+          }
         }
         if (p.hora_limite && fimMin(t) !== null) {
           const lim = hhmmEmMin(p.hora_limite);
