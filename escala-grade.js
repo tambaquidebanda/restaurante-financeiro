@@ -22,6 +22,7 @@ let IMPORTADOS = {};                      // dias fixos da escala anterior, so l
 // o "Refazer" poder respeitar a semana montada a mao sem travar o
 // periodo inteiro por data.
 let MANUAIS = new Set();                  // 'pessoaId|AAAA-MM-DD'
+let APROVADOS = [];                       // setores que o gestor deu por fechados
 // Diarias dispensadas a mao nesta escala. Uma linha por data + cargo +
 // rotulo: e decisao pontual daquele dia, nunca regra do dia da semana.
 let DISPENSAS = [];
@@ -130,8 +131,11 @@ async function carregarGrade(alvo) {
     }
     gradeVersao = v;
 
-    GRADE = {}; IMPORTADOS = {}; MANUAIS = new Set(); DISPENSAS = [];
+    GRADE = {}; IMPORTADOS = {}; MANUAIS = new Set(); DISPENSAS = []; APROVADOS = [];
     if (gradeVersao) {
+      // setores que o gestor conferiu e deu por fechados
+      APROVADOS = await sel('escala_setores_aprovados', '*',
+        q => q.eq('versao_id', gradeVersao.id)).catch(() => []);
       // diarias que o gestor dispensou a mao nesta escala
       DISPENSAS = await sel('escala_diarias_dispensadas', '*',
         q => q.eq('versao_id', gradeVersao.id)).catch(() => []);
@@ -580,7 +584,19 @@ function telaGrade() {
         + linhasCobertura(c.id);
     }).join('');
     if (!blocos) return '';
-    return `<tr class="linha-setor2"><th class="nome-fixo">${esc(st ? st.nome : 'Sem setor')}</th>
+    const ap = st ? aprovacaoDe(st.id) : null;
+    const selo = ap
+      ? `<span class="selo-ok" title="Aprovado em ${esc(quandoCopia(ap.aprovado_em))}${
+          ap.observacao ? ' - ' + esc(ap.observacao) : ''}">aprovado</span>`
+      : '';
+    const bot = (ehAdmin && st)
+      ? `<button class="btn-mini" onclick="abrirAprovarSetor('${esc(st.id)}')"
+           title="${ap ? 'Liberar este setor para mexer de novo'
+                       : 'Dar este setor por fechado e guardar uma copia'}"
+           >${ap ? 'liberar' : 'aprovar'}</button>`
+      : '';
+    return `<tr class="linha-setor2"><th class="nome-fixo">${esc(st ? st.nome : 'Sem setor')}
+                ${selo} ${bot}</th>
               <td colspan="${datas.length}"></td></tr>` + blocos;
   }).join('');
 
@@ -889,27 +905,137 @@ async function gravarImportacao() {
 const COPIAS_GUARDADAS = 12;     // por versao
 
 // Tira a copia. Devolve true se pode seguir em frente.
-async function guardarCopia(motivo) {
+async function guardarCopia(motivo, protegida) {
   if (!gradeVersao) return true;
   try {
     const ds = await sel('escala_dias', 'funcionario_id,data,codigo,origem',
       q => q.eq('versao_id', gradeVersao.id).order('funcionario_id').order('data'));
     // lista enxuta, para a linha nao ficar gigante
     const dias = (ds || []).map(d => [d.funcionario_id, d.data, d.codigo, d.origem || 'gerador']);
-    const { error } = await sb.from('escala_copias')
-      .insert({ versao_id: gradeVersao.id, motivo: motivo, quantos: dias.length, dias: dias });
+    const { data: nova, error } = await sb.from('escala_copias')
+      .insert({ versao_id: gradeVersao.id, motivo: motivo, quantos: dias.length,
+                dias: dias, protegida: !!protegida })
+      .select('id').single();
     if (error) throw new Error(error.message);
 
-    const { data: todas } = await sb.from('escala_copias').select('id')
+    // A fila guarda as COPIAS_GUARDADAS mais recentes, mas a copia de um
+    // setor aprovado nao entra na fila: ela e o que o gestor conferiu e
+    // aprovou, e some so quando ele desfizer a aprovacao.
+    const { data: todas } = await sb.from('escala_copias').select('id,protegida')
       .eq('versao_id', gradeVersao.id).order('criado_em', { ascending: false });
-    const velhas = (todas || []).slice(COPIAS_GUARDADAS).map(x => x.id);
+    const velhas = (todas || []).filter(x => !x.protegida)
+      .slice(COPIAS_GUARDADAS).map(x => x.id);
     if (velhas.length) await sb.from('escala_copias').delete().in('id', velhas);
-    return true;
+    return protegida ? (nova && nova.id) || true : true;
   } catch (e) {
     return confirm('Nao consegui guardar a copia de seguranca:\n\n'
       + (e.message || e)
       + '\n\nSeguir sem copia? Se o resultado nao prestar NAO vai ter como voltar.');
   }
+}
+
+// ===================================================================
+// SETOR APROVADO
+// -------------------------------------------------------------------
+// Quando o gestor confere um setor e da por fechado, duas coisas
+// acontecem: fica guardada uma copia protegida daquele momento (fora
+// da fila das 12, para nao ser engolida pelas proximas geracoes), e o
+// setor passa a vir DESMARCADO no gerador, com aviso se ele marcar.
+// Sem isso uma geracao seguinte refazia calado um setor ja conferido.
+// ===================================================================
+function aprovacaoDe(setorId) {
+  return (APROVADOS || []).find(x => x.setor_id === setorId) || null;
+}
+
+function abrirAprovarSetor(setorId) {
+  if (!ehAdmin || !gradeVersao) return;
+  const st = (SETORES || []).find(x => x.id === setorId);
+  if (!st) return;
+  const ap = aprovacaoDe(setorId);
+
+  if (ap) {
+    modal('Liberar o ' + esc(st.nome), `
+      <div class="campos"><div class="campo largo"><div class="sub" style="line-height:1.6">
+        O <strong>${esc(st.nome)}</strong> esta aprovado desde
+        <strong>${esc(quandoCopia(ap.aprovado_em))}</strong>${
+          ap.observacao ? ` (${esc(ap.observacao)})` : ''}.
+        <br><br>Liberando, ele volta a vir marcado no gerador e pode ser refeito.
+        <strong>A copia daquele dia continua guardada</strong> nas Copias de seguranca,
+        da para voltar nela se o novo resultado nao prestar.
+      </div></div></div>
+    `, `<button class="btn-sec" onclick="fecharModal()">Cancelar</button>
+        <button class="btn-pri" onclick="liberarSetor('${esc(setorId)}')">Liberar</button>`);
+    return;
+  }
+
+  const n = (equipeDaUnidade() || []).filter(naEscala).filter(p => {
+    const c = cargosDaUnidade().find(g => g.id === p.cargo_id);
+    return c && c.setor_id === setorId;
+  }).length;
+
+  modal('Aprovar o ' + esc(st.nome), `
+    <div class="campos">
+      <div class="campo largo"><div class="sub" style="line-height:1.6">
+        Voce esta dando a escala do <strong>${esc(st.nome)}</strong>
+        (${n} pessoa${n === 1 ? '' : 's'}) por <strong>fechada</strong> em
+        ${dataBR(gradeVersao.data_inicio)} a ${dataBR(gradeVersao.data_fim)}.
+        <br><br>Dois efeitos: guardo uma <strong>copia deste momento</strong>, que nao
+        e apagada pelas proximas geracoes, e o setor passa a vir
+        <strong>desmarcado</strong> na tela de gerar - se voce marcar de novo, eu aviso
+        antes de refazer.
+        <br><br>Os quadradinhos continuam editaveis a mao: aprovar nao tranca a grade,
+        protege contra uma geracao desavisada.
+      </div></div>
+      <div class="campo largo"><label>Quer anotar alguma coisa? (opcional)</label>
+        <input id="ap-obs" maxlength="120" placeholder="ex.: conferido com o encarregado, 09/12"></div>
+      <div class="campo largo" id="ap-and"></div>
+    </div>
+  `, `<button class="btn-sec" onclick="fecharModal()">Cancelar</button>
+      <button class="btn-pri" id="ap-ok" onclick="aprovarSetor('${esc(setorId)}')">Aprovar</button>`);
+}
+
+async function aprovarSetor(setorId) {
+  if (!ehAdmin || !gradeVersao) return;
+  if (!(await garantirSessao())) return;
+  const obs = (document.getElementById('ap-obs') || {}).value || null;
+  const st = (SETORES || []).find(x => x.id === setorId) || {};
+  const ok = document.getElementById('ap-ok');
+  const and = document.getElementById('ap-and');
+  if (ok) { ok.disabled = true; ok.textContent = 'guardando...'; }
+  if (and) and.innerHTML = '<div class="sub">Guardando a copia...</div>';
+
+  const copia = await guardarCopia('aprovado: ' + (st.nome || 'setor'), true);
+  if (!copia) { if (ok) { ok.disabled = false; ok.textContent = 'Aprovar'; } return; }
+
+  const { error } = await sb.from('escala_setores_aprovados').upsert({
+    versao_id: gradeVersao.id, setor_id: setorId,
+    aprovado_em: new Date().toISOString(),
+    aprovado_por: (typeof user !== 'undefined' && user && user.email) || null,
+    copia_id: (typeof copia === 'string') ? copia : null,
+    observacao: obs && obs.trim() ? obs.trim() : null,
+  }, { onConflict: 'versao_id,setor_id' });
+
+  if (error) {
+    if (and) and.innerHTML = `<div class="vazio aviso"><strong>Nao consegui aprovar:</strong>
+      ${esc(error.message)}<br><br>Se a mensagem fala de tabela que nao existe, falta rodar o
+      <strong>SQL_ESCALA_APROVAR_SETOR.sql</strong> no Supabase.</div>`;
+    if (ok) { ok.disabled = false; ok.textContent = 'Aprovar'; }
+    return;
+  }
+  fecharModal();
+  toast(`${st.nome || 'Setor'} aprovado. A copia de hoje fica guardada.`, 'ok');
+  carregarGrade();
+}
+
+async function liberarSetor(setorId) {
+  if (!ehAdmin || !gradeVersao) return;
+  if (!(await garantirSessao())) return;
+  const { error } = await sb.from('escala_setores_aprovados').delete()
+    .eq('versao_id', gradeVersao.id).eq('setor_id', setorId);
+  if (error) { toast('Nao consegui liberar: ' + error.message, 'erro'); return; }
+  fecharModal();
+  toast('Setor liberado. Ele volta a vir marcado no gerador.', 'ok');
+  carregarGrade();
 }
 
 function quandoCopia(iso) {
@@ -924,7 +1050,7 @@ async function abrirCopias() {
         '<button class="btn-sec" onclick="fecharModal()">Fechar</button>');
 
   const { data, error } = await sb.from('escala_copias')
-    .select('id,criado_em,motivo,quantos')
+    .select('id,criado_em,motivo,quantos,protegida')
     .eq('versao_id', gradeVersao.id).order('criado_em', { ascending: false });
 
   if (error) {
@@ -939,7 +1065,9 @@ async function abrirCopias() {
   document.getElementById('modal-conteudo').innerHTML = `
     <p class="sub">Toda vez que voce manda <strong>gerar</strong> ou <strong>importar</strong>,
     a escala de ${esc(rotuloPeriodo())} e guardada inteira antes de ser mexida.
-    Voltar para uma copia desfaz tudo o que aconteceu depois dela.</p>
+    Voltar para uma copia desfaz tudo o que aconteceu depois dela.
+    As marcadas <span class="selo-ok">guardada</span> sao de setor aprovado: elas
+    <strong>nao somem</strong> com o tempo, ficam ate voce liberar o setor.</p>
     ${!lista.length ? `<div class="vazio">Ainda nao existe copia desta escala.
        A primeira vai ser tirada na proxima vez que voce gerar ou importar.</div>` : `
     <div class="tbox"><table><thead><tr>
@@ -947,7 +1075,8 @@ async function abrirCopias() {
     </tr></thead><tbody>
       ${lista.map(c => `<tr>
         <td><strong>${esc(quandoCopia(c.criado_em))}</strong></td>
-        <td>${esc(c.motivo || '-')}</td>
+        <td>${esc(c.motivo || '-')}${c.protegida
+          ? ' <span class="selo-ok">guardada</span>' : ''}</td>
         <td class="num">${c.quantos}</td>
         <td><button class="btn-mini" id="cp-${esc(c.id)}"
               onclick="voltarCopia('${esc(c.id)}','${esc(quandoCopia(c.criado_em))}')">voltar
@@ -1094,14 +1223,21 @@ function abrirGerador() {
       <div class="campo largo">
         <label>Setores a gerar</label>
         <div style="display:flex;flex-wrap:wrap;gap:12px;padding-top:4px">
-          ${porSetor.filter(x => x.n).map(x => `<label class="check" style="font-size:15px">
-            <input type="checkbox" class="g-setor" value="${esc(x.st.id)}" checked>
-            <span>${esc(x.st.nome)} (${x.n})</span>
-          </label>`).join('') || 'nenhum setor com gente cadastrada'}
+          ${porSetor.filter(x => x.n).map(x => {
+            const ap = aprovacaoDe(x.st.id);
+            return `<label class="check" style="font-size:15px"
+                      title="${ap ? 'Aprovado em ' + esc(quandoCopia(ap.aprovado_em)) : ''}">
+              <input type="checkbox" class="g-setor" value="${esc(x.st.id)}"
+                ${ap ? '' : 'checked'} ${ap ? `data-aprovado="${esc(x.st.nome)}"` : ''}>
+              <span>${esc(x.st.nome)} (${x.n})${ap ? ' <em>aprovado</em>' : ''}</span>
+            </label>`;
+          }).join('') || 'nenhum setor com gente cadastrada'}
         </div>
         <div class="sub" style="margin-top:4px">Desmarque o que nao quiser refazer agora.
           O que ficar de fora nao e tocado.
-          ${semGente ? `${semGente} setor(es) sem ninguem cadastrado ja ficam de fora.` : ''}</div>
+          ${semGente ? `${semGente} setor(es) sem ninguem cadastrado ja ficam de fora.` : ''}
+          ${(APROVADOS || []).length ? `<br><strong>Setor aprovado ja vem desmarcado.</strong>
+            Se voce marcar, eu pergunto antes de refazer.` : ''}</div>
       </div>
 
       <div class="campo largo" id="g-andamento"></div>
@@ -1219,10 +1355,22 @@ async function rodarGerador() {
   btn.disabled = true;
   btn.textContent = 'Gerando...';
 
-  const marcados = new Set([...document.querySelectorAll('.g-setor')]
-    .filter(i => i.checked).map(i => i.value));
+  const caixas = [...document.querySelectorAll('.g-setor')].filter(i => i.checked);
+  const marcados = new Set(caixas.map(i => i.value));
   if (!marcados.size) { toast('Marque ao menos um setor.', 'erro'); btn.disabled = false;
     btn.textContent = 'Gerar'; return; }
+
+  // setor aprovado marcado de novo: pergunta antes de refazer. A copia
+  // da aprovacao continua guardada, mas o gestor tem de querer.
+  const refeitos = caixas.filter(i => i.dataset.aprovado).map(i => i.dataset.aprovado);
+  if (refeitos.length && !confirm(
+      'Voce aprovou ' + (refeitos.length === 1 ? 'o setor ' : 'os setores ')
+      + refeitos.join(', ') + ' e marcou para gerar de novo.\n\n'
+      + 'Gerando, a escala conferida se perde e vira outra.\n'
+      + 'A copia da aprovacao fica guardada nas Copias de seguranca, da para voltar.\n\n'
+      + 'Refazer mesmo assim?')) {
+    btn.disabled = false; btn.textContent = 'Gerar'; return;
+  }
 
   const ctx = contextoGerador(manuais, marcados, de, poupa);
   const setores = agruparSetores(setoresDaUnidade().filter(st => marcados.has(st.id)), ctx);
