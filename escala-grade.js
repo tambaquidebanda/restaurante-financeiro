@@ -1353,6 +1353,10 @@ async function rodarGerador() {
   const diag = Regras.validar({
     pessoas: ctx.pessoas, turnos: ctx.turnos, cargos: ctx.cargos,
     cobertura: ctx.cobertura, feriados: ctx.feriados,
+    // os setores vao junto: e neles que mora o comeco do rodizio da
+    // 12x36. Sem eles o validador acha que o Salao nao reveza e cobra
+    // de todo mundo a semana da 5x2.
+    setores: ctx.setores,
     dias: previa, prefixo: PREFIXO,
     inicio: ctx.inicio, fim: ctx.fim,
   });
