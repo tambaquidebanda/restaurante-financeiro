@@ -977,6 +977,20 @@ const Gerador = (function () {
           por(L, '>= ' + ((c.minimo || 0) - c0), 'cobertura-nomeada');
         }
 
+        // Uma diarista contratada para um turno e a MESMA pessoa que
+        // conta no total do dia: sem isto o modelo pagava duas diarias
+        // por um buraco so - uma na "Turma A" e outra no "Total do
+        // dia". So vale para a exigencia que DIZ o turno: a do total
+        // nao diz em que horario a diarista entra, entao ela nao tapa
+        // o buraco de um turno certo.
+        exigencias.forEach((o, oi) => {
+          if (oi === ci) return;
+          if (o.cargo_id !== c.cargo_id || o.dia_semana !== c.dia_semana) return;
+          if (!o.turnos || !o.turnos.length) return;
+          if (!o.turnos.every(cod => aceita(cod))) return;
+          L.add(1, `s${oi}_${d}`);
+        });
+
         const s = `s${ci}_${d}`;
         ger.add(s);
         L.add(1, s);

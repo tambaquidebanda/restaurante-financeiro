@@ -717,13 +717,38 @@ const Regras = (function () {
             + ` - ${c.rotulo} tem ${tem} e o teto do dia e ${teto}.`);
         }
 
-        if (falta) {
+      });
+
+      // Uma diarista contratada para um turno e a MESMA pessoa que
+      // conta no total do dia. Sem este desconto a tela cobrava duas
+      // diarias por um buraco so - uma na "Turma A" e outra no "Total
+      // do dia" - quando chamar uma pessoa fecha as duas linhas.
+      // So desconta a exigencia que diz o turno: a do total nao diz em
+      // que horario a diarista entra, entao ela nao tapa a da Turma A.
+      Object.keys(porDia[iso]).forEach(cid => {
+        const rots = porDia[iso][cid];
+        const nomes = Object.keys(rots);
+        const desconto = {};
+        nomes.forEach(nome => {
+          const aceita = aceitaDe({ turnos: rots[nome].turnos });
+          desconto[nome] = nomes.reduce((soma, outro) => {
+            if (outro === nome) return soma;
+            const o = rots[outro];
+            if (!o.turnos || !o.turnos.length) return soma;
+            if (!o.turnos.every(cod => aceita(cod))) return soma;
+            return soma + o.falta;
+          }, 0);
+        });
+        nomes.forEach(nome => {
+          const r = rots[nome];
+          r.falta = Math.max(0, r.falta - desconto[nome]);
+          if (!r.falta) return;
           diarias.push({
-            data: iso, cargo_id: c.cargo_id,
-            cargo: (cargoPor[c.cargo_id] || {}).nome || '?',
-            rotulo: c.rotulo, turnos: c.turnos, faltam: falta,
+            data: iso, cargo_id: cid,
+            cargo: (cargoPor[cid] || {}).nome || '?',
+            rotulo: nome, turnos: r.turnos, faltam: r.falta,
           });
-        }
+        });
       });
     });
 
