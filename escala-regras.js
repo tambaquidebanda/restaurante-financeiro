@@ -187,6 +187,30 @@ const Regras = (function () {
         || (pessoa && pessoa.tipo_escala)
         || '5x2';
   }
+
+  // ---------------------------------------------------------------
+  // ESCALA "ate4" - ate 4 dias por semana, com folga extra
+  // Para cargo em que sobra gente: o dia da casa manda, nao o relogio
+  // da pessoa. Pede NO MAXIMO 4 dias de trabalho e NO MINIMO 3 folgas,
+  // em vez dos "exatamente 4 e exatamente 3" da 4x3. Quem fica com 3
+  // dias ganhou folga extra - nao e erro, e a folga pode cair em
+  // qualquer dia, sexta e sabado inclusive.
+  //
+  // Quem fica com o 4o dia e rodizio: ver 'quarto-dia' no gerador.
+  // ---------------------------------------------------------------
+  const EH_ATE4 = (pessoa, cargo) => tipoEscalaDe(pessoa, cargo) === 'ate4';
+
+  // dias de trabalho e de folga que a escala pede por semana
+  function ritmoDe(escala) {
+    if (escala === 'ate4') return { trabalho: 4, folgas: 3, exato: false };
+    if (escala === '4x3') return { trabalho: 4, folgas: 3, exato: true };
+    return { trabalho: 5, folgas: 2, exato: true };
+  }
+
+  // Como a escala aparece nas telas.
+  function nomeEscala(escala) {
+    return escala === 'ate4' ? 'Ate 4 dias' : escala;
+  }
   const EH_12X36 = (pessoa, cargo) => tipoEscalaDe(pessoa, cargo) === '12x36';
 
   function revezamentoDe(setor) {
@@ -256,6 +280,17 @@ const Regras = (function () {
 
     const cargoPor = {};
     (ctx.cargos || []).forEach(c => { cargoPor[c.id] = c; });
+
+    // Teto de dias seguidos de trabalho: do setor, quando ele diz;
+    // senao o da casa. O Salao usa 5, o resto 6.
+    const setorPor = {};
+    (ctx.setores || []).forEach(x => { setorPor[x.id] = x; });
+    function maxSeguidosDe(p) {
+      const c = cargoPor[p && p.cargo_id];
+      const st = c && setorPor[c.setor_id];
+      const n = st && Number(st.max_dias_seguidos);
+      return (n && n > 0) ? n : MAX_SEGUIDOS;
+    }
 
     // Dias com horario especial: a casa abre so um periodo, e naquele
     // dia existe UM turno e mais nenhum. data -> codigo do turno.
@@ -430,9 +465,10 @@ const Regras = (function () {
         if (trabalhaEm(p.id, iso)) {
           if (!seguidos) inicioSeq = iso;
           seguidos++;
-          if (seguidos === MAX_SEGUIDOS + 1 && n >= emDias(ctx.inicio)) {
+          const teto = maxSeguidosDe(p);
+          if (seguidos === teto + 1 && n >= emDias(ctx.inicio)) {
             avisar(4, 'erro', p, iso,
-              `${seguidos} dias seguidos de trabalho, de ${dataBR(inicioSeq)} a ${dataBR(iso)}. O maximo e ${MAX_SEGUIDOS}.`);
+              `${seguidos} dias seguidos de trabalho, de ${dataBR(inicioSeq)} a ${dataBR(iso)}. O maximo e ${teto}.`);
           }
         } else {
           seguidos = 0;
@@ -524,19 +560,32 @@ const Regras = (function () {
         });
         if (branco) return;                       // semana incompleta: nao cobra
 
-        const devidos = escala === '4x3' ? 4 : 5;
-        const folgasDevidas = escala === '4x3' ? 3 : 2;
-        const regra = escala === '4x3' ? 3 : 2;
+        const r = ritmoDe(escala);
+        const devidos = r.trabalho, folgasDevidas = r.folgas;
+        const regra = escala === '5x2' ? 2 : 3;
+        const extra = (ausencias ? ` + ${ausencias} de ausencia` : '')
+          + (concedidas ? ` + ${concedidas} de folga concedida` : '');
 
-        if (trab + ausencias + concedidas !== devidos) {
-          const extra = (ausencias ? ` + ${ausencias} de ausencia` : '')
-            + (concedidas ? ` + ${concedidas} de folga concedida` : '');
-          avisar(regra, 'erro', p, dom,
-            `semana de ${dataBR(dom)}: ${trab} dia(s) de trabalho${extra}, a ${escala} pede ${devidos}.`);
-        }
-        if (folgasF.length !== folgasDevidas) {
-          avisar(regra, 'erro', p, dom,
-            `semana de ${dataBR(dom)}: ${folgasF.length} folga(s), a ${escala} pede ${folgasDevidas}.`);
+        if (r.exato) {
+          if (trab + ausencias + concedidas !== devidos) {
+            avisar(regra, 'erro', p, dom,
+              `semana de ${dataBR(dom)}: ${trab} dia(s) de trabalho${extra}, a ${nomeEscala(escala)} pede ${devidos}.`);
+          }
+          if (folgasF.length !== folgasDevidas) {
+            avisar(regra, 'erro', p, dom,
+              `semana de ${dataBR(dom)}: ${folgasF.length} folga(s), a ${nomeEscala(escala)} pede ${folgasDevidas}.`);
+          }
+        } else {
+          // ate4: so o teto e cobrado. Menos dias que isso e folga
+          // extra, e folga extra nao e erro.
+          if (trab + ausencias + concedidas > devidos) {
+            avisar(regra, 'erro', p, dom,
+              `semana de ${dataBR(dom)}: ${trab} dia(s) de trabalho${extra}, a ${nomeEscala(escala)} aceita no maximo ${devidos}.`);
+          }
+          if (folgasF.length < folgasDevidas) {
+            avisar(regra, 'erro', p, dom,
+              `semana de ${dataBR(dom)}: ${folgasF.length} folga(s), a ${nomeEscala(escala)} pede pelo menos ${folgasDevidas}.`);
+          }
         }
 
         // As folgas da semana podem ser seguidas ou separadas: o que se
@@ -607,6 +656,57 @@ const Regras = (function () {
     // =============================================================
     // regra 8: cobertura minima, dia a dia
     // =============================================================
+    // ---------------------------------------------------------------
+    // COBERTURA NO DIA COM HORARIO ESPECIAL
+    // Nenhum cargo pode ficar sem cobertura exigida. A cobertura de
+    // cada cargo e a do turno EQUIVALENTE ao turno do dia, decidida em
+    // tres passos, nesta ordem:
+    //
+    //   1. Se algum rotulo do cargo aceita o turno do dia, valem esses
+    //      - e so esses. (Caixa, Cozinha, ASG... e o "Total do dia" do
+    //      Salao, que nao nomeia turno.)
+    //   2. Se nenhum aceita, valem os rotulos cujo turno ATRAVESSA O
+    //      DIA (entra antes das 14:00 e sai depois das 21:00 - o I e o
+    //      C), cumpridos no turno do dia. (Chefe de bar, cozinheira
+    //      chefe, copeiro de louca.)
+    //   3. Se nenhum aceita e o turno e de um periodo so, o cargo nao e
+    //      exigido - salvo se o setor dele estiver marcado em
+    //      "setores_abrem" naquele dia. (Estoque e caixa do delivery.)
+    // ---------------------------------------------------------------
+    const ATRAVESSA_ATE = 14 * 60, ATRAVESSA_DE = 21 * 60;
+    function atravessaODia(cod) {
+      const t = turnoPor[cod];
+      if (!t || !t.trabalha) return false;
+      const i = inicioMin(t), f = fimMin(t);
+      return i !== null && f !== null && i < ATRAVESSA_ATE && f > ATRAVESSA_DE;
+    }
+    const abreNoDia = {};        // iso -> Set de setor_id que abre assim mesmo
+    (ctx.especiais || []).forEach(e => {
+      abreNoDia[e.data] = new Set(e.setores_abrem || []);
+    });
+
+    function coberturaDoDia(iso, ds) {
+      const todas = (ctx.cobertura || []).filter(c => c.dia_semana === ds);
+      const esp = especialDe[iso];
+      if (esp === undefined) return todas;
+
+      const aceita = (c) => !c.turnos || !c.turnos.length || c.turnos.indexOf(esp) >= 0;
+      const porCargo = {};
+      todas.forEach(c => { (porCargo[c.cargo_id] = porCargo[c.cargo_id] || []).push(c); });
+
+      const fora = [];
+      Object.keys(porCargo).forEach(cid => {
+        const rs = porCargo[cid];
+        const diretos = rs.filter(aceita);
+        if (diretos.length) { fora.push.apply(fora, diretos); return; }   // passo 1
+        const largos = rs.filter(c => (c.turnos || []).some(atravessaODia));
+        if (largos.length) { fora.push.apply(fora, largos); return; }     // passo 2
+        const st = (cargoPor[cid] || {}).setor_id;                        // passo 3
+        if (st && (abreNoDia[iso] || new Set()).has(st)) fora.push.apply(fora, rs);
+      });
+      return fora;
+    }
+
     const porDia = {};          // iso -> cargo_id -> rotulo -> {minimo, tem, falta}
     const diarias = [];         // o que falta vira diaria, nao erro
 
@@ -672,16 +772,8 @@ const Regras = (function () {
     datas.forEach(iso => {
       const ds = diaSemana(iso);
       porDia[iso] = {};
-      // Dia de horario especial: so vale a exigencia que o turno do dia
-      // atende. Em 24/12, que e so almoco, a linha "Noite" nao se cobra
-      // - nao vira buraco nem diaria. A "Total do dia", que nao diz
-      // turno, continua valendo inteira.
       const espHoje = especialDe[iso];
-      const doDia = (ctx.cobertura || []).filter(c => {
-        if (c.dia_semana !== ds) return false;
-        if (espHoje === undefined) return true;
-        return !c.turnos || !c.turnos.length || c.turnos.indexOf(espHoje) >= 0;
-      });
+      const doDia = coberturaDoDia(iso, ds);
 
       // ---- pre-passo: quem do "quem mais pode cobrir" sai do posto hoje
       // O gerador desconta a pessoa do cargo dela (emprestado). Aqui tem
@@ -786,10 +878,23 @@ const Regras = (function () {
           ? null : Math.max(Number(c.maximo), c.minimo || 0);
         const sobra = teto === null ? 0 : Math.max(0, tem - teto);
 
+        // IDEAL: alvo acima do minimo. Ficar entre o minimo e o ideal
+        // NAO e diaria - e so aviso. Diaria so abaixo do minimo.
+        const ideal = (c.ideal === null || c.ideal === undefined || c.ideal === '')
+          ? null : Math.max(Number(c.ideal), c.minimo || 0);
+        const abaixoDoIdeal = (ideal === null || falta) ? 0 : Math.max(0, ideal - tem);
+
         porDia[iso][c.cargo_id] = porDia[iso][c.cargo_id] || {};
         porDia[iso][c.cargo_id][c.rotulo] = {
           minimo: c.minimo, tem, falta, turnos: c.turnos, maximo: teto, sobra,
+          ideal, abaixoDoIdeal,
         };
+        if (abaixoDoIdeal) {
+          avisar(8, 'aviso', null, iso,
+            `${dataBR(iso)}: ${(cargoPor[c.cargo_id] || {}).nome || '?'}`
+            + ` - ${c.rotulo} tem ${tem}, o ideal e ${ideal} (minimo ${c.minimo}).`
+            + ' Fecha o dia, mas aperta.');
+        }
         if (sobra) {
           avisar(8, 'aviso', null, iso,
             `${dataBR(iso)}: ${(cargoPor[c.cargo_id] || {}).nome || '?'}`
@@ -935,6 +1040,7 @@ const Regras = (function () {
     NOMES_DIA, LIMITE_11H, LIMITE_35H, MAX_SEGUIDOS,
     CONCEDIDAS, ehConcedida,
     FOLGAS, ehFolga, tetoDomingos, domingosDoMes, mesesTocados,
+    EH_ATE4, ritmoDe, nomeEscala,
     folgaFixaVale, podeFolgarDomingo,
     revezamentoDe, revezamentoPorPessoa, revezaTrabalha, EH_12X36, tipoEscalaDe,
     afastadoEm, foraDoPeriodoTodo,

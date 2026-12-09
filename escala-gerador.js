@@ -33,6 +33,8 @@ const Gerador = (function () {
   // Pesos do objetivo. A diaria e cara de proposito: o gerador so
   // aceita um buraco quando nao existe gente para tapar.
   const PESO = {
+    ideal: 150,        // ficar abaixo do ideal (acima do minimo): nao e diaria
+    quartoDia: 30,     // rodizio de quem faz o 4o dia na escala "ate4"
     diaria: 1000,     // faltou alguem para a cobertura minima
     diaria2: 10000,   // o SEGUNDO buraco do mesmo cargo no mesmo dia:
                       // melhor um setor com um furo do que um setor vazio
@@ -358,8 +360,8 @@ const Gerador = (function () {
       // semana e 3 na outra) e nunca tem folga colada
       if (revDe(a.p)) return;
       const escala = R.tipoEscalaDe(a.p, cargoPor[a.p.cargo_id]);
-      const trabAlvo = escala === '4x3' ? 4 : 5;
-      const folgas = escala === '4x3' ? 3 : 2;
+      const ritmo = R.ritmoDe(escala);
+      const trabAlvo = ritmo.trabalho, folgas = ritmo.folgas;
 
       chavesSemana.forEach((dom, k) => {
         const dias = semanas[dom];
@@ -388,7 +390,30 @@ const Gerador = (function () {
         dias.forEach(d => { c += poe(L, 1, trab(a, d)); });
         if (L.vazia()) return;                         // semana toda fixa
 
-        if (inteira) {
+        if (inteira && ausFixas) {
+          // Semana com ferias ou afastamento no meio nao e semana de
+          // trabalho: nao se cobra dela o numero exato de dias. Antes
+          // disto a conta "4 dias menos 4 de ferias" dava ZERO, e a
+          // pessoa que volta na quinta ficava proibida de trabalhar os
+          // dias que sobraram - ou o setor saia inviavel, quando outra
+          // regra (o rodizio de Natal x Ano Novo) mandava ela entrar.
+          //
+          // O teto e proporcional: dos 7 dias da semana ela pegou so
+          // alguns, entao trabalha a mesma fatia. Quem volta com 3 dias
+          // livres numa escala de 4 por semana faz no maximo 2
+          // (3 x 4 / 7 = 1,7, arredondado para cima).
+          const livres = Math.max(0, dias.length - ausFixas - fg);
+          const teto = Math.min(trabAlvo, Math.ceil(livres * trabAlvo / 7));
+          por(L, '<= ' + (teto - c), 'semana-parcial#' + a.idx);
+          return;
+        }
+
+        if (inteira && !ritmo.exato) {
+          // ate4: no maximo o alvo. Trabalhar menos e folga extra, e
+          // folga extra nao custa nada - quem decide quantos dias a
+          // casa precisa e a cobertura, nao o relogio da pessoa.
+          por(L, '<= ' + (alvo - c), 'semana#' + a.idx);
+        } else if (inteira) {
           por(L, '= ' + (alvo - c), 'semana#' + a.idx);
         } else {
           // semana cortada pela janela: nao cobra o numero exato, so nao
@@ -439,13 +464,63 @@ const Gerador = (function () {
     });
 
     // =============================================================
+    // regra 3b: rodizio de quem fica com o 4o dia (escala "ate4")
+    // -------------------------------------------------------------
+    // Na "ate4" sobra gente: a maioria faz 3 dias e um ou outro faz 4,
+    // conforme o que a casa precisa. Sem isto o resolvedor escolhia
+    // sempre a mesma pessoa - no empate ele pega a primeira da lista.
+    // Aqui a conta cresce para quem repete: uma variavel que e maior ou
+    // igual ao numero de semanas de 4 dias de CADA um, e o objetivo
+    // empurra ela para baixo. Resultado: ninguem pega o 4o dia duas
+    // vezes enquanto outro nao pegou nenhuma.
+    // =============================================================
+    (() => {
+      const deAte4 = ativos.filter(a =>
+        !revDe(a.p) && R.tipoEscalaDe(a.p, cargoPor[a.p.cargo_id]) === 'ate4');
+      if (deAte4.length < 2) return;
+      const inteiras = chavesSemana.filter(dom => semanas[dom].length === 7);
+      if (!inteiras.length) return;
+
+      const m4 = 'm4';
+      ger.add(m4); obj.add(PESO.quartoDia, m4);
+      deAte4.forEach(a => {
+        const Lq = Linha(); let cq = 0;
+        inteiras.forEach((dom, k) => {
+          const q = `q4_${a.idx}_${k}`;
+          bin.add(q);
+          // q >= (dias trabalhados) - 3   ->   soma - q <= 3
+          const L = Linha(); let c = 0;
+          semanas[dom].forEach(d => { c += poe(L, 1, trab(a, d)); });
+          if (L.vazia()) return;
+          L.add(-1, q);
+          por(L, '<= ' + (3 - c), 'quarto-dia#' + a.idx);
+          Lq.add(1, q);
+        });
+        if (Lq.vazia()) return;
+        Lq.add(-1, m4);
+        por(Lq, '<= ' + (0 - cq), 'quarto-dia#' + a.idx);
+      });
+    })();
+
+    // =============================================================
     // regra 4: no maximo 6 dias seguidos (pega a virada de mes)
     // =============================================================
+    // Teto de dias seguidos: do setor, quando ele diz; senao o da casa.
+    const setorPor = {};
+    (ctx.setores || []).forEach(x => { setorPor[x.id] = x; });
+    const maxSeguidosDe = (p) => {
+      const c = cargoPor[p && p.cargo_id];
+      const st = c && setorPor[c.setor_id];
+      const n = st && Number(st.max_dias_seguidos);
+      return (n && n > 0) ? n : R.MAX_SEGUIDOS;
+    };
     ativos.forEach(a => {
-      for (let d = -6; d + 6 < datas.length; d++) {
+      const teto = maxSeguidosDe(a.p);
+      const janela = teto + 1;
+      for (let d = -teto; d + teto < datas.length; d++) {
         const L = Linha(); let c = 0;
-        for (let j = 0; j < 7; j++) c += poe(L, 1, trab(a, d + j));
-        por(L, '<= ' + (R.MAX_SEGUIDOS - c), 'seguidos#' + a.idx);
+        for (let j = 0; j < janela; j++) c += poe(L, 1, trab(a, d + j));
+        por(L, '<= ' + (teto - c), 'seguidos#' + a.idx);
       }
     });
 
@@ -807,6 +882,51 @@ const Gerador = (function () {
     // regra 8: cobertura minima, com substituto entre cargos
     // =============================================================
     const exigencias = (ctx.cobertura || []).filter(c => idsCargo.has(c.cargo_id));
+
+    // -------------------------------------------------------------
+    // COBERTURA NO DIA COM HORARIO ESPECIAL - a regra de tres passos
+    // (a mesma de escala-regras.js; se mudar la, muda aqui).
+    //   1. rotulo que aceita o turno do dia -> vale, e so ele
+    //   2. nenhum aceita, mas o rotulo e de turno que ATRAVESSA O DIA
+    //      (entra antes das 14:00 e sai depois das 21:00 - I e C):
+    //      vale, cumprido no turno do dia
+    //   3. nenhum dos dois: o cargo nao e exigido, a nao ser que o
+    //      setor dele esteja marcado em "setores_abrem" nesse dia
+    // -------------------------------------------------------------
+    const ATRAVESSA_ATE = 14 * 60, ATRAVESSA_DE = 21 * 60;
+    const atravessaODia = (cod) => {
+      const t = turnoPor[cod];
+      if (!t || !t.trabalha) return false;
+      const i = R.inicioMin(t), f = R.fimMin(t);
+      return i !== null && f !== null && i < ATRAVESSA_ATE && f > ATRAVESSA_DE;
+    };
+    const abreNoDia = {};
+    (ctx.especiais || []).forEach(e => { abreNoDia[e.data] = new Set(e.setores_abrem || []); });
+
+    const valeNoEspecial = {};          // iso -> Set de indices de exigencia
+    Object.keys(especialDe).forEach(iso => {
+      const esp = especialDe[iso], ds = R.diaSemana(iso), ok = new Set();
+      const porCargo = {};
+      exigencias.forEach((c, ci) => {
+        if (c.dia_semana !== ds) return;
+        (porCargo[c.cargo_id] = porCargo[c.cargo_id] || []).push(ci);
+      });
+      Object.keys(porCargo).forEach(cid => {
+        const lista = porCargo[cid];
+        const diretos = lista.filter(ci => {
+          const t = exigencias[ci].turnos;
+          return !t || !t.length || t.indexOf(esp) >= 0;
+        });
+        if (diretos.length) { diretos.forEach(x => ok.add(x)); return; }
+        const largos = lista.filter(ci => (exigencias[ci].turnos || []).some(atravessaODia));
+        if (largos.length) { largos.forEach(x => ok.add(x)); return; }
+        const st = (cargoPor[cid] || {}).setor_id;
+        if (st && abreNoDia[iso] && abreNoDia[iso].has(st)) lista.forEach(x => ok.add(x));
+      });
+      valeNoEspecial[iso] = ok;
+    });
+    const exigeNoDia = (ci, iso) =>
+      !ehEspecial(iso) || (valeNoEspecial[iso] && valeNoEspecial[iso].has(ci));
     const pessoasDoCargo = {};
     pessoas.forEach(p => { (pessoasDoCargo[p.cargo_id] = pessoasDoCargo[p.cargo_id] || []).push(p); });
 
@@ -843,8 +963,15 @@ const Gerador = (function () {
     });
 
     exigencias.forEach((c, ci) => {
-      const aceita = aceitaDe(c);
-      const cods = trabalhaveis.filter(t => aceita(t.codigo)).map(t => t.codigo);
+      const aceitaBase = aceitaDe(c);
+      const codsBase = trabalhaveis.filter(t => aceitaBase(t.codigo)).map(t => t.codigo);
+      // No dia de horario especial a exigencia e cumprida NO TURNO DO
+      // DIA, qualquer que fosse o turno dela: e isso que faz o numero
+      // do chefe de bar (turno I) valer no M de 24/12.
+      const aceitaEm = (iso) => ehEspecial(iso)
+        ? ((cod) => cod === especialDe[iso]) : aceitaBase;
+      const codsEm = (iso) => ehEspecial(iso) ? [especialDe[iso]] : codsBase;
+      const aceita = aceitaBase, cods = codsBase;
       // Turno de pessoa nomeada (C, D, L) existe para UMA coisa: ser a
       // porta pela qual o substituto entra. Se a exigencia aceita um
       // deles, e so por ele que se cobre - o turno comum da lista
@@ -855,12 +982,14 @@ const Gerador = (function () {
       // que o nome "cobertura da chefe" promete.
       // A cobertura lancada a mao fica de fora disto: la voce escolheu
       // a pessoa E o turno, nao e o modelo adivinhando.
-      const nomeados = cods.filter(cod => (turnoPor[cod] || {}).especial);
-      const codsSub = nomeados.length ? nomeados : cods;
+      const nomeados = codsBase.filter(cod => (turnoPor[cod] || {}).especial);
+      const codsSubBase = nomeados.length ? nomeados : codsBase;
 
       // ---- as coberturas lancadas a mao (item 10) ----
       datas.forEach((iso, d) => {
         if (R.diaSemana(iso) !== c.dia_semana) return;
+        if (!exigeNoDia(ci, iso)) return;
+        const cods = codsEm(iso);
         (cobreCargo[c.cargo_id + '|' + iso] || []).forEach(x => {
           const a = porIdPessoa[x.pessoa_id];
           if (!a) return;                           // nao esta neste bloco de setores
@@ -893,7 +1022,11 @@ const Gerador = (function () {
 
       datas.forEach((iso, d) => {
         if (R.diaSemana(iso) !== c.dia_semana) return;
-        if (ehEspecial(iso) && !aceita(especialDe[iso])) return;
+        if (!exigeNoDia(ci, iso)) return;
+        const cods = codsEm(iso);
+        const nomeadosHoje = cods.filter(cod => (turnoPor[cod] || {}).especial);
+        const codsSub = nomeadosHoje.length ? nomeadosHoje
+          : (ehEspecial(iso) ? cods : codsSubBase);
         c.cargos_extra.forEach(origem => {
           (pessoasDoCargo[origem] || []).forEach(p => {
             if (soEstes && !soEstes.has(p.id)) return;
@@ -950,16 +1083,17 @@ const Gerador = (function () {
     const diarias = [];
     const buracoDoCargo = {};           // 'cargo|dia' -> [s]
     exigencias.forEach((c, ci) => {
-      const aceita = aceitaDe(c);
-      const cods = trabalhaveis.filter(t => aceita(t.codigo)).map(t => t.codigo);
+      const aceitaBase = aceitaDe(c);
+      const codsBase = trabalhaveis.filter(t => aceitaBase(t.codigo)).map(t => t.codigo);
 
       datas.forEach((iso, d) => {
         if (R.diaSemana(iso) !== c.dia_semana) return;
-        // Dia de horario especial: so vale a exigencia que o turno do
-        // dia atende. Em 24/12, que e so almoco, a linha "Noite" nao se
-        // cobra - e nao vira buraco nem diaria; e a "Total do dia", que
-        // nao diz turno, continua valendo inteira.
-        if (ehEspecial(iso) && !aceita(especialDe[iso])) return;
+        // Dia de horario especial: a exigencia que vale e decidida pela
+        // regra de tres passos, e e cumprida NO TURNO DO DIA.
+        if (!exigeNoDia(ci, iso)) return;
+        const aceita = ehEspecial(iso)
+          ? ((cod) => cod === especialDe[iso]) : aceitaBase;
+        const cods = ehEspecial(iso) ? [especialDe[iso]] : codsBase;
 
         const L = Linha(); let c0 = 0;
 
@@ -1028,7 +1162,8 @@ const Gerador = (function () {
           if (oi === ci) return;
           if (o.cargo_id !== c.cargo_id || o.dia_semana !== c.dia_semana) return;
           if (!o.turnos || !o.turnos.length) return;
-          if (!o.turnos.every(cod => aceita(cod))) return;
+          if (!exigeNoDia(oi, iso)) return;        // irmao que hoje nem e cobrado
+          if (!o.turnos.every(cod => aceitaBase(cod))) return;
           L.add(1, `s${oi}_${d}`);
         });
 
@@ -1042,6 +1177,30 @@ const Gerador = (function () {
           rotulo: c.rotulo, turnos: c.turnos, minimo: c.minimo || 0,
         });
         por(L, '>= ' + ((c.minimo || 0) - c0), 'cobertura');
+
+        // ---- ideal: o alvo, acima do minimo ----
+        // O minimo e o piso: abaixo dele abre diaria. O ideal e onde a
+        // casa quer estar. Ficar entre os dois nao e buraco - custa no
+        // objetivo e sai no relatorio, mas nao chama ninguem de fora.
+        // Por isso a folga do ideal pesa menos que uma diaria.
+        const idl = (c.ideal === null || c.ideal === undefined || c.ideal === '')
+          ? null : Math.max(Number(c.ideal), c.minimo || 0);
+        if (idl !== null && idl > (c.minimo || 0)) {
+          const Li = Linha(); let ci0 = 0;
+          (pessoasDoCargo[c.cargo_id] || []).forEach(p => {
+            const a = porIdPessoa[p.id];
+            if (!a) { ci0 += aceita(fixo(p.id, iso)) ? 1 : 0; return; }
+            cods.forEach(cod => { ci0 += poe(Li, 1, trabT(a, d, cod)); });
+          });
+          (emprestado[c.cargo_id + '|' + d] || []).forEach(e => {
+            if (aceita(e.cod)) Li.add(-1, e.z);
+          });
+          (zDaExigencia[ci + '|' + d] || []).forEach(z => Li.add(1, z));
+          const fi = `id${ci}_${d}`;
+          ger.add(fi); obj.add(PESO.ideal, fi);
+          Li.add(1, fi);
+          por(Li, '>= ' + (idl - ci0), 'ideal');
+        }
 
         // ---- teto: quanta gente o cargo aceita neste dia ----
         // E solto de proposito: se nao der para respeitar, o gerador

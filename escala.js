@@ -88,7 +88,7 @@ function escalaDe(f) { return Regras.tipoEscalaDe(f, cargoDe(f && f.cargo_id)); 
 // A hora de entrada nao entra aqui: ela esta no quadradinho do turno,
 // na coluna ao lado.
 function rotuloEscala(f) {
-  const tipo = escalaDe(f);
+  const tipo = Regras.nomeEscala(escalaDe(f));
   const g = String((f && f.grupo_dias) || '').trim();
   return g ? tipo + ' ' + g : tipo;
 }
@@ -612,6 +612,7 @@ function abrirPessoa(id) {
                 ${cargoDe(f?.cargo_id)?.tipo_escala ? 'disabled' : ''}>
           <option value="5x2" ${(f?.tipo_escala || '5x2') === '5x2' ? 'selected' : ''}>5x2 — 5 dias, 2 folgas</option>
           <option value="4x3" ${f?.tipo_escala === '4x3' ? 'selected' : ''}>4x3 — 4 dias, 3 folgas</option>
+          <option value="ate4" ${f?.tipo_escala === 'ate4' ? 'selected' : ''}>Ate 4 dias — no maximo 4 dias, com folga extra</option>
           <option value="12x36" ${f?.tipo_escala === '12x36' ? 'selected' : ''}>12x36 — trabalha um dia, folga o seguinte</option>
         </select>
         <small class="dica" id="dica-escala"></small>
@@ -974,6 +975,12 @@ function abrirSetor(id) {
       <div class="campo largo"><label class="check">
         <input type="checkbox" id="st-ativo" ${st?.ativo !== false ? 'checked' : ''}><span>Setor ativo</span></label></div>
 
+      <div class="campo"><label>Maximo de dias seguidos de trabalho</label>
+        <input type="number" min="1" max="6" id="st-seguidos"
+          value="${st?.max_dias_seguidos ?? ''}" placeholder="6">
+        <small class="dica">Em branco vale o da casa, que e 6. Conta tambem os dias
+          que vem do mes anterior, entao a virada de mes nao escapa.</small></div>
+
       <div class="campo largo" style="border-top:1px solid var(--bd);padding-top:12px;margin-top:4px">
         <label class="check">
           <input type="checkbox" id="st-turma-fechada" ${st?.turma_fechada ? 'checked' : ''}>
@@ -1025,6 +1032,10 @@ async function salvarSetor(id) {
     rev_inicio: document.getElementById('st-rev-ini')?.value || null,
     rev_grupo: (document.getElementById('st-rev-grupo')?.value || '').trim() || null,
     turma_fechada: !!document.getElementById('st-turma-fechada')?.checked,
+    max_dias_seguidos: (() => {
+      const v = String(document.getElementById('st-seguidos')?.value || '').trim();
+      return v === '' ? null : Math.max(1, Number(v) || 0);
+    })(),
   };
   if ((dados.rev_inicio && !dados.rev_grupo) || (!dados.rev_inicio && dados.rev_grupo)) {
     toast('No rodizio da 12x36, preencha os dois campos: o primeiro dia e a turma '
@@ -1163,6 +1174,7 @@ function abrirCargo(id) {
         <select id="s-escala">
           <option value="5x2" ${(c?.tipo_escala || '5x2') === '5x2' ? 'selected' : ''}>5x2 &mdash; 5 dias, 2 folgas</option>
           <option value="4x3" ${c?.tipo_escala === '4x3' ? 'selected' : ''}>4x3 &mdash; 4 dias, 3 folgas</option>
+          <option value="ate4" ${c?.tipo_escala === 'ate4' ? 'selected' : ''}>Ate 4 dias &mdash; no maximo 4 dias, com folga extra</option>
           <option value="12x36" ${c?.tipo_escala === '12x36' ? 'selected' : ''}>12x36 &mdash; trabalha um dia, folga o seguinte</option>
         </select>
         <small class="dica">Vale para todo mundo deste cargo, inclusive quem for
@@ -1717,6 +1729,7 @@ function abrirExigencia(cargoId, rotulo) {
           <thead><tr>
             <th>Dia</th>
             <th class="num">Minimo</th>
+            <th class="num">Ideal</th>
             <th class="num">Teto</th>
             <th class="num" id="x-cab-extra">${extraT.size
               ? 'Tambem conta ' + [...extraT].map(c => nomeTurno(c)).join(' / ')
@@ -1730,6 +1743,8 @@ function abrirExigencia(cargoId, rotulo) {
                 <td><strong>${d}</strong></td>
                 <td class="num"><input type="number" min="0" class="x-min" data-dia="${i}"
                       value="${c?.minimo ?? 0}"></td>
+                <td class="num"><input type="number" min="0" class="x-ideal" data-dia="${i}"
+                      value="${c?.ideal ?? ''}" placeholder="-"></td>
                 <td class="num"><input type="number" min="0" class="x-max" data-dia="${i}"
                       value="${c?.maximo ?? ''}" placeholder="-"></td>
                 <td class="num"><input type="checkbox" class="x-dia-x" value="${i}"
@@ -1743,7 +1758,10 @@ function abrirExigencia(cargoId, rotulo) {
         <details style="margin-top:10px">
           <summary class="sub" style="cursor:pointer">O que cada coluna faz</summary>
           <div class="sub" style="margin-top:6px">
-            <strong>Minimo</strong> &mdash; quanta gente o dia precisa. Menos que isso vira diaria.
+            <strong>Minimo</strong> &mdash; o piso. Menos que isso vira diaria.
+            <br><strong>Ideal</strong> &mdash; em branco, nao se cobra. Com numero, e onde a
+            casa quer estar: o gerador persegue, mas se so der o minimo ele fecha o dia
+            assim mesmo e avisa &mdash; <strong>nao chama diarista por causa do ideal</strong>.
             <br><strong>Teto</strong> &mdash; em branco, sem teto: o gerador poe quanta gente
             sobrar. Com teto, a sobra vai para os dias de teto maior, e assim voce escolhe
             onde ela cai.
@@ -1809,6 +1827,11 @@ async function salvarExigencia(cargoId, rotuloAntigo) {
     minimo: Math.max(0, Number(i.value) || 0),
     maximo: (() => {
       const campo = document.querySelector(`.x-max[data-dia="${i.dataset.dia}"]`);
+      const v = campo ? campo.value.trim() : '';
+      return v === '' ? null : Math.max(0, Number(v) || 0);
+    })(),
+    ideal: (() => {
+      const campo = document.querySelector(`.x-ideal[data-dia="${i.dataset.dia}"]`);
       const v = campo ? campo.value.trim() : '';
       return v === '' ? null : Math.max(0, Number(v) || 0);
     })(),
@@ -1903,7 +1926,10 @@ function blocoEspeciais() {
       <td>${DIAS[new Date(a, m - 1, d).getDay()]}</td>
       <td><span class="tag t-av">${esc(e.turno_codigo)}</span>
         ${t ? `${esc(t.nome)} &middot; ${faixa}` : '<em>turno nao encontrado</em>'}</td>
-      <td>${esc(e.descricao || '')}</td>
+      <td>${esc(e.descricao || '')}${(e.setores_abrem || []).length
+        ? `<br><span class="sub">abre tambem: ${(e.setores_abrem || [])
+            .map(id => esc((SETORES.find(x => x.id === id) || {}).nome || '?')).join(', ')}</span>`
+        : ''}</td>
       <td style="text-align:right">${ehAdmin
         ? `<button class="btn-mini" onclick="abrirEspecial('${e.id}')">Editar</button>` : ''}</td>
     </tr>`;
@@ -1945,6 +1971,22 @@ function abrirEspecial(id) {
       <div class="campo largo"><label>Observacao</label>
         <input id="de-desc" value="${esc(e?.descricao || '')}" placeholder="ex.: vespera de Natal, so almoco"></div>
     </div>
+    <div class="campo largo" style="border-top:1px solid var(--bd);padding-top:12px;margin-top:10px">
+      <label>Quais setores abrem mesmo fora do horario deles?</label>
+      <div style="display:flex;flex-wrap:wrap;gap:10px 18px;margin-top:6px">
+        ${SETORES.filter(x => x.unidade_id === unidadeAtual && x.ativo !== false)
+          .sort((a, b) => (a.ordem || 0) - (b.ordem || 0))
+          .map(x => `<label class="check" style="margin:0">
+            <input type="checkbox" class="de-setor" value="${x.id}"
+              ${(e?.setores_abrem || []).indexOf(x.id) >= 0 ? 'checked' : ''}>
+            <span>${esc(x.nome)}</span></label>`).join('')}
+      </div>
+      <small class="dica">Deixe desmarcado o normal. Um setor so e exigido neste dia
+        quando a cobertura dele bate com o turno do dia, ou quando o turno dele
+        atravessa o dia inteiro (o Intermediario). Marque aqui o setor que abre assim
+        mesmo &mdash; por exemplo o <strong>Delivery</strong> num dia de so jantar.
+        A cobertura dele passa a ser cobrada no turno do dia.</small>
+    </div>
     <div class="sub" style="margin-top:10px">Nesse dia os outros turnos deixam de existir
       para todos os setores. Quem trabalha, trabalha neste. Quem estiver de folga,
       ferias ou atestado continua como esta.</div>
@@ -1962,9 +2004,12 @@ async function salvarEspecial(id) {
   const data = document.getElementById('de-data').value;
   const turno_codigo = document.getElementById('de-turno').value;
   if (!data || !turno_codigo) { toast('Informe a data e o turno.', 'erro'); return; }
+  const marcados = [...document.querySelectorAll('.de-setor')]
+    .filter(x => x.checked).map(x => x.value);
   const dados = {
     unidade_id: unidadeAtual, data, turno_codigo,
     descricao: document.getElementById('de-desc').value.trim() || null,
+    setores_abrem: marcados.length ? marcados : null,
   };
   const r = id
     ? await sb.from('escala_dias_especiais').update(dados).eq('id', id).select().single()
