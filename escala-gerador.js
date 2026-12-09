@@ -64,6 +64,18 @@ const Gerador = (function () {
     reveza: 40,       // trabalhou nos DOIS feriados do par, ou folgou
                       // nos dois. O combinado e revezar: quem trabalha
                       // no Natal folga no Ano Novo, e vice-versa.
+    descanso11: 15,   // emendou um turno que fecha a casa com outro que
+                      // abre cedo, deixando menos de 11h de descanso.
+                      // Nao e proibicao - o que falta se paga como hora
+                      // extra - mas quando o modelo PODE escolher o
+                      // horario (setor em rodizio) nao ha razao para
+                      // escolher o que custa hora extra.
+    parelho: 60,      // cada dia de distancia entre quem mais trabalha e
+                      // quem menos trabalha dentro do mesmo cargo. Vale
+                      // mais que folga seguida (12) e que o 4o dia (30),
+                      // e menos que o ideal da cobertura (150) e que uma
+                      // diaria (1000): o modelo nunca deixa a casa mais
+                      // vazia so para empatar os dias.
   };
 
   // ---------------------------------------------------------------
@@ -134,6 +146,27 @@ const Gerador = (function () {
       return !!(c && setorFechado[c.setor_id]);
     }
 
+    // Setores em RODIZIO DA HORA DE ENTRADA: a hora de entrada deixa de
+    // ser da pessoa e passa a ser do dia. Quem e do setor pode receber
+    // qualquer um dos horarios do cargo, e o "Turno de sempre" da ficha
+    // nao prende mais ninguem ali.
+    //
+    // Sem isto nao ha como deixar os dias parelhos no Salao: a entrada
+    // das 10:00 pede 2 pessoas por dia e so 4 garcons estavam presos
+    // nela, entao esses 4 ficavam no teto toda semana por aritmetica,
+    // nao por escolha do modelo.
+    //
+    // O que NAO muda: a casa continua pedindo gente nos dois horarios
+    // todo dia - isso e cobertura, nao e da pessoa.
+    const setorRodizio = {};
+    (ctx.setores || []).forEach(s => { if (s.rodizio_turno) setorRodizio[s.id] = true; });
+    const temRodizio = Object.keys(setorRodizio).length > 0;
+    function rodiziaTurnoDe(p) {
+      if (!temRodizio || !p) return false;
+      const c = cargoPor[p.cargo_id];
+      return !!(c && setorRodizio[c.setor_id]);
+    }
+
     const datas = R.listaDeDatas(ctx.inicio, ctx.fim);
     const diaIdx = {};
     datas.forEach((iso, d) => { diaIdx[iso] = d; });
@@ -192,6 +225,9 @@ const Gerador = (function () {
           // Prender cada um no horario de costume deixaria metade do dia
           // descoberta e o buraco viraria diaria.
           if (turmaFechadaDe(p)) return true;
+          // Rodizio da hora de entrada: o horario e do dia, nao da
+          // pessoa. Ela pode receber qualquer um dos horarios do cargo.
+          if (rodiziaTurnoDe(p)) return true;
           // Fora dela, vale o turno do cadastro dela. Ninguem e empurrado
           // para um horario que nao e o seu: o que faltar para fechar a
           // cobertura vira diaria.
@@ -659,6 +695,11 @@ const Gerador = (function () {
     // preferencia: ficar no turno de costume
     // =============================================================
     ativos.forEach(a => {
+      // No setor em rodizio nao existe "turno de costume": a hora de
+      // entrada e do dia. Deixar esta preferencia ligada ali faria o
+      // modelo grudar cada um no horario da ficha, que e exatamente o
+      // que o rodizio desfaz.
+      if (rodiziaTurnoDe(a.p)) return;
       const costume = turnoDeCostume(a, ctx);
       if (!costume) return;
       const fora = a.turnos.filter(t => t.codigo !== costume);
@@ -696,6 +737,106 @@ const Gerador = (function () {
       L2.add(-1, ov);
       por(L2, '<= 0', 'reveza-turno#' + a.idx);
     });
+
+    // =============================================================
+    // preferencia: nao emendar menos de 11h de descanso
+    // -------------------------------------------------------------
+    // So para quem esta em setor de RODIZIO da hora de entrada. Fora
+    // dele o horario da pessoa e fixo e o modelo nao tem o que
+    // escolher: cobrar dele o descanso seria so empurrar a pessoa para
+    // a folga, tirando gente do salao. No rodizio ele escolhe, entao
+    // entre dois horarios que fecham o dia igual ele fica com o que nao
+    // gera hora extra.
+    //
+    // Continua sendo preferencia barata: a Sumula 110 e o art. 66 da
+    // CLT mandam PAGAR o que faltou, nao proibem a escala. O aviso
+    // ambar para o RH continua saindo do validador do mesmo jeito.
+    // =============================================================
+    if (temRodizio) {
+      const DESCANSO_MIN = 11 * 60;
+      ativos.forEach(a => {
+        if (!rodiziaTurnoDe(a.p)) return;
+        // pares de horario (ontem, hoje) que deixam menos de 11h
+        const curtos = [];
+        a.turnos.forEach(t1 => {
+          a.turnos.forEach(t2 => {
+            const fim = R.fimMin(t1), ini = R.inicioMin(t2);
+            if (fim === null || ini === null) return;
+            // fim pode passar da meia-noite (B sai 24:00); o dia
+            // seguinte comeca em 1440
+            const folga = (ini + 1440) - fim;
+            if (folga < DESCANSO_MIN) curtos.push([t1.codigo, t2.codigo]);
+          });
+        });
+        if (!curtos.length) return;
+        for (let d = 0; d + 1 < datas.length; d++) {
+          curtos.forEach(([c1, c2]) => {
+            const v1 = trabT(a, d, c1), v2 = trabT(a, d + 1, c2);
+            // os dois ja decididos: nada a escolher, nao vale variavel
+            if (v1.tipo !== 'var' && v2.tipo !== 'var') return;
+            const nome = `d11_${a.idx}_${d}_${c1}_${c2}`;
+            bin.add(nome); obj.add(PESO.descanso11, nome);
+            const L = Linha(); let c = 0;
+            c += poe(L, 1, v1);
+            c += poe(L, 1, v2);
+            L.add(-1, nome);
+            por(L, '<= ' + (1 - c), 'descanso11');
+          });
+        }
+      });
+    }
+
+    // =============================================================
+    // preferencia: espalhar os dias entre as pessoas do cargo
+    // -------------------------------------------------------------
+    // So vale onde o numero de dias NAO e fixo, ou seja na escala
+    // "ate 4 dias": na 5x2 e na 4x3 a semana ja obriga o numero exato
+    // e nao ha o que espalhar.
+    //
+    // Sem isto, trabalhar 3 dias em vez de 4 nao custa nada ao modelo,
+    // entao ele nao se importa com QUEM fica com o dia a menos - e
+    // concentra. No teste de 13/12 a 09/01 deu de 9 a 14 dias entre os
+    // garcons, com o mesmo salario no fim do mes.
+    //
+    // Como se mede: duas marcas por cargo, o TOPO (>= os dias de cada
+    // um) e o PISO (<= os dias de cada um). O custo e a distancia entre
+    // elas. O modelo aperta ate onde a cobertura deixa, e larga na hora
+    // em que apertar mais custaria gente a menos no salao.
+    //
+    // Fica de fora quem tem dia marcado a mao, ferias ou afastamento no
+    // periodo: ela tem menos dias disponiveis que as outras, e cobrar
+    // dela o mesmo numero seria errado.
+    // =============================================================
+    (() => {
+      const porCargo = {};
+      ativos.forEach(a => {
+        if (revDe(a.p)) return;
+        const esc = R.tipoEscalaDe(a.p, cargoPor[a.p.cargo_id]);
+        if (R.ritmoDe(esc).exato) return;              // 5x2 e 4x3: ja e exato
+        const temFixo = datas.some(iso => fixo(a.p.id, iso));
+        if (temFixo) return;
+        (porCargo[a.p.cargo_id] = porCargo[a.p.cargo_id] || []).push(a);
+      });
+      Object.keys(porCargo).forEach((cid, ci) => {
+        const gente = porCargo[cid];
+        if (gente.length < 2) return;                  // sozinha nao ha com quem empatar
+        const topo = `pq${ci}`, piso = `pp${ci}`;
+        cont.add(topo); cont.add(piso);
+        obj.add(PESO.parelho, topo);
+        obj.add(-PESO.parelho, piso);
+        gente.forEach(a => {
+          const Lt = Linha(); let ct = 0;
+          datas.forEach((iso, d) => { ct += poe(Lt, 1, trab(a, d)); });
+          if (Lt.vazia()) return;
+          const Lp = Linha();
+          Lt.pares().forEach(([k, n]) => Lp.add(k, n));
+          Lt.add(-1, topo);
+          por(Lt, '<= ' + (0 - ct), 'parelho#' + a.idx);
+          Lp.add(-1, piso);
+          por(Lp, '>= ' + (0 - ct), 'parelho#' + a.idx);
+        });
+      });
+    })();
 
     // =============================================================
     // preferencia: o grupo de dias folga junto

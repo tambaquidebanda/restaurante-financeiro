@@ -292,6 +292,14 @@ const Regras = (function () {
       return (n && n > 0) ? n : MAX_SEGUIDOS;
     }
 
+    // Setor em rodizio da hora de entrada: ali o horario e do dia, nao
+    // da pessoa, e o "Turno de sempre" da ficha nao vale como cobranca.
+    function rodiziaTurnoDe(p) {
+      const c = cargoPor[p && p.cargo_id];
+      const st = c && setorPor[c.setor_id];
+      return !!(st && st.rodizio_turno);
+    }
+
     // Dias com horario especial: a casa abre so um periodo, e naquele
     // dia existe UM turno e mais nenhum. data -> codigo do turno.
     const especialDe = {};
@@ -447,7 +455,7 @@ const Regras = (function () {
           // sem lista escolhida a mao, o turno do cadastro e o dela.
           // Fica como aviso: da para por outro turno de proposito num dia.
           if (!p.turno_fixo && !(lista && lista.length) && p.turno_padrao
-              && !t.especial && cod !== p.turno_padrao) {
+              && !t.especial && cod !== p.turno_padrao && !rodiziaTurnoDe(p)) {
             avisar(10, 'aviso', p, iso,
               `${dataBR(iso)}: o turno dela no cadastro e ${p.turno_padrao} e recebeu ${cod}.`);
           }

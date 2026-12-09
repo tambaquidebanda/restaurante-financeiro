@@ -655,6 +655,14 @@ async function abrirPessoa(id) {
           <option value="">—</option>
           ${turnosTrab.map(t => `<option value="${t.codigo}" ${f?.turno_padrao === t.codigo ? 'selected' : ''}>${esc(t.codigo)} — ${esc(t.nome)} ${hhmm(t.hora_inicio)} as ${hhmm(t.hora_fim)}</option>`).join('')}
         </select>
+        ${(() => {
+          const s = setorDe(cargoDe(f?.cargo_id)?.setor_id);
+          return s?.rodizio_turno
+            ? `<small class="dica">O setor <strong>${esc(s.nome)}</strong> esta em rodizio
+                 da hora de entrada: o gerador escolhe o horario dia a dia e nao usa este
+                 campo. Ele fica guardado e volta a valer se o rodizio for desligado.</small>`
+            : '';
+        })()}
       </div>
       <div class="campo">
         <label>Telefone</label>
@@ -1015,6 +1023,19 @@ function abrirSetor(id) {
       </div>
 
       <div class="campo largo" style="border-top:1px solid var(--bd);padding-top:12px;margin-top:4px">
+        <label class="check">
+          <input type="checkbox" id="st-rodizio-turno" ${st?.rodizio_turno ? 'checked' : ''}>
+          <span>Rodizio da hora de entrada: o horario e do dia, nao da pessoa</span></label>
+        <small class="dica">Marcando, o gerador escolhe dia a dia quem entra mais cedo
+          e quem entra mais tarde, e o <strong>Turno de sempre</strong> da ficha deixa
+          de valer para quem e deste setor (fica gravado e volta a valer se voce
+          desmarcar). A casa continua pedindo gente em cada horario todo dia &mdash;
+          isso e cobertura, nao muda. Serve onde o horario de entrada nao e da pessoa:
+          sem o rodizio, quem esta no horario com menos gente fica preso no teto de
+          dias toda semana e trabalha bem mais que os outros no fim do mes.</small>
+      </div>
+
+      <div class="campo largo" style="border-top:1px solid var(--bd);padding-top:12px;margin-top:4px">
         <label>Rodizio da 12x36 (so para setor que trabalha dia sim, dia nao)</label>
         <small class="dica">Numa 12x36 as turmas se revezam: uma trabalha, a outra
           folga, e no dia seguinte troca. Diga aqui em que dia o rodizio comeca e
@@ -1053,6 +1074,7 @@ async function salvarSetor(id) {
     rev_inicio: document.getElementById('st-rev-ini')?.value || null,
     rev_grupo: (document.getElementById('st-rev-grupo')?.value || '').trim() || null,
     turma_fechada: !!document.getElementById('st-turma-fechada')?.checked,
+    rodizio_turno: !!document.getElementById('st-rodizio-turno')?.checked,
     max_dias_seguidos: (() => {
       const v = String(document.getElementById('st-seguidos')?.value || '').trim();
       return v === '' ? null : Math.max(1, Number(v) || 0);
