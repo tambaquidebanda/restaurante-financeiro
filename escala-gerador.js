@@ -768,19 +768,62 @@ const Gerador = (function () {
             if (folga < DESCANSO_MIN) curtos.push([t1.codigo, t2.codigo]);
           });
         });
-        if (!curtos.length) return;
-        for (let d = 0; d + 1 < datas.length; d++) {
-          curtos.forEach(([c1, c2]) => {
-            const v1 = trabT(a, d, c1), v2 = trabT(a, d + 1, c2);
-            // os dois ja decididos: nada a escolher, nao vale variavel
+        if (curtos.length) {
+          // comeca em -1 para pegar a emenda com o mes anterior: o dia
+          // de la ja esta decidido, mas o primeiro dia daqui ainda nao
+          for (let d = -1; d + 1 < datas.length; d++) {
+            curtos.forEach(([c1, c2]) => {
+              const v1 = trabT(a, d, c1), v2 = trabT(a, d + 1, c2);
+              // os dois ja decididos: nada a escolher, nao vale variavel
+              if (v1.tipo !== 'var' && v2.tipo !== 'var') return;
+              const nome = `d11_${a.idx}_${d}_${c1}_${c2}`;
+              bin.add(nome); obj.add(PESO.descanso11, nome);
+              const L = Linha(); let c = 0;
+              c += poe(L, 1, v1);
+              c += poe(L, 1, v2);
+              L.add(-1, nome);
+              por(L, '<= ' + (1 - c), 'descanso11');
+            });
+          }
+        }
+
+        // ---- 35h em volta da FOLGA UNICA (Sumula 110 do TST) ----
+        // Um dia de folga entre dois de trabalho tem de dar 35h: as 24h
+        // do repouso mais as 11h entre jornadas. Quem fecha a casa as
+        // 00:00, folga e volta as 10:00 fica com 34h - falta 1h, que
+        // vira hora extra.
+        //
+        // So importa onde o modelo ESCOLHE o horario. Voltar as 12:00 em
+        // vez de 10:00 fecha as 35h e nao tira ninguem do salao, entao
+        // nao ha razao para pagar a hora extra.
+        const DESCANSO_FOLGA = 35 * 60;
+        const curtos2 = [];
+        a.turnos.forEach(t1 => {
+          a.turnos.forEach(t2 => {
+            const fim = R.fimMin(t1), ini = R.inicioMin(t2);
+            if (fim === null || ini === null) return;
+            if ((ini + 2880) - fim < DESCANSO_FOLGA) curtos2.push([t1.codigo, t2.codigo]);
+          });
+        });
+        if (!curtos2.length) return;
+        // idem: -2 pega a folga unica que comecou no mes anterior
+        for (let d = -2; d + 2 < datas.length; d++) {
+          const meio = trab(a, d + 1);
+          // o dia do meio ja decidido como TRABALHO: nao e folga unica
+          if (meio.tipo === 'const' && meio.valor === 1) continue;
+          curtos2.forEach(([c1, c2]) => {
+            const v1 = trabT(a, d, c1), v2 = trabT(a, d + 2, c2);
             if (v1.tipo !== 'var' && v2.tipo !== 'var') return;
-            const nome = `d11_${a.idx}_${d}_${c1}_${c2}`;
+            const nome = `d35_${a.idx}_${d}_${c1}_${c2}`;
             bin.add(nome); obj.add(PESO.descanso11, nome);
+            // trabalhou em c1, folgou no meio e voltou em c2
+            //   v1 + v2 - meio - nome <= 1
             const L = Linha(); let c = 0;
             c += poe(L, 1, v1);
             c += poe(L, 1, v2);
+            c += poe(L, -1, meio);
             L.add(-1, nome);
-            por(L, '<= ' + (1 - c), 'descanso11');
+            por(L, '<= ' + (1 - c), 'descanso35');
           });
         }
       });

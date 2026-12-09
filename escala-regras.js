@@ -292,6 +292,17 @@ const Regras = (function () {
       return (n && n > 0) ? n : MAX_SEGUIDOS;
     }
 
+    // Diarias que o gestor dispensou a mao. E pontual: vale para AQUELA
+    // data, aquele cargo e aquele rotulo, e para mais nada - nao vira
+    // regra do dia da semana nem do mes seguinte. Serve para o dia em
+    // que ele olha e sabe que a casa se vira sem chamar ninguem.
+    const dispensaPor = {};
+    (ctx.dispensas || []).forEach(x => {
+      dispensaPor[x.data + '|' + x.cargo_id + '|' + (x.rotulo || '')] = x;
+    });
+    const dispensaDe = (iso, cid, rot) =>
+      dispensaPor[iso + '|' + cid + '|' + (rot || '')] || null;
+
     // Setor em rodizio da hora de entrada: ali o horario e do dia, nao
     // da pessoa, e o "Turno de sempre" da ficha nao vale como cobranca.
     function rodiziaTurnoDe(p) {
@@ -946,6 +957,15 @@ const Regras = (function () {
         nomes.forEach(nome => {
           const r = rots[nome];
           r.falta = Math.max(0, r.falta - desconto[nome]);
+          // dispensada a mao neste dia: sai da conta de diarias, mas
+          // fica guardada para a tela mostrar que foi decisao de
+          // alguem, e quem foi
+          const disp = dispensaDe(iso, cid, nome);
+          if (disp && r.falta) {
+            r.dispensadas = Math.min(Number(disp.quantidade) || 0, r.falta);
+            r.dispensa = disp;
+            r.falta -= r.dispensadas;
+          }
           if (!r.falta) return;
           diarias.push({
             data: iso, cargo_id: cid,

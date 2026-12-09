@@ -324,6 +324,14 @@
     .vn-falta { margin-top: 6px; font-size: 12px; font-weight: 700;
       color: var(--erro); background: var(--erro-bg); border-radius: 7px;
       padding: 4px 8px; }
+    /* diaria que o encarregado dispensou neste dia */
+    .vn-dispensada { margin-top: 6px; font-size: 12px; border-radius: 7px;
+      padding: 4px 8px; background: var(--fundo2, #f4f4f2); color: var(--tinta3);
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .vn-dispensada .vn-risco { text-decoration: line-through; font-weight: 700; }
+    .vn-dispensada .vn-semdiaria { font-weight: 700; color: var(--ok, #0e8a86); }
+    .vn-dispensada small { flex-basis: 100%; font-style: italic; }
+    .vn-bt-disp { margin-top: 6px; font-size: 11px; }
     .vn-grade { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
       gap: 8px; align-items: start; }
     .vn-dia { border: 1px solid var(--borda); border-radius: 12px; padding: 8px;

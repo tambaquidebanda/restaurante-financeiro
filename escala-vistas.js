@@ -356,7 +356,8 @@ function vistaNomes(d) {
       }).join('');
 
       const faltas = faltaSolta.map(x =>
-        `<div class="vn-falta">${esc(x.rotulo)}: ${x.n} diaria${x.n > 1 ? 's' : ''}</div>`).join('');
+        `<div class="vn-falta">${esc(x.rotulo)}: ${x.n} diaria${x.n > 1 ? 's' : ''}</div>`).join('')
+        + blocoDispensa(c, iso, conta, travado);
 
       return `<div class="vn-dia ${fe ? 'fer' : ''} ${foraDoMes(iso) ? 'fora' : ''}"
           ${ehAdmin && !travado ? `ondragover="arrastarSobre(event)"
@@ -506,4 +507,105 @@ async function soltarNoDia(ev, iso) {
   await porCodigo(a.pid, iso, cod);
   await porCodigo(a.pid, a.de, codigoDeFolga());
   pintar();
+}
+
+// ===================================================================
+// DISPENSAR A DIARIA
+// -------------------------------------------------------------------
+// A diaria e uma conta: quem esta escalado menos o minimo do cargo.
+// Tem dia em que o encarregado olha e sabe que a casa se vira sem
+// chamar ninguem - movimento fraco, alguem que esticou, dia de festa
+// em que a cozinha sai mais cedo.
+//
+// A dispensa e PONTUAL: vale para AQUELE dia, aquele cargo e aquele
+// rotulo, e para mais nada. Nao vira regra do dia da semana nem segue
+// para a escala do mes que vem. Fica gravado quem dispensou e por que,
+// porque a tela nao e de uma pessoa so.
+// ===================================================================
+function blocoDispensa(cargo, iso, conta, travado) {
+  const rots = Object.keys(conta || {});
+  const comFalta = rots.filter(r => (conta[r].falta || 0) > 0);
+  const jaDispensadas = rots.filter(r => (conta[r].dispensadas || 0) > 0);
+  let out = '';
+  jaDispensadas.forEach(r => {
+    const d = conta[r].dispensa || {};
+    out += `<div class="vn-dispensada">
+      <span class="vn-risco">${esc(r)}: ${conta[r].dispensadas} diaria${
+        conta[r].dispensadas > 1 ? 's' : ''}</span>
+      <span class="vn-semdiaria">nao precisou</span>
+      ${d.motivo ? `<small>${esc(d.motivo)}</small>` : ''}
+      ${ehAdmin && !travado ? `<button class="btn-mini"
+        onclick="desfazerDispensa('${d.id}')">voltar a cobrar</button>` : ''}</div>`;
+  });
+  if (comFalta.length && ehAdmin && !travado) {
+    out += `<button class="btn-mini vn-bt-disp"
+      onclick="abrirDispensa('${cargo.id}','${iso}')">nao precisa de diarista</button>`;
+  }
+  return out;
+}
+
+// quais rotulos deste cargo neste dia ainda estao cobrando diaria
+function faltasDoDia(cargoId, iso) {
+  const conta = ((gradeDiag && gradeDiag.porDia && gradeDiag.porDia[iso]) || {})[cargoId] || {};
+  return Object.keys(conta)
+    .filter(r => (conta[r].falta || 0) > 0)
+    .map(r => ({ rotulo: r, falta: conta[r].falta, tem: conta[r].tem, minimo: conta[r].minimo }));
+}
+
+function abrirDispensa(cargoId, iso) {
+  const c = cargoDe(cargoId);
+  const lista = faltasDoDia(cargoId, iso);
+  if (!lista.length) { toast('Este dia ja esta fechado, nao falta ninguem.', 'erro'); return; }
+  modal(`${c ? c.nome : 'Cargo'} em ${dataBR(iso)}`, `
+    <div class="campos">
+      <div class="campo largo"><small class="dica">
+        Marque o que a casa consegue virar sem chamar diarista.
+        Vale <strong>so para este dia</strong>: nao muda a cobertura do cargo
+        e nao vale para o proximo ${esc(DIAS[Regras.diaSemana(iso)] || 'dia')}.
+      </small></div>
+      ${lista.map((x, i) => `<div class="campo largo"><label class="check">
+        <input type="checkbox" class="disp-item" value="${esc(x.rotulo)}"
+          data-falta="${x.falta}" checked>
+        <span><strong>${esc(x.rotulo)}</strong> &mdash; tem ${x.tem}, o minimo e
+          ${x.minimo}: ${x.falta} diaria${x.falta > 1 ? 's' : ''}</span></label></div>`).join('')}
+      <div class="campo largo"><label>Por que nao precisa (fica no registro)</label>
+        <input id="disp-motivo" placeholder="ex.: movimento fraco, a cozinha ajuda no salao"></div>
+    </div>`,
+    `<button class="btn-sec" onclick="fecharModal()">Cancelar</button>
+     <button class="btn-pri" onclick="salvarDispensa('${cargoId}','${iso}')">Dispensar</button>`);
+}
+
+async function salvarDispensa(cargoId, iso) {
+  const marcados = [...document.querySelectorAll('.disp-item')].filter(i => i.checked);
+  if (!marcados.length) { toast('Marque pelo menos um.', 'erro'); return; }
+  if (!gradeVersao) { toast('Abra uma escala primeiro.', 'erro'); return; }
+  const motivo = (document.getElementById('disp-motivo')?.value || '').trim() || null;
+  const linhas = marcados.map(i => ({
+    versao_id: gradeVersao.id,
+    data: iso,
+    cargo_id: cargoId,
+    rotulo: i.value,
+    quantidade: Number(i.dataset.falta) || 1,
+    motivo,
+    criado_por: user?.id || null,
+  }));
+  const { data, error } = await sb.from('escala_diarias_dispensadas')
+    .upsert(linhas, { onConflict: 'versao_id,data,cargo_id,rotulo' }).select();
+  if (error) { toast('Nao deu para gravar: ' + error.message, 'erro'); return; }
+  DISPENSAS = DISPENSAS.filter(x => !linhas.some(l =>
+    l.data === x.data && l.cargo_id === x.cargo_id && String(l.rotulo) === String(x.rotulo)));
+  DISPENSAS = DISPENSAS.concat(data || []);
+  fecharModal();
+  revalidar();
+  pintar();
+  toast('Diaria dispensada neste dia.');
+}
+
+async function desfazerDispensa(id) {
+  const { error } = await sb.from('escala_diarias_dispensadas').delete().eq('id', id);
+  if (error) { toast('Nao deu para desfazer: ' + error.message, 'erro'); return; }
+  DISPENSAS = DISPENSAS.filter(x => x.id !== id);
+  revalidar();
+  pintar();
+  toast('Voltou a cobrar a diaria.');
 }

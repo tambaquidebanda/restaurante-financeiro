@@ -22,6 +22,14 @@ let IMPORTADOS = {};                      // dias fixos da escala anterior, so l
 // o "Refazer" poder respeitar a semana montada a mao sem travar o
 // periodo inteiro por data.
 let MANUAIS = new Set();                  // 'pessoaId|AAAA-MM-DD'
+// Diarias dispensadas a mao nesta escala. Uma linha por data + cargo +
+// rotulo: e decisao pontual daquele dia, nunca regra do dia da semana.
+let DISPENSAS = [];
+function dispensasDaEscala() { return DISPENSAS; }
+function dispensaDoDia(iso, cargoId, rotulo) {
+  return DISPENSAS.find(x => x.data === iso && x.cargo_id === cargoId
+    && String(x.rotulo || '') === String(rotulo || '')) || null;
+}
 let gradeCarregando = false;
 let gradeErro = null;
 let painel = 'problemas';                 // problemas | diarias
@@ -122,8 +130,11 @@ async function carregarGrade(alvo) {
     }
     gradeVersao = v;
 
-    GRADE = {}; IMPORTADOS = {}; MANUAIS = new Set();
+    GRADE = {}; IMPORTADOS = {}; MANUAIS = new Set(); DISPENSAS = [];
     if (gradeVersao) {
+      // diarias que o gestor dispensou a mao nesta escala
+      DISPENSAS = await sel('escala_diarias_dispensadas', '*',
+        q => q.eq('versao_id', gradeVersao.id)).catch(() => []);
       // sel() le em paginas de 1000: o mes inteiro passa disso com folga
       const ds = await sel('escala_dias', 'funcionario_id,data,codigo,origem',
         q => q.eq('versao_id', gradeVersao.id).order('funcionario_id').order('data'));
@@ -202,6 +213,7 @@ function revalidar() {
     cobertura: COBERTURA.filter(c => cargosDaUnidade().some(g => g.id === c.cargo_id)),
     feriados: FERIADOS.filter(f => f.unidade_id === unidadeAtual),
     especiais: ESPECIAIS.filter(e => e.unidade_id === unidadeAtual),
+    dispensas: dispensasDaEscala(),
     coberturas: coberturasDoPeriodo(),
     dias: GRADE, prefixo: PREFIXO,
     inicio: inicioDaEscala(), fim: ultimoDia(),
@@ -1150,6 +1162,7 @@ function contextoGerador(manuais, marcados, de, poupa) {
     cobertura: COBERTURA.filter(c => cargosU.some(g => g.id === c.cargo_id)),
     feriados: FERIADOS.filter(f => f.unidade_id === unidadeAtual),
     especiais: ESPECIAIS.filter(e => e.unidade_id === unidadeAtual),
+    dispensas: dispensasDaEscala(),
     coberturas: coberturasDoPeriodo(),
     fixos, inicio: ini, fim,
   };
@@ -1356,6 +1369,7 @@ async function rodarGerador() {
     pessoas: ctx.pessoas, turnos: ctx.turnos, cargos: ctx.cargos,
     cobertura: ctx.cobertura, feriados: ctx.feriados,
     especiais: ctx.especiais,
+    dispensas: ctx.dispensas,
     // os setores vao junto: e neles que mora o comeco do rodizio da
     // 12x36. Sem eles o validador acha que o Salao nao reveza e cobra
     // de todo mundo a semana da 5x2.
