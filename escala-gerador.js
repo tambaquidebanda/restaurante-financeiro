@@ -627,6 +627,44 @@ const Gerador = (function () {
     });
     const chavesSemana = Object.keys(semanas).sort();
 
+    // =============================================================
+    // PISO DE DIAS NA SEMANA, por cargo
+    // -------------------------------------------------------------
+    // Os garcons sao 10 e a cobertura pede 31 turnos por semana: 3,1
+    // por pessoa. Como o "ate4" so poe teto, o gerador equilibrava os
+    // dias no MES (todos com 12 ou 13) mas dentro de uma semana um
+    // fazia 2 e na outra 4. 31 turnos em 10 pessoas da, no melhor
+    // caso, nove com 3 dias e uma com 4 - entao 2 dias e desequilibrio
+    // evitavel, nao aritmetica.
+    //
+    // O piso e a propria conta: turnos pedidos na semana dividido pela
+    // gente do cargo, arredondado para baixo. Vale so na semana
+    // inteira e sem ferias, atestado ou dia de festa no meio.
+    // =============================================================
+    const pisoDoCargo = {};
+    (function () {
+      const porCargoDia = {};
+      // a cobertura crua: `exigencias` so e montada mais abaixo, e para
+      // esta conta o numero do cadastro basta
+      (ctx.cobertura || []).forEach(c => {
+        const k = c.cargo_id + '|' + c.dia_semana;
+        const e = porCargoDia[k] = porCargoDia[k] || { geral: 0, porTurno: 0 };
+        const mn = c.minimo || 0;
+        if (c.turnos && c.turnos.length) e.porTurno += mn;
+        else e.geral = Math.max(e.geral, mn);
+      });
+      const quantos = {};
+      pessoas.forEach(p => { quantos[p.cargo_id] = (quantos[p.cargo_id] || 0) + 1; });
+      Object.keys(quantos).forEach(cid => {
+        let total = 0;
+        for (let ds = 0; ds < 7; ds++) {
+          const e = porCargoDia[cid + '|' + ds];
+          if (e) total += Math.max(e.geral, e.porTurno);
+        }
+        pisoDoCargo[cid] = quantos[cid] ? Math.floor(total / quantos[cid]) : 0;
+      });
+    })();
+
     ativos.forEach(a => {
       // a 12x36 nao fecha semana num numero fixo de dias (da 4 numa
       // semana e 3 na outra) e nunca tem folga colada
@@ -699,6 +737,13 @@ const Gerador = (function () {
           // folga extra nao custa nada - quem decide quantos dias a
           // casa precisa e a cobertura, nao o relogio da pessoa.
           por(L, '<= ' + (alvo - c), 'semana#' + a.idx);
+          // ...mas nao abaixo do que a conta do cargo da para todos.
+          const piso = Math.min(alvo, pisoDoCargo[a.p.cargo_id] || 0);
+          if (piso > 0) {
+            const Lp = Linha();
+            dias.forEach(d => { poe(Lp, 1, trab(a, d)); });
+            por(Lp, '>= ' + (piso - c), 'piso-semana#' + a.idx);
+          }
         } else if (inteira) {
           por(L, '= ' + (alvo - c), 'semana#' + a.idx);
         } else {
@@ -1655,6 +1700,25 @@ const Gerador = (function () {
           cods.forEach(cod => { c0 += poe(L, 1, trabT(a, d, cod)); });
         });
 
+        // ---- quantos de carga pesada este rotulo precisa ----
+        // O Salao pede 3 que carreguem mesa na Turma A. A conta e a
+        // mesma da cobertura, so que contando apenas quem esta marcado
+        // na ficha. Fica numa linha propria: nao substitui o minimo
+        // geral, soma-se a ele.
+        const mnCarga = Number(c.minimo_carrega || 0) || 0;
+        if (mnCarga > 0) {
+          const Lc = Linha(); let cc = 0;
+          (pessoasDoCargo[c.cargo_id] || []).forEach(p => {
+            if (!p.carrega_mesa) return;
+            const a = porIdPessoa[p.id];
+            if (!a) { cc += aceita(fixo(p.id, iso)) ? 1 : 0; return; }
+            cods.forEach(cod => { cc += poe(Lc, 1, trabT(a, d, cod)); });
+          });
+          if (!Lc.vazia() || cc < mnCarga) {
+            por(Lc, '>= ' + (mnCarga - cc), 'carrega-mesa');
+          }
+        }
+
         // menos quem do meu cargo foi emprestado para outro posto hoje
         (emprestado[c.cargo_id + '|' + d] || []).forEach(e => {
           if (aceita(e.cod)) L.add(-1, e.z);
@@ -2009,6 +2073,12 @@ onmessage = function (ev) {
     'seguidos': 20000,
     'feriado-par': 45000,
     'folga-permitida': 15000, 'turno-fixo': 15000,
+    // o piso de dias na semana cede antes de quase tudo: e justica de
+    // distribuicao, nao pode inviabilizar a casa
+    'piso-semana': 8000,
+    // carga pesada: cede so depois da cobertura, mas antes do resto -
+    // e seguranca de quem trabalha, nao preferencia de montagem
+    'carrega-mesa': 30000,
     // O maximo de gente no dia e restricao desde 09/12/2026. Cede
     // alto: so quando nao existe escala nenhuma com ele em pe, e ai a
     // tela diz em que dia e por quanto passou.
@@ -2101,9 +2171,9 @@ onmessage = function (ev) {
 
   // familias que vale testar primeiro: as que costumam travar de verdade
   const ORDEM = ['cobertura-nomeada', 'convocada', 'teto', 'feriado-par', '12x36', 'turma-fechada',
-                 'semana', 'folga-colada', 'folga-permitida', 'domingo-justo',
+                 'carrega-mesa', 'semana', 'folga-colada', 'folga-permitida', 'domingo-justo',
                  'cobertura-manual', 'z-so-na-folga', 'turno-fixo',
-                 'seguidos', 'par', 'semana-parcial'];
+                 'seguidos', 'par', 'piso-semana', 'semana-parcial'];
 
   // Devolve { familia, idx[] } ou null se nem tirando uma familia inteira fecha.
   async function porQueNaoFecha(m, segundos) {

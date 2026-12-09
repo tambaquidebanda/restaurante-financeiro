@@ -1116,10 +1116,29 @@ const Regras = (function () {
           ? null : Math.max(Number(c.ideal), c.minimo || 0);
         const abaixoDoIdeal = (ideal === null || falta) ? 0 : Math.max(0, ideal - tem);
 
+        // ---- carga pesada ----
+        // Quantas pessoas marcadas como "carrega mesa" este rotulo
+        // precisa ter. Conta separada do minimo geral, e nao vira
+        // diaria: e aviso para quem monta, porque contratar diarista
+        // nao resolve carga pesada.
+        const mnCarga = Number(c.minimo_carrega || 0) || 0;
+        let temCarga = null;
+        if (mnCarga > 0) {
+          const aceitaC = aceitaDe(c);
+          temCarga = (ctx.pessoas || []).filter(p =>
+            p.cargo_id === c.cargo_id && p.carrega_mesa
+            && aceitaC(codigoEm(p.id, iso))).length;
+          if (temCarga < mnCarga) {
+            avisar(16, 'erro', null, iso,
+              `${dataBR(iso)}: ${(cargoPor[c.cargo_id] || {}).nome || '?'}`
+              + ` / ${c.rotulo}: ${temCarga} de ${mnCarga} que carregam mesa.`);
+          }
+        }
+
         porDia[iso][c.cargo_id] = porDia[iso][c.cargo_id] || {};
         porDia[iso][c.cargo_id][c.rotulo] = {
           minimo: c.minimo, tem, falta, turnos: c.turnos, maximo: teto, sobra,
-          ideal, abaixoDoIdeal,
+          ideal, abaixoDoIdeal, minimoCarga: mnCarga || null, temCarga,
         };
         if (abaixoDoIdeal) {
           avisar(8, 'aviso', null, iso,

@@ -683,6 +683,16 @@ async function abrirPessoa(id) {
         <label>Nao pode sair depois de</label>
         <input type="time" id="p-limite" value="${hhmm(f?.hora_limite)}">
       </div>
+      <div class="campo">
+        <label>Carga pesada</label>
+        <label class="check" style="margin-top:8px">
+          <input type="checkbox" id="p-carrega" ${f?.carrega_mesa ? 'checked' : ''}>
+          <span>Pode <strong>carregar mesa</strong></span>
+        </label>
+        <div class="sub">Marque quem realmente pode pegar peso. Na cobertura voce diz
+          quantas dessas cada turma precisa ter, e o gerador nunca monta um turno com
+          menos do que isso.</div>
+      </div>
       <div class="campo largo">
         <label>Turnos que ela pode receber</label>
         <div style="display:flex;flex-wrap:wrap;gap:12px;padding-top:4px">
@@ -826,6 +836,7 @@ async function salvarPessoa(id) {
     ferias_fim: v('p-afast-fim') || null,
     turno_fixo: v('p-fixo') || null,
     hora_limite: v('p-limite') || null,
+    carrega_mesa: !!document.getElementById('p-carrega')?.checked,
     turnos_permitidos: (() => {
       const t = [...document.querySelectorAll('.p-turno-ok')].filter(i => i.checked).map(i => i.value);
       return t.length ? t : null;
@@ -1774,6 +1785,7 @@ function abrirExigencia(cargoId, rotulo) {
             <th class="num">Minimo</th>
             <th class="num">Ideal</th>
             <th class="num">Teto</th>
+            <th class="num" title="Quantas pessoas marcadas como 'carrega mesa' este turno precisa ter">Carrega mesa</th>
             <th class="num" id="x-cab-extra">${extraT.size
               ? 'Tambem conta ' + [...extraT].map(c => nomeTurno(c)).join(' / ')
               : 'Tambem conta'}</th>
@@ -1790,6 +1802,8 @@ function abrirExigencia(cargoId, rotulo) {
                       value="${c?.ideal ?? ''}" placeholder="-"></td>
                 <td class="num"><input type="number" min="0" class="x-max" data-dia="${i}"
                       value="${c?.maximo ?? ''}" placeholder="-"></td>
+                <td class="num"><input type="number" min="0" class="x-carga" data-dia="${i}"
+                      value="${c?.minimo_carrega ?? ''}" placeholder="-"></td>
                 <td class="num"><input type="checkbox" class="x-dia-x" value="${i}"
                       ${extraD.has(i) ? 'checked' : ''}></td>
                 ${irmaos.length ? `<td class="num"><input type="checkbox" class="x-acum" data-dia="${i}"
@@ -1808,6 +1822,11 @@ function abrirExigencia(cargoId, rotulo) {
             <br><strong>Teto</strong> &mdash; em branco, sem teto: o gerador poe quanta gente
             sobrar. Com teto, a sobra vai para os dias de teto maior, e assim voce escolhe
             onde ela cai.
+            <br><strong>Carrega mesa</strong> &mdash; em branco, nao se cobra. Com numero,
+            e quantas pessoas <strong>marcadas na ficha como "pode carregar mesa"</strong>
+            este turno precisa ter. Serve para a Turma A do Salao, que levanta e arruma as
+            mesas. Nao vira diaria: diarista nao resolve carga pesada, entao o sistema
+            avisa em vermelho e voce decide.
             <br><strong>Tambem conta</strong> &mdash; o turno escolhido ali em cima passa a
             contar nesta exigencia, so nos dias marcados. Serve para o turno que atravessa
             dois servicos: o <strong>Intermediario</strong> (11:36 as 22:00) pega o fim do
@@ -1875,6 +1894,11 @@ async function salvarExigencia(cargoId, rotuloAntigo) {
     })(),
     ideal: (() => {
       const campo = document.querySelector(`.x-ideal[data-dia="${i.dataset.dia}"]`);
+      const v = campo ? campo.value.trim() : '';
+      return v === '' ? null : Math.max(0, Number(v) || 0);
+    })(),
+    minimo_carrega: (() => {
+      const campo = document.querySelector(`.x-carga[data-dia="${i.dataset.dia}"]`);
       const v = campo ? campo.value.trim() : '';
       return v === '' ? null : Math.max(0, Number(v) || 0);
     })(),
