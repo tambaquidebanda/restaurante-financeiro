@@ -973,6 +973,18 @@ function abrirSetor(id) {
         <input type="checkbox" id="st-ativo" ${st?.ativo !== false ? 'checked' : ''}><span>Setor ativo</span></label></div>
 
       <div class="campo largo" style="border-top:1px solid var(--bd);padding-top:12px;margin-top:4px">
+        <label class="check">
+          <input type="checkbox" id="st-turma-fechada" ${st?.turma_fechada ? 'checked' : ''}>
+          <span>Turma fechada: o grupo de dias trabalha e folga sempre junto</span></label>
+        <small class="dica">Sem isto, o grupo de dias (Almoco, Jantar) e so uma
+          preferencia: quando falta gente para a cobertura, o gerador desmancha a
+          turma e cada um folga num dia. Marcando, o dia passa a valer para o grupo
+          inteiro e a turma nunca se divide &mdash; o que faltar vira diaria.
+          Nesses dias o grupo cobre os dois horarios, porque ele esta sozinho na
+          casa. Desmarque quando quiser voltar atras: nada mais muda.</small>
+      </div>
+
+      <div class="campo largo" style="border-top:1px solid var(--bd);padding-top:12px;margin-top:4px">
         <label>Rodizio da 12x36 (so para setor que trabalha dia sim, dia nao)</label>
         <small class="dica">Numa 12x36 as turmas se revezam: uma trabalha, a outra
           folga, e no dia seguinte troca. Diga aqui em que dia o rodizio comeca e
@@ -1010,6 +1022,7 @@ async function salvarSetor(id) {
     ativo: document.getElementById('st-ativo').checked,
     rev_inicio: document.getElementById('st-rev-ini')?.value || null,
     rev_grupo: (document.getElementById('st-rev-grupo')?.value || '').trim() || null,
+    turma_fechada: !!document.getElementById('st-turma-fechada')?.checked,
   };
   if ((dados.rev_inicio && !dados.rev_grupo) || (!dados.rev_inicio && dados.rev_grupo)) {
     toast('No rodizio da 12x36, preencha os dois campos: o primeiro dia e a turma '

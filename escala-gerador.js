@@ -120,6 +120,18 @@ const Gerador = (function () {
     // quem e 12x36 - dia sim, dia nao (regra 10b, mais abaixo)
     const revDe = R.revezamentoPorPessoa(ctx.setores, ctx.cargos);
 
+    // Setores em que a turma e FECHADA: todo mundo do mesmo grupo de
+    // dias trabalha e folga nos mesmos dias, sem excecao. Fora deles o
+    // grupo continua sendo so uma preferencia.
+    const setorFechado = {};
+    (ctx.setores || []).forEach(s => { if (s.turma_fechada) setorFechado[s.id] = true; });
+    const temSetorFechado = Object.keys(setorFechado).length > 0;
+    function turmaFechadaDe(p) {
+      if (!temSetorFechado || !p) return false;
+      const c = cargoPor[p.cargo_id];
+      return !!(c && setorFechado[c.setor_id]);
+    }
+
     const datas = R.listaDeDatas(ctx.inicio, ctx.fim);
     const diaIdx = {};
     datas.forEach((iso, d) => { diaIdx[iso] = d; });
@@ -158,6 +170,11 @@ const Gerador = (function () {
           // qualquer um dos horarios do rodizio. Prender cada um no
           // horario de costume deixaria metade do dia descoberta.
           if (escala === '12x36') return true;
+          // Turma fechada: nos dias em que o grupo esta sozinho na casa
+          // ele tem de cobrir o dia inteiro, pelo mesmo motivo da 12x36.
+          // Prender cada um no horario de costume deixaria metade do dia
+          // descoberta e o buraco viraria diaria.
+          if (turmaFechadaDe(p)) return true;
           // Fora dela, vale o turno do cadastro dela. Ninguem e empurrado
           // para um horario que nao e o seu: o que faltar para fechar a
           // cobertura vira diaria.
@@ -647,21 +664,44 @@ const Gerador = (function () {
     // custa PESO.junto. O solver poe o g na maioria sozinho, entao o
     // que ele minimiza e exatamente quanta gente ficou de fora do
     // grupo. Uma diaria custa 1000, entao a cobertura sempre ganha.
+    //
+    // Quando o setor esta marcado como TURMA FECHADA isso deixa de ser
+    // preferencia e vira regra: o dia do grupo vale para todo mundo
+    // dele, e o solver nao pode desmanchar a turma nem para fechar a
+    // cobertura (o que faltar vira diaria). Nesse caso o grupo tambem
+    // ganha os dois horarios - ver turnosDe - senao o dia em que ele
+    // esta sozinho na casa ficaria metade descoberto.
     // =============================================================
     const turmas = {};
     ativos.forEach(a => {
       if (revDe(a.p)) return;              // a 12x36 ja junta a turma
       const t = String(a.p.grupo_dias || '').trim();
-      if (t) (turmas[t] = turmas[t] || []).push(a);
+      if (!t) return;
+      // a chave leva o setor junto: dois setores podem ter um grupo com
+      // o mesmo nome sem que um prenda o outro
+      const c = cargoPor[a.p.cargo_id];
+      const k = ((c && c.setor_id) || '-') + '|' + t;
+      (turmas[k] = turmas[k] || []).push(a);
     });
-    Object.keys(turmas).sort().forEach((nomeTurma, gi) => {
-      const membros = turmas[nomeTurma];
+    Object.keys(turmas).sort().forEach((chave, gi) => {
+      const membros = turmas[chave];
       if (membros.length < 2) return;                  // grupo de um so: nada a juntar
+      const fechada = turmaFechadaDe(membros[0].p);
       datas.forEach((iso, d) => {
         const g = `g${gi}_${d}`;
         bin.add(g);
         membros.forEach(a => {
           const w = trab(a, d);
+          if (fechada) {
+            // Dia ja decidido - ferias, atestado, semana importada,
+            // marcacao a mao - nao entra: senao as ferias de uma pessoa
+            // mandariam o grupo inteiro folgar junto com ela.
+            if (w.tipo !== 'var') return;
+            const L = Linha();
+            L.add(1, w.nome); L.add(-1, g);
+            por(L, '= 0', 'turma-fechada#' + a.idx);
+            return;
+          }
           const dv = `jt${gi}_${a.idx}_${d}`;
           bin.add(dv); obj.add(PESO.junto, dv);
           // trabalhou num dia em que a turma folgou
@@ -1193,6 +1233,11 @@ onmessage = function (ev) {
   // ---------------------------------------------------------------
   const CEDE = {
     'cobertura-nomeada': 60000,
+    // A turma fechada e ordem de quem monta a escala, nao preferencia:
+    // so cede se nao existir escala nenhuma com ela em pe, e aí a tela
+    // diz quantas vezes e com quem. Fica abaixo da cobertura nomeada e
+    // acima de todo o resto.
+    'turma-fechada': 50000,
     'semana': 40000, 'semana-parcial': 40000,
     'seguidos': 20000, 'descanso11': 20000, 'descanso35': 20000,
     'domingo-teto': 15000, 'folga-permitida': 15000, 'turno-fixo': 15000,
@@ -1279,7 +1324,7 @@ onmessage = function (ev) {
   const fecha = (st) => !/infeasible/i.test(st || '');
 
   // familias que vale testar primeiro: as que costumam travar de verdade
-  const ORDEM = ['cobertura-nomeada', '12x36', 'semana', 'folga5x2', 'folga-permitida',
+  const ORDEM = ['cobertura-nomeada', '12x36', 'turma-fechada', 'semana', 'folga5x2', 'folga-permitida',
                  'domingo-teto', 'domingo-justo',
                  'cobertura-manual', 'z-so-na-folga', 'turno-fixo', 'descanso35',
                  'descanso11', 'seguidos', 'par', 'semana-parcial'];

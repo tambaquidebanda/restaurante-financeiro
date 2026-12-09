@@ -1468,6 +1468,8 @@ const FAMILIA_TRAVA = {
     'essas pessoas teriam que emendar mais dias do que a regra deixa'],
   '12x36': ['o rodizio da 12x36',
     'o dia que o rodizio manda trabalhar (ou folgar) bate de frente com algo ja gravado na grade'],
+  'turma-fechada': ['a turma fechada do setor',
+    'o grupo de dias tem de trabalhar e folgar junto, e isso nao cabe nos dias que sobraram'],
   'cobertura-nomeada': ['a cobertura de quem voce nomeou',
     'quem o cadastro nomeou para cobrir esse posto nao esta disponivel no dia em que o dono sai'],
   'cobertura': ['a exigencia minima de um posto',
