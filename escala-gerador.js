@@ -99,11 +99,36 @@ const Gerador = (function () {
   // ---------------------------------------------------------------
   // montagem do texto LP (formato CPLEX, que o HiGHS le)
   // ---------------------------------------------------------------
+  // ---------------------------------------------------------------
+  // NOME DE VARIAVEL - a trava que faltou em 09/12/2026
+  // -------------------------------------------------------------
+  // No formato LP o que separa um termo do outro e o sinal. Um nome
+  // com hifen dentro vira conta: "d35_0_-2_B_A" chega no resolvedor
+  // como "d35_0_" menos "2_B_A", e ele recusa o modelo INTEIRO com
+  // "Unable to read LP model". Um unico nome errado em 5 mil derruba
+  // a geracao toda, e a mensagem nao diz qual e.
+  //
+  // Por isso nenhum nome vai cru para o texto: tudo que nao seja
+  // letra, digito ou _ vira _. A troca e sempre a mesma, entao o
+  // mesmo nome continua caindo no mesmo lugar em todas as linhas.
+  // ---------------------------------------------------------------
+  const nomesTrocados = new Set();
+  function vn(nome) {
+    const n = String(nome);
+    if (!/[^A-Za-z0-9_]/.test(n)) return n;
+    nomesTrocados.add(n);
+    return n.replace(/[^A-Za-z0-9_]/g, '_');
+  }
+
+  // conjunto de variaveis que arruma o nome na entrada, como a Linha
+  class ConjVar extends Set { add(n) { return super.add(vn(n)); } }
+
   function Linha() {
     const termos = [], pares = [];
     return {
-      add(coef, nome) {
+      add(coef, nomeCru) {
         if (!coef) return;
+        const nome = vn(nomeCru);
         const m = Math.abs(coef);
         termos.push((coef > 0 ? '+' : '-') + ' ' + (m === 1 ? '' : m + ' ') + nome);
         pares.push([coef, nome]);
@@ -353,7 +378,8 @@ const Gerador = (function () {
     // para penalidade do tipo "r >= a + b - 1", que no otimo ja cai em 0
     // ou 1 sozinha porque a e b sao binarias. Declarar inteira so daria
     // mais no que o solver ramificar, de graca.
-    const bin = new Set(), ger = new Set(), cont = new Set(), restr = [], estrut = [];
+    const bin = new ConjVar(), ger = new ConjVar(), cont = new ConjVar();
+    const restr = [], estrut = [];
     const obj = Linha();
     // regras que ja chegam estouradas em dias que o gerador nao pode mexer
     const travadas = [];
@@ -818,6 +844,13 @@ const Gerador = (function () {
     // CLT mandam PAGAR o que faltou, nao proibem a escala. O aviso
     // ambar para o RH continua saindo do validador do mesmo jeito.
     // =============================================================
+    // O indice do dia entra no NOME da variavel, e o laco do descanso
+    // comeca em -1 (ou -2) para enxergar a emenda com o mes anterior.
+    // No formato LP o hifen e sinal de menos, nunca parte de um nome:
+    // "d35_0_-2_B_A" chega no resolvedor como "d35_0_" menos "2_B_A" e
+    // o modelo inteiro e recusado. Dia negativo vira "m1", "m2".
+    const dn = (d) => (d < 0 ? 'm' + (-d) : String(d));
+
     // Pares de horario (sai no dia 1, entra no dia 2) que deixam menos
     // descanso do que a lei pede. `salto` 1 e dia seguido, 2 e com a
     // folga unica no meio (35h). A hora de SAIDA vem do dia, nao do
@@ -865,7 +898,7 @@ const Gerador = (function () {
             const v1 = trabT(a, d, c1), v2 = trabT(a, d + 1, c2);
             // os dois ja decididos: nada a escolher, nao vale variavel
             if (v1.tipo !== 'var' && v2.tipo !== 'var') return;
-            const nome = `d11_${a.idx}_${d}_${c1}_${c2}`;
+            const nome = `d11_${a.idx}_${dn(d)}_${c1}_${c2}`;
             bin.add(nome); obj.add(PESO.descanso11, nome);
             const L = Linha(); let c = 0;
             c += poe(L, 1, v1);
@@ -941,7 +974,7 @@ const Gerador = (function () {
           curtoEntre(a, isoA, isoB, 2).forEach(([c1, c2]) => {
             const v1 = trabT(a, d, c1), v2 = trabT(a, d + 2, c2);
             if (v1.tipo !== 'var' && v2.tipo !== 'var') return;
-            const nome = `d35_${a.idx}_${d}_${c1}_${c2}`;
+            const nome = `d35_${a.idx}_${dn(d)}_${c1}_${c2}`;
             bin.add(nome); obj.add(PESO.descanso35, nome);
             // trabalhou em c1, folgou no meio e voltou em c2
             //   v1 + v2 - meio - nome <= 1
