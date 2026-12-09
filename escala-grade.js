@@ -1423,10 +1423,13 @@ function explicaMarca(marca, modelo) {
   const mapa = {
     'semana': `a semana de ${q} nao fecha: os dias ja travados na grade nao`
             + ' deixam ela cumprir os dias de trabalho da escala dela',
-    'folga4x3': `as folgas seguidas da 4x3 de ${q} nao cabem nos dias que sobraram`,
+    'folga-colada': `nao sobra nenhum par de dias juntos para a folga de ${q}`,
+    'feriado-par': `o combinado de Natal x Ano Novo nao cabe para ${q}: o que ja esta`
+            + ' gravado na grade poe ela trabalhando (ou folgando) nos dois pares',
+    'turma-fechada': `a turma de ${q} tem de trabalhar e folgar junto, e isso nao cabe`
+            + ' nos dias que ja estao gravados na grade',
     'folga-permitida': `${q} so pode folgar nos dias marcados em "Pode folgar em",`
             + ' e nesses dias ela esta travada na grade',
-    'domingo-teto': `${q} ja tem mais domingos de folga do que o teto do mes`,
     'domingo': `${q} nao consegue folgar nenhum domingo do mes`,
     'cobertura-manual': `a cobertura lancada em "Quem cobre quem" para ${q} nao cabe:`
             + ' o turno pedido nao e aceito pelo posto, ou o dia esta travado',
@@ -1444,14 +1447,12 @@ const FAMILIA_TRAVA = {
     'nao cabem os dias de trabalho e de folga da escala dessas pessoas nos dias que sobraram'],
   'semana-parcial': ['a semana cortada pela janela',
     'a primeira ou a ultima semana da escala tem poucos dias e nao cabe o ritmo dessas pessoas'],
-  'folga5x2': ['as duas folgas coladas da 5x2',
+  'folga-colada': ['a preferencia de folgas coladas',
     'nao sobra nenhum par de dias juntos para a folga dessas pessoas'],
-  'folga4x3': ['as tres folgas coladas da 4x3',
-    'nao sobra nenhum trio de dias juntos para a folga dessas pessoas'],
+  'feriado-par': ['o combinado de Natal x Ano Novo',
+    'quem trabalha em 24 e 25 folga em 31 e 01, e o que ja esta gravado na grade diz o contrario'],
   'folga-permitida': ['o campo "Pode folgar em"',
     'a folga so pode cair nos dias marcados no cadastro, e esses dias nao estao livres'],
-  'domingo-teto': ['o teto de domingos de folga',
-    'essas pessoas ja chegaram no limite de domingos folgados do mes'],
   'domingo-justo': ['a divisao dos domingos',
     'nao da para repartir os domingos de folga entre quem precisa'],
   'cobertura-manual': ['uma cobertura do "Quem cobre quem"',
@@ -1462,8 +1463,6 @@ const FAMILIA_TRAVA = {
     'o turno fixo dessas pessoas nao e aceito por nenhum posto do cargo delas'],
   'descanso11': ['as 11 horas entre um turno e o seguinte',
     'a sequencia de turnos nao deixa 11 horas de descanso'],
-  'descanso35': ['as 35 horas de descanso na semana',
-    'nao sobra folga colada o bastante para as 35 horas'],
   'seguidos': ['o limite de dias seguidos de trabalho',
     'essas pessoas teriam que emendar mais dias do que a regra deixa'],
   '12x36': ['o rodizio da 12x36',

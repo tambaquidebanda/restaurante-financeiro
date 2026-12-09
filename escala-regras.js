@@ -61,6 +61,45 @@ const Regras = (function () {
   }
 
   // ---------------------------------------------------------------
+  // HORA NOTURNA e TETO DA SEMANA
+  // Das 22h as 05h a hora de relogio vale 52min30s (art. 73 da CLT),
+  // entao duas horas ali viram 2h17 de jornada. Os turnos que fecham a
+  // casa a meia-noite pegam exatamente essas duas horas.
+  //
+  // Teto da semana (EC 141/2026): 42h ate 15/12/2027, 40h dali em
+  // diante. A semana e de domingo a sabado.
+  // ---------------------------------------------------------------
+  const NOITE_DE = 22 * 60, NOITE_ATE = 29 * 60;   // 22:00 as 05:00 do dia seguinte
+  const FATOR_NOTURNO = 60 / 52.5;
+
+  function minutosNoturnos(t) {
+    const i = inicioMin(t), f = fimMin(t);
+    if (i === null || f === null) return 0;
+    let soma = 0;
+    for (let k = -1; k <= 1; k++) {
+      const de = NOITE_DE + k * 1440, ate = NOITE_ATE + k * 1440;
+      soma += Math.max(0, Math.min(f, ate) - Math.max(i, de));
+    }
+    return soma;
+  }
+
+  // Jornada contando a hora noturna reduzida. O intervalo sai do pedaco
+  // de dia: quem fecha a casa nao faz intervalo depois das 22h.
+  function jornadaComNoturnaMin(t) {
+    const bruta = jornadaMin(t);
+    if (bruta <= 0) return 0;
+    const noturno = Math.min(minutosNoturnos(t), bruta);
+    return Math.round((bruta - noturno) + noturno * FATOR_NOTURNO);
+  }
+
+  function tetoSemanalMin(iso) { return (iso >= '2027-12-16' ? 40 : 42) * 60; }
+
+  function emHoras(min) {
+    const m = Math.max(0, Math.round(min));
+    return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`;
+  }
+
+  // ---------------------------------------------------------------
   // o contexto que entra
   //   pessoas   [{id,nome,cargo_id,tipo_escala,turma,turno_fixo,hora_limite,
   //               turnos_permitidos,status,tipo_contrato}]
@@ -411,8 +450,12 @@ const Regras = (function () {
               `sai ${t1.codigo} as ${t1.hora_fim.slice(0, 5)} de ${dataBR(iso)} e entra ${t2.codigo} as ${t2.hora_inicio.slice(0, 5)} de ${dataBR(iso2)}: ${(folga / 60).toFixed(1)}h de descanso, o minimo e 11h.`);
           }
           if (salto === 2 && folga < LIMITE_35H) {
-            avisar(7, 'erro', p, iso2,
-              `folga unica em ${dataBR(deDias(n + 1))} entre ${t1.codigo} de ${dataBR(iso)} e ${t2.codigo} de ${dataBR(iso2)}: ${(folga / 60).toFixed(1)}h, o minimo em volta de folga unica e 35h.`);
+            // Sumula 110 do TST: faltando as 35h em volta da folga unica,
+            // as horas se pagam como extra - nao e proibicao. Por isso
+            // AVISO, e o gerador nem tenta evitar: nao vale chamar
+            // diarista por causa disto.
+            avisar(7, 'aviso', p, iso2,
+              `folga unica em ${dataBR(deDias(n + 1))} entre ${t1.codigo} de ${dataBR(iso)} e ${t2.codigo} de ${dataBR(iso2)}: ${(folga / 60).toFixed(1)}h, o minimo em volta de folga unica e 35h. O que faltar se paga como hora extra.`);
           }
           break;                                  // so interessa o proximo dia trabalhado
         }
@@ -483,25 +526,10 @@ const Regras = (function () {
             `semana de ${dataBR(dom)}: ${folgasF.length} folga(s), a ${escala} pede ${folgasDevidas}.`);
         }
 
-        // 4x3: duas folgas coladas + uma separada, sem encostar na dupla
-        if (escala === '4x3' && folgasF.length === 3) {
-          const [a, b, c] = folgasF.slice().sort((x, y) => x - y);
-          const dupla = (b === a + 1) ? [a, b] : (c === b + 1) ? [b, c] : null;
-          const solta = dupla ? (dupla[0] === a ? c : a) : null;
-          if (!dupla) {
-            avisar(3, 'erro', p, dom,
-              `semana de ${dataBR(dom)}: as 3 folgas estao soltas (${folgasF.map(i => NOMES_DIA[i]).join(', ')}). A 4x3 pede 2 seguidas + 1 separada.`);
-          } else if (solta === dupla[0] - 1 || solta === dupla[1] + 1) {
-            avisar(3, 'erro', p, dom,
-              `semana de ${dataBR(dom)}: as 3 folgas sao seguidas (${folgasF.map(i => NOMES_DIA[i]).join(', ')}). A separada nao pode encostar na dupla.`);
-          }
-        }
-
-        // preferencia 5x2: folgas coladas
-        if (escala === '5x2' && folgasF.length === 2 && folgasF[1] !== folgasF[0] + 1) {
-          avisar(2, 'aviso', p, dom,
-            `semana de ${dataBR(dom)}: folgas separadas (${folgasF.map(i => NOMES_DIA[i]).join(' e ')}). O combinado e seguidas quando der.`);
-        }
+        // As folgas da semana podem ser seguidas ou separadas: o que se
+        // cobra e a QUANTIDADE (2 na 5x2, 3 na 4x3), ja conferida acima.
+        // Ficar juntas continua sendo melhor para quem trabalha, entao o
+        // gerador ainda prefere - mas nao e regra e nao vira erro.
       });
 
       // ---- regra 5: pelo menos 1 domingo de folga no mes ----
@@ -517,20 +545,34 @@ const Regras = (function () {
         }
       });
 
-      // ---- regra 5b: teto de domingos de folga no mes civil ----
-      // O contrario da regra 5. Conta o mes CIVIL inteiro, nao a janela da
-      // escala: a semana que veio importada e os dias do mes anterior ja
-      // gravados contam igual. Mes visto so pela metade conta menos folga
-      // do que a verdade, entao no maximo deixa passar - nunca acusa a toa.
-      const teto = tetoDomingos(p);
-      if (!reveza) mesesTocados(ctx.inicio, ctx.fim).forEach(ym => {
-        const doms = domingosDoMes(ym + '-01');
-        const folgados = doms.filter(iso => ehFolga(codigoEm(p.id, iso)));
-        if (folgados.length <= teto) return;
-        avisar(5, 'erro', p, folgados[teto],
-          `folgou ${folgados.length} domingos em ${ym.slice(5)}/${ym.slice(0, 4)} `
-          + `(${folgados.map(x => x.slice(8) + '/' + x.slice(5, 7)).join(', ')}). `
-          + `A ${escala} permite ${teto}.`);
+      // Nao existe teto de domingos de folga: o minimo e 1 por mes
+      // (regra 5, acima) e nao ha maximo. Folgar mais domingos e bom,
+      // nao e problema.
+
+      // ---- regra 14: teto de horas da semana ----
+      // EC 141/2026: 42h por semana ate 15/12/2027, 40h dali em diante.
+      // Soma so a jornada (sem o intervalo) e conta a hora noturna
+      // reduzida: das 22h as 05h a hora de relogio vale 52min30s, entao
+      // duas horas ali viram 2h17.
+      //
+      // Passar do teto NAO e proibido: o que exceder e hora extra ou
+      // banco de horas. Por isso e aviso, e o gerador nem olha.
+      semanasInteiras(ctx.inicio, ctx.fim).forEach(dom => {
+        let min = 0, completa = true;
+        for (let i = 0; i < 7; i++) {
+          const iso = maisDias(dom, i);
+          const cod = codigoEm(p.id, iso);
+          if (!cod) { completa = false; break; }
+          const t = turnoPor[cod];
+          if (t && t.trabalha) min += jornadaComNoturnaMin(t);
+        }
+        if (!completa) return;                  // semana pela metade nao se cobra
+        const teto = tetoSemanalMin(dom);
+        if (min <= teto) return;
+        avisar(14, 'aviso', p, dom,
+          `semana de ${dataBR(dom)}: ${emHoras(min)} de jornada, o teto e ${emHoras(teto)}`
+          + ` (a hora noturna ja conta reduzida). As ${emHoras(min - teto)} que passam`
+          + ` sao hora extra ou banco de horas.`);
       });
     });
 
@@ -852,6 +894,7 @@ const Regras = (function () {
     validar, semanasInteiras, mesesInteiros,
     emDias, deDias, maisDias, diaSemana, listaDeDatas, dataBR,
     hhmmEmMin, inicioMin, fimMin, jornadaMin,
+    minutosNoturnos, jornadaComNoturnaMin, tetoSemanalMin, emHoras,
     NOMES_DIA, LIMITE_11H, LIMITE_35H, MAX_SEGUIDOS,
     CONCEDIDAS, ehConcedida,
     FOLGAS, ehFolga, tetoDomingos, domingosDoMes, mesesTocados,

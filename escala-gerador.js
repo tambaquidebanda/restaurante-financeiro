@@ -395,16 +395,15 @@ const Gerador = (function () {
 
         const Lp = Linha();
         pares.forEach(n => Lp.add(1, n));
-        if (escala === '4x3') {
-          // exatamente um par => 2 folgas juntas + 1 separada que nao encosta
-          por(Lp, '= 1', 'folga4x3#' + a.idx);
-        } else {
-          // 5x2: tenta deixar as duas juntas; se nao der, paga a penalidade
-          const nome = `sp${a.idx}_${k}`;
-          bin.add(nome); obj.add(PESO.separada, nome);
-          Lp.add(1, nome);
-          por(Lp, '>= 1', 'folga5x2');
-        }
+        // As folgas da semana podem ser seguidas ou separadas - o que
+        // se cobra e a quantidade. Ficar juntas e melhor para quem
+        // trabalha, entao continua valendo como preferencia; se nao
+        // der, paga a penalidade e segue. Era regra na 4x3 e travava
+        // escala que fechava bem de outro jeito.
+        const nome = `sp${a.idx}_${k}`;
+        bin.add(nome); obj.add(PESO.separada, nome);
+        Lp.add(1, nome);
+        por(Lp, '>= 1', 'folga-colada');
       });
     });
 
@@ -444,11 +443,8 @@ const Gerador = (function () {
     });
 
     // =============================================================
-    // regra 5b: TETO de domingos de folga no mes civil
-    // 1 para quem e 5x2, 2 para quem e 4x3. Conta o mes civil inteiro:
-    // o domingo que ja foi gravado antes da janela (a semana importada)
-    // gasta o teto igual. Por isso a conta e "folgas fixas + folgas que
-    // eu decidir <= teto", e nao so o pedaco que o solver escolhe.
+    // Nao existe teto de domingos de folga: o minimo e 1 por mes
+    // (regra 5, acima) e nao ha maximo.
     // =============================================================
     const idxDe = (iso) => R.emDias(iso) - R.emDias(datas[0]);
 
@@ -497,25 +493,6 @@ const Gerador = (function () {
         L.add(1, t.nome);
         por(L, '= ' + (R.revezaTrabalha(rev, a.p.grupo_dias, iso) ? 1 : 0),
             '12x36#' + a.idx);
-      });
-    });
-
-    ativos.forEach(a => {
-      if (revDe(a.p)) return;              // folga domingo sim, domingo nao
-      const teto = R.tetoDomingos(a.p);
-      R.mesesTocados(ctx.inicio, ctx.fim).forEach(ym => {
-        const L = Linha();
-        let k = 0;                      // o que ja esta somado do lado esquerdo
-        R.domingosDoMes(ym + '-01').forEach(iso => {
-          const t = trab(a, idxDe(iso));
-          if (t.tipo === 'const') {     // dia ja decidido: so conta se for folga
-            if (R.ehFolga(fixo(a.p.id, iso))) k++;
-            return;
-          }
-          L.add(-1, t.nome); k++;       // folga = 1 - trabalha
-        });
-        if (L.vazia()) return;          // mes todo decidido: quem cobra e o validador
-        por(L, '<= ' + (teto - k), 'domingo-teto#' + a.idx);
       });
     });
 
@@ -577,7 +554,12 @@ const Gerador = (function () {
           // entrada proibidos: como a pessoa faz no maximo 1 turno por
           // dia, somar os proibidos da o mesmo efeito com bem menos
           // linhas (e o solver anda mais rapido).
-          [1, 2].forEach(salto => {
+          // So o salto 1 (as 11h entre uma jornada e a seguinte) e
+          // proibicao. As 35h em volta de uma folga unica, pela Sumula
+          // 110 do TST, se pagam como hora extra - nao se evita gente
+          // na escala por causa delas, e muito menos se chama diarista.
+          // O validador continua avisando quando acontece.
+          [1].forEach(salto => {
             const d2 = d + salto;
             if (d2 < 0 || d2 >= datas.length) return;
 
@@ -767,6 +749,57 @@ const Gerador = (function () {
         });
       }
     }
+
+    // =============================================================
+    // regra 13b: Natal x Ano Novo - a casa se divide em dois grupos
+    // -------------------------------------------------------------
+    // O combinado e simples e nao se negocia: quem trabalha em 24 e 25
+    // de dezembro folga em 31 e 01, e quem folga em 24 e 25 trabalha em
+    // 31 e 01. Cada par anda junto (quem trabalha no 24 trabalha no 25)
+    // e os dois pares sao opostos.
+    //
+    // Nos quatro dias a cobertura minima continua valendo: se o grupo do
+    // dia nao fechar, abre diaria - e o certo, a casa esta cheia.
+    //
+    // Estes dias sao os primeiros a serem decididos: a ORDEM poe esta
+    // familia no topo, e o resto da escala se monta em volta deles.
+    // Dia ja decidido (ferias, atestado, marcacao a mao) continua
+    // mandando mais; se os dois lados ja estiverem gravados contra a
+    // regra, a tela avisa em vez de travar.
+    // =============================================================
+    (() => {
+      const acha = (suf) => {
+        const iso = datas.filter(x => x.slice(4) === suf)[0];
+        return iso === undefined ? null : diaIdx[iso];
+      };
+      const natal = ['-12-24', '-12-25'].map(acha).filter(d => d !== null);
+      const ano   = ['-12-31', '-01-01'].map(acha).filter(d => d !== null);
+      if (!natal.length || !ano.length) return;      // os quatro dias nao caem nesta escala
+
+      // dentro de cada par, os dias andam juntos
+      const juntar = (a, lista, marca) => {
+        for (let i = 0; i + 1 < lista.length; i++) {
+          const t1 = trab(a, lista[i]), t2 = trab(a, lista[i + 1]);
+          if (t1.tipo === 'const' && t2.tipo === 'const') continue;
+          const L = Linha(); let c = 0;
+          c += poe(L, 1, t1);
+          c += poe(L, -1, t2);
+          por(L, '= ' + (0 - c), marca + '#' + a.idx);
+        }
+      };
+
+      ativos.forEach(a => {
+        juntar(a, natal, 'feriado-par');
+        juntar(a, ano, 'feriado-par');
+        // e os dois pares sao opostos: trabalha num, folga no outro
+        const t1 = trab(a, natal[0]), t2 = trab(a, ano[0]);
+        if (t1.tipo === 'const' && t2.tipo === 'const') return;
+        const L = Linha(); let c = 0;
+        c += poe(L, 1, t1);
+        c += poe(L, 1, t2);
+        por(L, '= ' + (1 - c), 'feriado-par#' + a.idx);
+      });
+    })();
 
     // =============================================================
     // regra 8: cobertura minima, com substituto entre cargos
@@ -1253,8 +1286,9 @@ onmessage = function (ev) {
     // acima de todo o resto.
     'turma-fechada': 50000,
     'semana': 40000, 'semana-parcial': 40000,
-    'seguidos': 20000, 'descanso11': 20000, 'descanso35': 20000,
-    'domingo-teto': 15000, 'folga-permitida': 15000, 'turno-fixo': 15000,
+    'seguidos': 20000, 'descanso11': 20000,
+    'feriado-par': 45000,
+    'folga-permitida': 15000, 'turno-fixo': 15000,
   };
 
   // `tirar(r, i)` opcional: linhas a jogar fora de vez. Serve para a
@@ -1338,9 +1372,9 @@ onmessage = function (ev) {
   const fecha = (st) => !/infeasible/i.test(st || '');
 
   // familias que vale testar primeiro: as que costumam travar de verdade
-  const ORDEM = ['cobertura-nomeada', '12x36', 'turma-fechada', 'semana', 'folga5x2', 'folga-permitida',
-                 'domingo-teto', 'domingo-justo',
-                 'cobertura-manual', 'z-so-na-folga', 'turno-fixo', 'descanso35',
+  const ORDEM = ['cobertura-nomeada', 'feriado-par', '12x36', 'turma-fechada',
+                 'semana', 'folga-colada', 'folga-permitida', 'domingo-justo',
+                 'cobertura-manual', 'z-so-na-folga', 'turno-fixo',
                  'descanso11', 'seguidos', 'par', 'semana-parcial'];
 
   // Devolve { familia, idx[] } ou null se nem tirando uma familia inteira fecha.
