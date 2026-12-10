@@ -1004,13 +1004,10 @@ const Gerador = (function () {
       && R.mesesInteiros(ctx.inicio, ctx.fim).length > 0;
     if (domingos.length) { ger.add('mdom'); obj.add(PESO.domingo, 'mdom'); }
 
-    // Fora do Salao (decisao de 10/12/2026): EXATAMENTE 1 domingo de
-    // folga por mes civil, por pessoa - supervisao e estoque tambem.
-    // Ninguem fica com 2 domingos enquanto outro fica com 1. O Salao
+    // Fora do Salao (decisao de 10/12/2026): ciclo de 3 domingos
+    // trabalhados e 1 de folga, por pessoa - supervisao tambem. O Salao
     // (rodizio de horario e 12x36) segue a regra antiga: pelo menos 1.
     const domExato = (p) => !revDe(p) && !rodiziaTurnoDe(p);
-    const porMesDom = {};
-    domingos.forEach(iso => { (porMesDom[iso.slice(0, 7)] = porMesDom[iso.slice(0, 7)] || []).push(iso); });
 
     ativos.forEach(a => {
       if (!domingos.length) return;
@@ -1019,46 +1016,44 @@ const Gerador = (function () {
       // nao cabe na aritmetica. Fica de fora.
       if (temRodizioFixo(a.p)) return;
       if (domExato(a.p)) {
+        // CICLO: a cada 4 domingos seguidos, exatamente 1 de folga - trabalha
+        // 3, folga 1 (decisao de 10/12/2026). Conta os domingos que vieram da
+        // escala anterior (ate 3 para tras, so os que estao gravados): quem
+        // folgou em 06/12 folga de novo em 03/01.
         const podeDom = typeof R.podeFolgarDomingo === 'function'
           ? R.podeFolgarDomingo(a.p) : true;
-        Object.keys(porMesDom).forEach(ym => {
-          const doms = porMesDom[ym];
-          // Domingo com ferias, atestado ou afastamento nao e folga nem
-          // trabalho: o mes nao pode cobrar o minimo.
-          let fora = 0, jaFolgou = 0;
-          // domingos do mes que ja passaram (antes da escala): olha o
-          // que veio da escala anterior. Sem nada gravado, conta como
-          // trabalhado.
-          const [aa, mm] = ym.split('-').map(Number);
-          const ultimoDia = new Date(Date.UTC(aa, mm, 0)).getUTCDate();
-          for (let dd = 1; dd <= ultimoDia; dd++) {
-            const iso = ym + '-' + String(dd).padStart(2, '0');
-            if (R.diaSemana(iso) !== 0 || iso >= ctx.inicio) continue;
+        const seq = [];
+        for (let k = 3; k >= 1; k--) {
+          const iso = R.maisDias(domingos[0], -7 * k);
+          if (fixo(a.p.id, iso)) seq.push(iso); else seq.length = 0;
+        }
+        domingos.forEach(iso => seq.push(iso));
+        for (let i = 0; i < seq.length; i++) {
+          const W = seq.slice(i, i + 4);
+          if (!W.some(iso => iso >= ctx.inicio)) continue;   // so passado
+          let folgaFixa = 0, fora = false, nVar = 0;
+          const L = Linha();
+          W.forEach(iso => {
             const cod = fixo(a.p.id, iso);
-            if (cod === 'F') jaFolgou++;
-          }
-          const L = Linha(); let c = 0, n = 0;
-          doms.forEach(iso => {
-            const cod = fixo(a.p.id, iso);
-            const t = cod ? turnoPor[cod] : null;
-            if (cod && cod !== 'F' && t && !t.trabalha) { fora++; return; }
-            if (!cod && foraPelaOrigem(a.p, iso)) { fora++; return; }
-            c += poe(L, 1, trab(a, diaIdx[iso])); n++;
+            if (cod) {
+              const t = turnoPor[cod];
+              if (cod === 'F') folgaFixa++;
+              else if (t && !t.trabalha) fora = true;      // ferias, atestado, FG
+              return;
+            }
+            if (iso < ctx.inicio) return;
+            if (foraPelaOrigem(a.p, iso)) { fora = true; return; }
+            poe(L, 1, trab(a, diaIdx[iso]));                // sem fixo: e variavel
+            nVar++;
           });
-          if (!n) return;
-          // folgas no mes = n - (trabalhados). Teto: 1 no mes todo.
-          const teto = 1 - jaFolgou;
-          if (teto < 0) return;
-          // trabalhados >= n - teto
-          if (!L.vazia()) por(L, '>= ' + (n - teto - c), 'domingo#' + a.idx);
-          // Piso: so quando o mes acaba dentro da escala (dezembro em
-          // 13/12-09/01), sem domingo de ferias no meio, e a pessoa pode
-          // folgar domingo. Janeiro pode deixar para a escala seguinte.
-          const acabaAqui = (ym + '-' + String(ultimoDia).padStart(2, '0')) <= ctx.fim;
-          if (acabaAqui && !fora && podeDom && teto === 1 && !L.vazia()) {
-            por(L, '<= ' + (n - 1 - c), 'domingo#' + a.idx);
+          if (folgaFixa > 1 || L.vazia()) continue;
+          // folgas na janela = folgaFixa + (nVar - trabalhados) <= 1
+          por(L, '>= ' + (nVar - (1 - folgaFixa)), 'domingo#' + a.idx);
+          // e >= 1 quando a janela tem os 4 domingos e nada de ferias no meio
+          if (W.length === 4 && !fora && podeDom) {
+            por(L, '<= ' + (nVar - (1 - folgaFixa)), 'domingo#' + a.idx);
           }
-        });
+        }
         return;
       }
       const L = Linha(); let c = 0;

@@ -705,7 +705,7 @@ function painelProblemas(d) {
   const TITULO = {
     0: 'Dias em branco', 2: 'Regra 2 - 5x2: 5 dias e 2 folgas por semana',
     3: 'Regra 3 - 4x3: 4 dias e 3 folgas (2 seguidas + 1 separada)',
-    4: 'Regra 4 - no maximo 6 dias seguidos', 5: 'Regra 5 - domingo de folga (exatamente 1 por mes fora do Salao)',
+    4: 'Regra 4 - no maximo 6 dias seguidos', 5: 'Regra 5 - domingo de folga (fora do Salao: trabalha 3, folga 1)',
     6: 'Regra 6 - 11h de descanso entre jornadas', 7: 'Regra 7 - 35h em volta de folga unica',
     9: 'Regra 9 - de ferias ou afastado nao entra', 10: 'Regra 10 - turno permitido para a pessoa',
   };

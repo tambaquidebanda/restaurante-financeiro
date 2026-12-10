@@ -778,45 +778,44 @@ const Regras = (function () {
       });
 
       // ---- regra 5: domingo de folga ----
-      // Fora do Salao (10/12/2026): EXATAMENTE 1 domingo de folga por mes
-      // civil. Mais de 1 e erro; nenhum e erro quando o mes acaba dentro
-      // da escala. Os domingos de antes da escala vem da escala anterior;
-      // sem nada gravado contam como trabalhados. O estoque (folga fixa
-      // em rodizio) fica de fora: com o rodizio dele um dos dois folga
-      // todo domingo.
+      // Fora do Salao (10/12/2026): ciclo de 3 domingos trabalhados e 1
+      // de folga. O estoque (folga fixa em rodizio) fica de fora: com o
+      // rodizio dele um dos dois folga todo domingo.
       const domExato = !reveza && !rodiziaTurnoDe(p) && folgaDoRodizio(p, ctx.inicio) === null;
       if (domExato) {
-        const porMes = {};
-        listaDeDatas(ctx.inicio, ctx.fim).forEach(iso => {
-          if (diaSemana(iso) === 0) (porMes[iso.slice(0, 7)] = porMes[iso.slice(0, 7)] || []).push(iso);
-        });
-        Object.keys(porMes).forEach(ym => {
-          const [aa, mm] = ym.split('-').map(Number);
-          const ultimo = new Date(Date.UTC(aa, mm, 0)).getUTCDate();
-          const todos = [];
-          for (let d = 1; d <= ultimo; d++) {
-            const iso = ym + '-' + String(d).padStart(2, '0');
-            if (diaSemana(iso) === 0) todos.push(iso);
+        // Ciclo de 3 domingos trabalhados e 1 de folga: em cada 4 domingos
+        // seguidos, exatamente 1 de folga. Conta ate 3 domingos para tras
+        // que estejam gravados (a semana importada de 06/12).
+        const doms = listaDeDatas(ctx.inicio, ctx.fim).filter(iso => diaSemana(iso) === 0);
+        const seq = [];
+        if (doms.length) {
+          for (let k = 3; k >= 1; k--) {
+            const iso = maisDias(doms[0], -7 * k);
+            if (codigoEm(p.id, iso)) seq.push(iso); else seq.length = 0;
           }
+        }
+        doms.forEach(iso => seq.push(iso));
+        let jaDisse = false;
+        for (let i = 0; i < seq.length && !jaDisse; i++) {
+          const W = seq.slice(i, i + 4);
+          if (!W.some(iso => iso >= ctx.inicio)) continue;
           let folgas = 0, fora = false, branco = false;
-          todos.forEach(iso => {
-            if (iso > ctx.fim) return;
+          W.forEach(iso => {
             const cod = codigoEm(p.id, iso);
-            if (!cod) { if (iso >= ctx.inicio) branco = true; return; }
+            if (!cod) { branco = true; return; }
             const t = turnoPor[cod];
             if (cod === 'F') folgas++;
             else if (t && !t.trabalha) fora = true;
           });
-          const rot = String(mm).padStart(2, '0') + '/' + aa;
+          const faixa = `domingos de ${dataBR(W[0]).slice(0, 5)} a ${dataBR(W[W.length - 1]).slice(0, 5)}`;
           if (folgas > 1) {
-            avisar(5, 'erro', p, porMes[ym][0],
-              `${folgas} domingos de folga em ${rot}. O combinado e exatamente 1 por mes.`);
-          } else if (!folgas && !fora && !branco && todos[todos.length - 1] <= ctx.fim
-                     && podeFolgarDomingo(p)) {
-            avisar(5, 'erro', p, porMes[ym][0],
-              `nenhum domingo de folga em ${rot}. O combinado e exatamente 1 por mes.`);
+            avisar(5, 'erro', p, W[0], `${faixa}: ${folgas} de folga. O combinado e trabalhar 3 e folgar 1.`);
+            jaDisse = true;
+          } else if (!folgas && W.length === 4 && !fora && !branco && podeFolgarDomingo(p)) {
+            avisar(5, 'erro', p, W[0], `${faixa}: nenhum de folga. O combinado e trabalhar 3 e folgar 1.`);
+            jaDisse = true;
           }
-        });
+        }
       }
       // (Salao: a regra antiga, pelo menos 1 em mes civil inteiro)
       if (!domExato && folgaDoRodizio(p, ctx.inicio) === null) mesesInteiros(ctx.inicio, ctx.fim).forEach(({ rotulo, domingos }) => {
