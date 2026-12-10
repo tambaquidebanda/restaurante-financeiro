@@ -1307,7 +1307,10 @@ function abrirGerador() {
         <div class="sub">Dia em que eu comeco a decidir. Tudo que estiver
           <strong>antes</strong> dessa data fica como esta, mesmo em <em>Refazer</em> -
           mas continua valendo para as regras (folga da semana, teto de domingo,
-          nao repetir o dia da folga).</div>
+          nao repetir o dia da folga). Unica excecao: quadradinho que contradiz
+          <strong>ferias ou afastamento</strong> do cadastro eu acerto em qualquer
+          data, porque ali nao estou decidindo nada - so gravando o que a tela ja
+          mostra.</div>
         <label class="check" style="margin-top:10px">
           <input type="checkbox" id="g-poupa" checked>
           <span>Nao mexer no que eu marquei <strong>a mao</strong>${
@@ -1482,7 +1485,7 @@ async function rodarGerador() {
 
   const ctx = contextoGerador(manuais, marcados, de, poupa);
   const setores = agruparSetores(setoresDaUnidade().filter(st => marcados.has(st.id)), ctx);
-  GERANDO = { setores: [], dias: {}, travadas: [], parando: false, ctx };
+  GERANDO = { setores: [], dias: {}, travadas: [], parando: false, ctx, marcados };
 
   const pintarAndamento = () => {
     if (!GERANDO || !alvo) return;
@@ -1842,8 +1845,49 @@ async function gravarGerado() {
     origem: 'gerador',
     atualizado_em: agora,
   }));
+
+  // Quadradinho que contradiz ferias ou afastamento tambem entra aqui.
+  // O gerador nunca o reescreve sozinho: dia de ferias chega decidido,
+  // nao vira variavel, entao nao sai na resposta dele. Resultado: a
+  // tela ja mostrava FE e travava a edicao, mas o banco continuava
+  // dizendo que a pessoa trabalha - e o aviso mandava gerar de novo,
+  // o que nao resolvia nunca.
+  //
+  // Vale no periodo inteiro, nao so a partir da data escolhida: aqui
+  // nao se decide nada, so se grava o que o cadastro ja diz e a tela
+  // ja mostra. E so nos setores marcados, para quem ficou de fora
+  // continuar intocado.
+  const corrigidos = [];
+  (function () {
+    const marcados = GERANDO.marcados;
+    const cargosU = cargosDaUnidade();
+    const setorDe = (p) => {
+      const c = cargosU.find(g => g.id === p.cargo_id);
+      return c ? c.setor_id : null;
+    };
+    const datas = Regras.listaDeDatas(inicioDaEscala(), ultimoDia());
+    (equipeDaUnidade() || []).forEach(p => {
+      if (marcados && !marcados.has(setorDe(p))) return;
+      datas.forEach(iso => {
+        const cod = Regras.afastadoEm(p, iso);
+        if (!cod) return;
+        const k = p.id + '|' + iso;
+        // so corrige quadradinho que EXISTE e diz outra coisa. Quem esta
+        // de ferias o periodo todo nunca teve linha nenhuma, e continua
+        // sem: a tela ja mostra FE por conta do cadastro.
+        if (GRADE[k] === undefined || GRADE[k] === cod) return;
+        if (GERANDO.dias[k] !== undefined) return;
+        linhas.push({
+          versao_id: gradeVersao.id, funcionario_id: p.id, data: iso,
+          codigo: cod, origem: 'gerador', atualizado_em: agora,
+        });
+        corrigidos.push(k);
+      });
+    });
+  })();
   // o que o gerador reescreveu deixa de ser marcacao do usuario
   Object.keys(GERANDO.dias).forEach(k => MANUAIS.delete(k));
+  corrigidos.forEach(k => MANUAIS.delete(k));
 
   // em lotes, para nao estourar o limite da requisicao
   for (let i = 0; i < linhas.length; i += 400) {
