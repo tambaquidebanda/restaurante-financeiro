@@ -964,6 +964,8 @@ function abrirAprovados() {
     if (!n) return '';
     const ap = aprovacaoDe(st.id);
     return `<tr>
+      <td>${ap ? '' : `<input type="checkbox" class="ap-marca" value="${esc(st.id)}"
+            onchange="contarAprovarMarcados()">`}</td>
       <td><strong>${esc(st.nome)}</strong><br><span class="sub">${n} pessoa${n === 1 ? '' : 's'}</span></td>
       <td>${ap
         ? `<span class="selo-ok">aprovado</span><br><span class="sub">${esc(quandoCopia(ap.aprovado_em))}${
@@ -973,6 +975,12 @@ function abrirAprovados() {
             >${ap ? 'liberar' : 'aprovar'}</button></td>
     </tr>`;
   }).join('');
+  // so conta quem aparece na tabela: setor sem gente nao vira linha
+  const emAberto = setoresDaUnidade().filter(st => {
+    if (aprovacaoDe(st.id)) return false;
+    const ids = cargosU.filter(c => c.setor_id === st.id).map(c => c.id);
+    return equipe.some(p => ids.includes(p.cargo_id));
+  }).length;
 
   modal('Setores aprovados', `
     <p class="sub" style="line-height:1.6">Aprovar um setor <strong>nao tranca a grade</strong>:
@@ -980,9 +988,71 @@ function abrirAprovados() {
     <strong>desmarcado</strong> na tela de gerar, com pergunta antes de refazer, e fica
     guardada uma copia daquele momento que as proximas geracoes nao apagam.</p>
     <div class="tbox"><table><thead><tr>
-      <th>Setor</th><th>Como esta</th><th></th>
-    </tr></thead><tbody>${linhas || '<tr><td colspan="3" class="vazio">Nenhum setor com gente cadastrada.</td></tr>'}</tbody></table></div>
-  `, '<button class="btn-sec" onclick="fecharModal()">Fechar</button>');
+      <th></th><th>Setor</th><th>Como esta</th><th></th>
+    </tr></thead><tbody>${linhas || '<tr><td colspan="4" class="vazio">Nenhum setor com gente cadastrada.</td></tr>'}</tbody></table></div>
+    ${emAberto > 1 ? `
+      <div class="campos" style="margin-top:12px">
+        <div class="campo largo"><label>Para aprovar varios de uma vez</label>
+          <div class="sub" style="line-height:1.6">Marque na primeira coluna e clique em
+          <strong>Aprovar os marcados</strong>. Guardo <strong>uma copia so</strong>, deste
+          momento, que serve para todos eles.</div></div>
+        <div class="campo largo"><label>Quer anotar alguma coisa? (opcional)</label>
+          <input id="ap-obs-v" maxlength="120" placeholder="ex.: conferido com o encarregado"></div>
+        <div class="campo largo" id="ap-and-v"></div>
+      </div>` : ''}
+  `, `<button class="btn-sec" onclick="fecharModal()">Fechar</button>${
+      emAberto > 1 ? `<button class="btn-pri" id="ap-ok-v" disabled
+        onclick="aprovarMarcados()">Aprovar os marcados</button>` : ''}`);
+  contarAprovarMarcados();
+}
+
+// liga/desliga o botao de aprovar varios e mostra quantos estao marcados
+function contarAprovarMarcados() {
+  const b = document.getElementById('ap-ok-v');
+  if (!b) return;
+  const n = [...document.querySelectorAll('.ap-marca')].filter(x => x.checked).length;
+  b.disabled = !n;
+  b.textContent = n ? `Aprovar os ${n} marcados` : 'Aprovar os marcados';
+}
+
+// Aprova varios setores de uma vez. Uma copia protegida so, deste momento,
+// e todas as aprovacoes apontam para ela: sao a mesma foto da grade.
+async function aprovarMarcados() {
+  if (!ehAdmin || !gradeVersao) return;
+  if (!(await garantirSessao())) return;
+  const ids = [...document.querySelectorAll('.ap-marca')]
+    .filter(x => x.checked).map(x => x.value);
+  if (!ids.length) return;
+  const nomes = ids.map(id => ((SETORES || []).find(x => x.id === id) || {}).nome || 'setor');
+  const obs = (document.getElementById('ap-obs-v') || {}).value || null;
+  const b = document.getElementById('ap-ok-v');
+  const and = document.getElementById('ap-and-v');
+  if (b) { b.disabled = true; b.textContent = 'guardando...'; }
+  if (and) and.innerHTML = '<div class="sub">Guardando a copia...</div>';
+
+  const copia = await guardarCopia('aprovado: ' + nomes.join(', '), true);
+  if (!copia) { contarAprovarMarcados(); return; }
+
+  const agora = new Date().toISOString();
+  const { error } = await sb.from('escala_setores_aprovados').upsert(
+    ids.map(id => ({
+      versao_id: gradeVersao.id, setor_id: id,
+      aprovado_em: agora,
+      aprovado_por: (typeof user !== 'undefined' && user && user.email) || null,
+      copia_id: (typeof copia === 'string') ? copia : null,
+      observacao: obs && obs.trim() ? obs.trim() : null,
+    })), { onConflict: 'versao_id,setor_id' });
+
+  if (error) {
+    if (and) and.innerHTML = `<div class="vazio aviso"><strong>Nao consegui aprovar:</strong>
+      ${esc(error.message)}<br><br>Se a mensagem fala de tabela que nao existe, falta rodar o
+      <strong>SQL_ESCALA_APROVAR_SETOR.sql</strong> no Supabase.</div>`;
+    contarAprovarMarcados();
+    return;
+  }
+  fecharModal();
+  toast(`${ids.length} setores aprovados: ${nomes.join(', ')}. A copia de hoje fica guardada.`, 'ok');
+  carregarGrade();
 }
 
 function abrirAprovarSetor(setorId) {
