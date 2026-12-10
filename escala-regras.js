@@ -1180,11 +1180,12 @@ const Regras = (function () {
     // =============================================================
     // regra 16: carga pesada - quem carrega mesa no turno
     // -------------------------------------------------------------
-    // A conta e do SETOR, somando os cargos: a Turma A do Salao precisa
-    // de 3 pessoas marcadas como "pode carregar mesa", venham elas dos
-    // garcons ou dos cumins. Nao vira diaria - diarista nao resolve
-    // carga pesada - entao e erro na tela para quem monta decidir.
-    // Em dia de horario especial vale no turno do dia.
+    // A conta e do SETOR, somando os cargos: cada turma do Salao precisa
+    // de 2 pessoas marcadas como "pode carregar mesa", venham elas dos
+    // garcons ou dos cumins - 2 na abertura e 2 no fechamento, nao 4 em
+    // uma turma so. Nao vira diaria: diarista nao resolve carga pesada,
+    // entao e aviso na tela, dizendo o dia e a turma, para quem monta
+    // decidir. Em dia de turno unico as duas exigencias somam.
     // =============================================================
     (ctx.setores || []).forEach(sx => {
       const mn = Number(sx.carrega_minimo || 0) || 0;
@@ -1195,15 +1196,24 @@ const Regras = (function () {
         const cg = cargoPor[p.cargo_id];
         return !!(cg && cg.setor_id === sx.id);
       });
+      const rodizia = !!sx.rodizio_turno;
       datas.forEach(iso => {
+        // setor que rodizia a hora de entrada mantem as duas turmas no
+        // dia que fecha cedo: todo mundo sai as 17:24, mas a turma da
+        // manha ainda abre e a da noite ainda fecha
         const umSo = especialDe[iso] !== undefined ? especialDe[iso]
-          : (baseFechaCedo[iso] !== undefined ? baseFechaCedo[iso] : undefined);
-        const cods = (umSo !== undefined) ? [umSo] : codsBase;
-        const tem = gente.filter(p => cods.indexOf(codigoEm(p.id, iso)) >= 0).length;
-        if (tem >= mn) return;
-        const quais = cods.map(c => (turnoPor[c] || {}).nome || c).join(' / ');
-        avisar(16, 'erro', null, iso,
-          `${dataBR(iso)}: ${sx.nome} / ${quais}: ${tem} de ${mn} que carregam mesa.`);
+          : (baseFechaCedo[iso] !== undefined && !rodizia
+              ? baseFechaCedo[iso] : undefined);
+        const exige = (umSo !== undefined)
+          ? [{ cods: [umSo], mn: mn * codsBase.length }]
+          : codsBase.map(cod => ({ cods: [cod], mn: mn }));
+        exige.forEach(ex => {
+          const tem = gente.filter(p => ex.cods.indexOf(codigoEm(p.id, iso)) >= 0).length;
+          if (tem >= ex.mn) return;
+          const quais = ex.cods.map(c => (turnoPor[c] || {}).nome || c).join(' / ');
+          avisar(16, 'aviso', null, iso,
+            `${dataBR(iso)}: ${sx.nome} / ${quais}: ${tem} de ${ex.mn} que carregam mesa.`);
+        });
       });
     });
 

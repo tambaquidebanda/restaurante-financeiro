@@ -1047,7 +1047,8 @@ function abrirSetor(id) {
       </div>
 
       <div class="campo largo" style="border-top:1px solid var(--bd);padding-top:12px;margin-top:4px">
-        <label>Carga pesada: quantos que carregam mesa cada turno precisa ter</label>
+        <label>Carga pesada: quantos que carregam mesa cada horario de entrada
+          precisa ter</label>
         <div style="display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap">
           <div style="max-width:110px">
             <input type="number" min="0" id="st-carrega-min"
@@ -1066,12 +1067,18 @@ function abrirSetor(id) {
           </div>
         </div>
         <small class="dica">Em branco, nao se cobra. Com numero, e quantas pessoas
-          <strong>marcadas na ficha como "pode carregar mesa"</strong> os horarios
-          escolhidos precisam ter, <strong>somando todos os cargos do setor</strong>.
-          No Salao: 3 na Turma A, contando garcons e cumins juntos &mdash; por cargo nao
-          caberia, porque de segunda a quinta sao 4 garcons com 2 na Turma B.
-          Nao vira diaria, porque diarista nao resolve carga pesada: o sistema avisa em
-          vermelho e voce decide. Em dia de horario especial vale no turno do dia.</small>
+          <strong>marcadas na ficha como "pode carregar mesa"</strong>
+          <strong>cada um</strong> dos horarios escolhidos precisa ter, todo dia,
+          <strong>somando todos os cargos do setor</strong>.
+          No Salao: 2 na Turma A <strong>e</strong> 2 na Turma B, contando garcons e
+          cumins juntos &mdash; as mesas sao levantadas na abertura e arrumadas no
+          fechamento, entao nao serve ter os quatro em uma turma so. E minimo: pode
+          ter mais. Por cargo nao caberia, porque de segunda a quinta sao 4 garcons
+          com 2 na Turma B.
+          Nao vira diaria, porque diarista nao resolve carga pesada: o sistema avisa
+          o dia e a turma e voce decide. Em dia de turno unico as duas exigencias
+          somam (2 + 2 = 4 no turno). No dia que fecha cedo, setor que rodizia a hora
+          de entrada continua com as duas turmas.</small>
       </div>
 
       <div class="campo largo" style="border-top:1px solid var(--bd);padding-top:12px;margin-top:4px">

@@ -644,15 +644,18 @@ const Gerador = (function () {
     // =============================================================
     // CARGA PESADA - quantos que carregam mesa cada turno precisa ter
     // -------------------------------------------------------------
-    // A Turma A do Salao levanta e arruma as mesas e precisa de 3
-    // pessoas que peguem peso. A conta e do SETOR, nao do cargo:
-    // somam-se garcons e cumins. Por cargo nao cabia - de segunda a
-    // quinta sao 4 garcons com 2 na Turma B, entao exigir 3 na Turma A
-    // deixaria a B com 1 e a escala nao fecharia.
+    // No Salao as mesas sao levantadas na abertura e arrumadas no
+    // fechamento, entao CADA turma precisa do seu minimo - 2 na A e 2
+    // na B, nao 4 em qualquer uma. `carrega_minimo` e o minimo de UMA
+    // turma e `carrega_turnos` diz quais turmas contam.
+    //
+    // A conta e do SETOR, nao do cargo: somam-se garcons e cumins. Por
+    // cargo nao cabia - de segunda a quinta sao 4 garcons com 2 na
+    // Turma B, entao exigir 3 na Turma A deixaria a B com 1.
     //
     // Nao e restricao dura: custa `cargaPesada` e cede, porque emendar
-    // 10h de descanso para arrumar quem levanta a mesa e pior. Em dia
-    // de horario especial vale no turno do dia.
+    // 10h de descanso para arrumar quem levanta a mesa e pior. E nao
+    // abre diaria - o aviso da regra 16 e o que aparece.
     // =============================================================
     (ctx.setores || []).forEach(sx => {
       const mn = Number(sx.carrega_minimo || 0) || 0;
@@ -671,26 +674,32 @@ const Gerador = (function () {
         return !!(cg && cg.setor_id === sx.id);
       });
 
-      datas.forEach((iso, d) => {
-        // dia de turno unico, ou dia que poe todo mundo num turno so:
-        // a exigencia vale no turno do dia
+      // uma exigencia POR TURMA: precisa de quem carregue na abertura e
+      // tambem no fechamento. Em dia de turno unico as duas somam, porque
+      // a turma da manha e a da noite cabem no mesmo turno.
+      const exigeDoDia = (iso) => {
         const umSo = (especialDe[iso] !== undefined) ? especialDe[iso]
           : (baseFechaCedo[iso] !== undefined && !setorRodizio[sx.id]
               ? baseFechaCedo[iso] : undefined);
-        const cods = (umSo !== undefined) ? [umSo] : codsBaseC;
+        if (umSo === undefined) return codsBaseC.map(cod => ({ cods: [cod], mn: mn }));
+        return [{ cods: [umSo], mn: mn * codsBaseC.length }];
+      };
 
-        const L = Linha(); let c = 0;
-        minhas.forEach(a => {
-          cods.forEach(cod => { c += poe(L, 1, trabT(a, d, cod)); });
+      datas.forEach((iso, d) => {
+        exigeDoDia(iso).forEach((ex, j) => {
+          const L = Linha(); let c = 0;
+          minhas.forEach(a => {
+            ex.cods.forEach(cod => { c += poe(L, 1, trabT(a, d, cod)); });
+          });
+          fixasDoSetor.forEach(p => {
+            if (ex.cods.indexOf(fixo(p.id, iso)) >= 0) c += 1;
+          });
+          if (L.vazia()) return;                     // nada a decidir hoje
+          const g = `cm_${sx.id.slice(0, 8)}_${d}_${j}`;
+          ger.add(g); obj.add(PESO.cargaPesada, g);
+          L.add(1, g);
+          por(L, '>= ' + (ex.mn - c), 'carrega-mesa');
         });
-        fixasDoSetor.forEach(p => {
-          if (cods.indexOf(fixo(p.id, iso)) >= 0) c += 1;
-        });
-        if (L.vazia()) return;                       // nada a decidir hoje
-        const g = `cm_${sx.id.slice(0, 8)}_${d}`;
-        ger.add(g); obj.add(PESO.cargaPesada, g);
-        L.add(1, g);
-        por(L, '>= ' + (mn - c), 'carrega-mesa');
       });
     });
 
