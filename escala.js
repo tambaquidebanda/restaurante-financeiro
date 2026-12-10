@@ -210,7 +210,10 @@ async function carregar() {
     selU.value = unidadeAtual;
 
     pintarAbas();
-    pintar();
+    // abrirAba, e nao pintar: se a tela guardada for a Grade, ela precisa
+    // buscar a escala no banco antes de desenhar. Com pintar() direto ela
+    // desenhava a janela padrao vazia ("Nao existe escala...").
+    abrirAba();
   } catch (e) {
     corpo.innerHTML = `<div class="vazio">Nao consegui carregar: ${esc(e.message)}</div>`;
   }
