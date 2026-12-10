@@ -1243,7 +1243,9 @@ function telaCargos() {
         <span class="sub">${g.cargos.reduce((a, c) => a + (c.pessoas_previstas || 0), 0)} pessoas previstas</span>
       </div>
       <div class="tbox">
-        <table>
+        <table class="t-fixa">
+          <colgroup><col><col style="width:130px"><col style="width:110px">
+            <col style="width:130px"><col style="width:110px"><col style="width:48px"></colgroup>
           <thead><tr>
             <th>Cargo</th><th>Escala</th><th class="num">Previsto</th>
             <th class="num">Contratado</th><th class="num">Em diaria</th><th></th>
@@ -1565,7 +1567,9 @@ function telaCobertura() {
       </div>
       ${rotulos.length ? `
       <div class="tbox">
-        <table>
+        <table class="t-fixa">
+          <colgroup><col style="width:24%"><col>${
+            DIAS.map(() => '<col style="width:82px">').join('')}<col style="width:96px"></colgroup>
           <thead><tr><th>Exigencia</th><th>Turnos que contam</th>${DIAS.map(d => `<th class="num">${d}</th>`).join('')}<th></th></tr></thead>
           <tbody>
             ${rotulos.map(rot => {

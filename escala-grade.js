@@ -469,22 +469,28 @@ function telaGrade() {
   const cabecalho = `
     <div class="linha-tit">
       <h2 class="disp">Escala de ${rotuloPeriodo()}</h2>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <button class="btn-mini" onclick="irPeriodo(-1)">&lsaquo; anterior</button>
-        <button class="btn-mini" onclick="irPeriodo(1)">proxima &rsaquo;</button>
+      <div class="barra-grade">
+        <button class="btn-mini seta" onclick="irPeriodo(-1)"
+          title="Periodo anterior" aria-label="Periodo anterior">&lsaquo;</button>
+        <button class="btn-mini seta" onclick="irPeriodo(1)"
+          title="Proximo periodo" aria-label="Proximo periodo">&rsaquo;</button>
         <span class="chaveiro vistas">
           <button class="${vistaGrade === 'semana' ? 'on' : ''}" onclick="trocarVista('semana')">Semana</button>
           <button class="${vistaGrade === 'nomes' ? 'on' : ''}" onclick="trocarVista('nomes')">Quem trabalha</button>
           <button class="${vistaGrade === 'grade' ? 'on' : ''}" onclick="trocarVista('grade')">Cobertura</button>
         </span>
-        ${ehAdmin && gradeVersao ? '<button class="btn-mini" onclick="abrirEditarVersao()">periodo</button>' : ''}
-        ${ehAdmin && gradeVersao ? '<button class="btn-mini" onclick="abrirCopias()">copias</button>' : ''}
+        ${ehAdmin && gradeVersao ? `<button class="btn-mini" onclick="abrirEditarVersao()"
+            title="Mudar as datas desta escala">Periodo</button>` : ''}
+        ${ehAdmin && gradeVersao ? `<button class="btn-mini" onclick="abrirCopias()"
+            title="Copias de seguranca da grade">Copias</button>` : ''}
         ${ehAdmin && gradeVersao ? `<button class="btn-mini" onclick="abrirAprovados()"
             title="Dar um setor por fechado, para a proxima geracao nao refazer ele"
-            >setores aprovados${(APROVADOS || []).length
+            >Aprovados${(APROVADOS || []).length
               ? ` (${APROVADOS.length})` : ''}</button>` : ''}
-        ${gradeVersao ? '<button class="btn-sec" onclick="abrirMural()">Imprimir / mural</button>' : ''}
-        ${ehAdmin && gradeVersao ? '<button class="btn-sec" onclick="abrirImportar()">Importar semana anterior</button>' : ''}
+        ${gradeVersao ? `<button class="btn-sec" onclick="abrirMural()"
+            title="Imprimir ou pendurar no mural">Mural</button>` : ''}
+        ${ehAdmin && gradeVersao ? `<button class="btn-sec" onclick="abrirImportar()"
+            title="Trazer a semana anterior para dentro desta escala">Importar semana</button>` : ''}
         ${ehAdmin && gradeVersao ? '<button class="btn-pri" onclick="abrirGerador()">Gerar escala</button>' : ''}
       </div>
     </div>`;
@@ -507,9 +513,19 @@ function telaGrade() {
   if (!pessoas.length) return cabecalho + '<div class="vazio">Nenhuma pessoa nesta unidade.</div>';
 
   const d = gradeDiag || { porPessoa: {}, porDia: {}, erros: [], avisos: [], diarias: [], feriados: {} };
-  // em branco conta so a janela que esta sendo montada, nao o mes civil
-  const aPreencher = datas.filter(iso => !ehFixo(iso)).length;
-  const emBranco = Math.max(0, pessoas.length * aPreencher - Object.keys(GRADE).length);
+  // Em branco conta so a janela que esta sendo montada, nao o mes civil.
+  // Dia de ferias ou afastamento nao conta como buraco: a grade ja mostra
+  // FE pelo cadastro e o quadradinho nem se edita - sem isso o placar
+  // acusava dezenas de "dias em branco" que ninguem tem o que preencher.
+  const aPreencher = datas.filter(iso => !ehFixo(iso));
+  let emBranco = 0;
+  pessoas.forEach(p => {
+    aPreencher.forEach(iso => {
+      if (Regras.afastadoEm(p, iso)) return;              // ja mostra FE
+      if (GRADE[p.id + '|' + iso] === undefined) emBranco++;
+    });
+  });
+  const preenchidos = pessoas.length * aPreencher.length - emBranco;
   const feriado = (iso) => d.feriados[iso];
 
   // ---- cabecalho dos dias ----
@@ -616,7 +632,7 @@ function telaGrade() {
       <div class="bloco ${d.erros.length ? 'alerta' : ''}"><div class="n">${d.erros.length}</div><div class="r">problemas</div></div>
       <div class="bloco"><div class="n">${d.avisos.length}</div><div class="r">avisos</div></div>
       <div class="bloco ${d.diarias.length ? 'alerta' : ''}"><div class="n">${d.diarias.reduce((a, x) => a + x.faltam, 0)}</div><div class="r">diarias no periodo</div></div>
-      <div class="bloco"><div class="n">${Object.keys(GRADE).length}</div><div class="r">dias preenchidos</div></div>
+      <div class="bloco"><div class="n">${preenchidos}</div><div class="r">dias preenchidos</div></div>
       <div class="bloco ${emBranco ? 'alerta' : ''}"><div class="n">${emBranco}</div><div class="r">dias em branco</div></div>
     </div>
 
