@@ -44,6 +44,10 @@ const Gerador = (function () {
     junto: 25,        // destoou do dia de folga do seu grupo
     troca: 4,         // trabalhou fora do turno de costume
     domingo: 2,       // teto de domingos trabalhados (reparte entre todos)
+    sabado: 20,       // folga no sabado fora do Salao: so quando precisa.
+                      // Acima de folga separada (12): melhor separar as
+                      // folgas no meio da semana do que folgar sabado.
+                      // Abaixo do grupo (25).
     repeteFolga: 6,   // caiu no mesmo dia de folga que na semana passada.
                       // Menor que folga separada (12) e que o grupo (25):
                       // so desempata, nao vira o jogo.
@@ -218,6 +222,13 @@ const Gerador = (function () {
     const setorRodizio = {};
     (ctx.setores || []).forEach(s => { if (s.rodizio_turno) setorRodizio[s.id] = true; });
     const temRodizio = Object.keys(setorRodizio).length > 0;
+    // Folgas emendadas, da ficha: 'obrigatorio' (as duas folgas da
+    // semana sempre juntas), 'preferencia' (o normal: juntas se der) ou
+    // 'indiferente' (separar nao custa nada).
+    const folgaEmendadaDe = (p) => (p && p.folga_emendada) || 'preferencia';
+    // Tem folga fixa em rodizio (o estoque)? Entao a semana ja esta decidida.
+    const temRodizioFixo = (p) => R.folgaDoRodizio(p, ctx.inicio) !== null;
+
     function rodiziaTurnoDe(p) {
       if (!temRodizio || !p) return false;
       const c = cargoPor[p.cargo_id];
@@ -349,6 +360,9 @@ const Gerador = (function () {
       // trabalha nos dias de festa, nao quem trabalha na vida.
       const aqui = origemDoDia[iso];
       if (!aqui) return false;
+      // grupo de fim de ano escolhido na ficha vence o turno
+      const g = R.grupoFestaEm(p, iso);
+      if (g !== null) return !g;
       const meu = p && p.turno_padrao;
       if (!meu || !origemListada.has(meu)) return false;   // livre
       return !aqui.has(meu);
@@ -365,6 +379,7 @@ const Gerador = (function () {
       const st = setorDaPessoa(p);
       const abre = abreNoDiaSetor[iso];
       if (abre && st && abre.has(st)) return true;
+      if (R.grupoFestaEm(p, iso) === true) return true;
       const meu = p.turno_padrao;
       return !!meu && origemListada.has(meu);
     }
@@ -750,6 +765,7 @@ const Gerador = (function () {
       // a 12x36 nao fecha semana num numero fixo de dias (da 4 numa
       // semana e 3 na outra) e nunca tem folga colada
       if (revDe(a.p)) return;
+      if (temRodizioFixo(a.p)) return;     // o rodizio fixo ja decide a semana
       const escala = R.tipoEscalaDe(a.p, cargoPor[a.p.cargo_id]);
       const ritmo = R.ritmoDe(escala);
       const trabAlvo = ritmo.trabalho, folgas = ritmo.folgas;
@@ -788,8 +804,14 @@ const Gerador = (function () {
           return foraPelaOrigem(a.p, iso);
         }).length;
 
-        const paradas = ausFixas + foraFesta;
-        const alvo = Math.max(0, trabAlvo - fg - paradas);
+        // Ferias e atestado tiram dias da semana. Dia de festa que nao e
+        // dela, nao: ele CONTA COMO FOLGA (decisao de 10/12/2026). Quem
+        // folga 24 e 25/12 ja tem as duas folgas da semana e trabalha os
+        // outros 5 dias. Antes a semana com festa so tinha teto, e o
+        // gerador chegou a dar 0 dias ao Ronei e 2 ao Jonnatan.
+        const paradas = ausFixas;
+        const alvo = Math.max(0, Math.min(trabAlvo - fg - paradas,
+          dias.length - fg - paradas - foraFesta));
 
         const L = Linha(); let c = 0;
         dias.forEach(d => { c += poe(L, 1, trab(a, d)); });
@@ -807,7 +829,7 @@ const Gerador = (function () {
           // alguns, entao trabalha a mesma fatia. Quem volta com 3 dias
           // livres numa escala de 4 por semana faz no maximo 2
           // (3 x 4 / 7 = 1,7, arredondado para cima).
-          const livres = Math.max(0, dias.length - paradas - fg);
+          const livres = Math.max(0, dias.length - paradas - fg - foraFesta);
           const teto = Math.min(trabAlvo, Math.ceil(livres * trabAlvo / 7));
           por(L, '<= ' + (teto - c), 'semana-parcial#' + a.idx);
           return;
@@ -848,7 +870,8 @@ const Gerador = (function () {
         // dela nao tem "duas folgas coladas": os proprios dias parados
         // ja aparecem colados, e na 4x3 o "exatamente um par" viraria
         // contradicao. O validador tambem nao cobra a semana nesse caso.
-        if (paradas) return;
+        if (paradas || foraFesta) return;
+        if (folgaEmendadaDe(a.p) === 'indiferente') return;
         const pares = [];
         for (let j = 0; j < 6; j++) {
           const t1 = trab(a, dias[j]), t2 = trab(a, dias[j + 1]);
@@ -876,10 +899,39 @@ const Gerador = (function () {
         // trabalha, entao continua valendo como preferencia; se nao
         // der, paga a penalidade e segue. Era regra na 4x3 e travava
         // escala que fechava bem de outro jeito.
+        // Folgas emendadas "obrigatorio" na ficha: nao tem como pagar
+        // para separar (o Francisco).
+        if (folgaEmendadaDe(a.p) === 'obrigatorio') {
+          por(Lp, '>= 1', 'folga-emendada#' + a.idx);
+          return;
+        }
         const nome = `sp${a.idx}_${k}`;
         bin.add(nome); obj.add(PESO.separada, nome);
         Lp.add(1, nome);
         por(Lp, '>= 1', 'folga-colada');
+      });
+    });
+
+    // =============================================================
+    // folgas fixas em rodizio (o estoque)
+    // -------------------------------------------------------------
+    // No dia de folga do rodizio, folga; nos outros, trabalha. Duas
+    // excecoes, combinadas em 10/12/2026: no dia em que o setor abre por
+    // festa (24 e 31/12) a folga do rodizio cai e ele trabalha; no dia em
+    // que o setor fecha (25/12 e 01/01) ele folga. Quem folgaria qua+sab
+    // fica com 4 dias nessas semanas - o supervisor ajusta a mao.
+    // =============================================================
+    ativos.forEach(a => {
+      if (!temRodizioFixo(a.p)) return;
+      const st = setorDaPessoa(a.p);
+      datas.forEach((iso, d) => {
+        if (fixo(a.p.id, iso)) return;
+        if (foraPelaOrigem(a.p, iso)) return;        // setor fechado: ja e folga
+        const L = Linha(); const c = poe(L, 1, trab(a, d));
+        if (L.vazia()) return;
+        const abreFesta = !!(abreNoDiaSetor[iso] && st && abreNoDiaSetor[iso].has(st));
+        const folga = R.folgaDoRodizio(a.p, iso) && !abreFesta;
+        por(L, '= ' + ((folga ? 0 : 1) - c), 'rodizio#' + a.idx);
       });
     });
 
@@ -952,8 +1004,63 @@ const Gerador = (function () {
       && R.mesesInteiros(ctx.inicio, ctx.fim).length > 0;
     if (domingos.length) { ger.add('mdom'); obj.add(PESO.domingo, 'mdom'); }
 
+    // Fora do Salao (decisao de 10/12/2026): EXATAMENTE 1 domingo de
+    // folga por mes civil, por pessoa - supervisao e estoque tambem.
+    // Ninguem fica com 2 domingos enquanto outro fica com 1. O Salao
+    // (rodizio de horario e 12x36) segue a regra antiga: pelo menos 1.
+    const domExato = (p) => !revDe(p) && !rodiziaTurnoDe(p);
+    const porMesDom = {};
+    domingos.forEach(iso => { (porMesDom[iso.slice(0, 7)] = porMesDom[iso.slice(0, 7)] || []).push(iso); });
+
     ativos.forEach(a => {
       if (!domingos.length) return;
+      // O estoque tem folga fixa em rodizio, e com 4 dias de folga
+      // permitidos para os dois, um deles folga TODO domingo: 1 por mes
+      // nao cabe na aritmetica. Fica de fora.
+      if (temRodizioFixo(a.p)) return;
+      if (domExato(a.p)) {
+        const podeDom = typeof R.podeFolgarDomingo === 'function'
+          ? R.podeFolgarDomingo(a.p) : true;
+        Object.keys(porMesDom).forEach(ym => {
+          const doms = porMesDom[ym];
+          // Domingo com ferias, atestado ou afastamento nao e folga nem
+          // trabalho: o mes nao pode cobrar o minimo.
+          let fora = 0, jaFolgou = 0;
+          // domingos do mes que ja passaram (antes da escala): olha o
+          // que veio da escala anterior. Sem nada gravado, conta como
+          // trabalhado.
+          const [aa, mm] = ym.split('-').map(Number);
+          const ultimoDia = new Date(Date.UTC(aa, mm, 0)).getUTCDate();
+          for (let dd = 1; dd <= ultimoDia; dd++) {
+            const iso = ym + '-' + String(dd).padStart(2, '0');
+            if (R.diaSemana(iso) !== 0 || iso >= ctx.inicio) continue;
+            const cod = fixo(a.p.id, iso);
+            if (cod === 'F') jaFolgou++;
+          }
+          const L = Linha(); let c = 0, n = 0;
+          doms.forEach(iso => {
+            const cod = fixo(a.p.id, iso);
+            const t = cod ? turnoPor[cod] : null;
+            if (cod && cod !== 'F' && t && !t.trabalha) { fora++; return; }
+            if (!cod && foraPelaOrigem(a.p, iso)) { fora++; return; }
+            c += poe(L, 1, trab(a, diaIdx[iso])); n++;
+          });
+          if (!n) return;
+          // folgas no mes = n - (trabalhados). Teto: 1 no mes todo.
+          const teto = 1 - jaFolgou;
+          if (teto < 0) return;
+          // trabalhados >= n - teto
+          if (!L.vazia()) por(L, '>= ' + (n - teto - c), 'domingo#' + a.idx);
+          // Piso: so quando o mes acaba dentro da escala (dezembro em
+          // 13/12-09/01), sem domingo de ferias no meio, e a pessoa pode
+          // folgar domingo. Janeiro pode deixar para a escala seguinte.
+          const acabaAqui = (ym + '-' + String(ultimoDia).padStart(2, '0')) <= ctx.fim;
+          if (acabaAqui && !fora && podeDom && teto === 1 && !L.vazia()) {
+            por(L, '<= ' + (n - 1 - c), 'domingo#' + a.idx);
+          }
+        });
+        return;
+      }
       const L = Linha(); let c = 0;
       domingos.forEach(iso => { c += poe(L, 1, trab(a, diaIdx[iso])); });
       if (L.vazia()) return;
@@ -966,6 +1073,36 @@ const Gerador = (function () {
       domingos.forEach(iso => { cj += poe(Lj, 1, trab(a, diaIdx[iso])); });
       Lj.add(-1, 'mdom');
       por(Lj, '<= ' + (-cj), 'domingo-justo');
+    });
+
+    // =============================================================
+    // Folga de segunda a sexta (10/12/2026)
+    // -------------------------------------------------------------
+    // A equipe e a minima: folga no sabado vira diaria no fim de
+    // semana. O sabado continua permitido quando nao ha outro jeito de
+    // fechar as 2 folgas - so custa um pouco. O domingo ja esta preso
+    // na regra acima (1 por mes). Supervisao e estoque folgam em
+    // qualquer dia; o Salao tem as regras dele.
+    // =============================================================
+    const folgaQualquerDia = (p) => {
+      const c = cargoPor[p.cargo_id];
+      const sx = c && (ctx.setores || []).find(x => x.id === c.setor_id);
+      const nome = String((sx && sx.nome) || '').normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      return /^supervis|^estoque/.test(nome);
+    };
+    ativos.forEach(a => {
+      if (!domExato(a.p) || temRodizioFixo(a.p) || folgaQualquerDia(a.p)) return;
+      datas.forEach((iso, d) => {
+        if (R.diaSemana(iso) !== 6) return;
+        if (fixo(a.p.id, iso) || foraPelaOrigem(a.p, iso)) return;
+        const t = trab(a, d);
+        if (t.tipo !== 'var') return;
+        const sb = `sb_${a.idx}_${d}`;
+        bin.add(sb); obj.add(PESO.sabado, sb);
+        const L = Linha(); L.add(1, sb); L.add(1, t.nome);
+        por(L, '>= 1', 'sabado');
+      });
     });
 
     // =============================================================
@@ -1700,6 +1837,9 @@ const Gerador = (function () {
       datas.forEach((iso, d) => {
         if (R.diaSemana(iso) !== c.dia_semana) return;
         if (!exigeNoDia(ci, iso)) return;
+        // "Vale ate": depois da data o substituto deixa de cobrir (a
+        // Andreia sai da Supervisao em 08/01, quando o Victor volta)
+        if (c.extra_ate && iso > c.extra_ate) return;
         const cods = codsEm(iso);
         const nomeadosHoje = cods.filter(cod => (turnoPor[cod] || {}).especial);
         const codsSub = nomeadosHoje.length ? nomeadosHoje
@@ -2160,6 +2300,12 @@ onmessage = function (ev) {
     // escala, nao preferencia. Cede so se nao existir escala nenhuma
     // com ela em pe - e ai a tela diz quem ficou de fora.
     'convocada': 50000,
+    // folga fixa em rodizio (estoque), 1 domingo de folga por mes e
+    // folgas emendadas "obrigatorio" da ficha: ordens de quem monta a
+    // escala. So cedem se nao houver escala nenhuma com elas em pe.
+    'rodizio': 40000,
+    'domingo': 30000,
+    'folga-emendada': 15000,
   };
 
   // `tirar(r, i)` opcional: linhas a jogar fora de vez. Serve para a
@@ -2246,7 +2392,8 @@ onmessage = function (ev) {
   const ORDEM = ['cobertura-nomeada', 'convocada', 'teto', 'feriado-par', '12x36', 'turma-fechada',
                  'carrega-mesa', 'semana', 'folga-colada', 'folga-permitida', 'domingo-justo',
                  'cobertura-manual', 'z-so-na-folga', 'turno-fixo',
-                 'seguidos', 'par', 'piso-semana', 'semana-parcial'];
+                 'seguidos', 'par', 'piso-semana', 'semana-parcial',
+                 'rodizio', 'domingo', 'folga-emendada'];
 
   // Devolve { familia, idx[] } ou null se nem tirando uma familia inteira fecha.
   async function porQueNaoFecha(m, segundos) {

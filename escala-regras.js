@@ -388,6 +388,9 @@ const Regras = (function () {
       // trabalha nos dias de festa, nao quem trabalha na vida.
       const aqui = origemDoDia[iso];
       if (!aqui) return false;
+      // grupo de fim de ano escolhido na ficha vence o turno
+      const g = grupoFestaEm(p, iso);
+      if (g !== null) return !g;
       const meu = p && p.turno_padrao;
       if (!meu || !origemListada.has(meu)) return false;   // livre
       return !aqui.has(meu);
@@ -401,6 +404,7 @@ const Regras = (function () {
       const st = setorDaPessoa(p);
       const abre = abreNoDiaSetor[iso];
       if (abre && st && abre.has(st)) return true;
+      if (grupoFestaEm(p, iso) === true) return true;
       const meu = p && p.turno_padrao;
       return !!meu && origemListada.has(meu);
     }
@@ -473,6 +477,10 @@ const Regras = (function () {
     }
 
     const problemas = [];
+    // excecoes combinadas com a equipe (descanso de 11h em 24 e 31/12)
+    const acordos = [];
+    const acordadoEm = {};
+    (ctx.especiais || []).forEach(e => { if (e.descanso_acordado) acordadoEm[e.data] = true; });
     const avisar = (regra, nivel, p, data, texto) => problemas.push({
       regra, nivel, pessoa_id: p ? p.id : null, pessoa: p ? p.nome : null, data, texto,
     });
@@ -599,8 +607,11 @@ const Regras = (function () {
         // o limite e da PESSOA e vale sempre - mas a hora que importa
         // e a de saida NAQUELE dia: em dia que fecha mais cedo ate a
         // Turma B sai as 17:24, e aí o limite nao e furado
+        // Natal e Ano Novo sao excecao para TODAS as restricoes de
+        // horario (10/12/2026): quem tem horario fixo 08-17 e e do grupo
+        // do Ano Novo trabalha o jantar de 01/01 como os outros.
         const fDia = fimDoDia(iso, t);
-        if (p.hora_limite && fDia !== null) {
+        if (p.hora_limite && fDia !== null && !ehOTurnoDoDia) {
           const lim = hhmmEmMin(p.hora_limite);
           if (fDia > (lim <= hhmmEmMin(t.hora_inicio) ? lim + 1440 : lim)) {
             const saiEm = fechaCedoDe[iso] || t.hora_fim.slice(0, 5);
@@ -645,7 +656,14 @@ const Regras = (function () {
           if (!t2 || !t2.trabalha || inicioMin(t2) === null) continue;   // ainda de folga
           const folga = (n + salto) * 1440 + inicioMin(t2) - fimAbs;
 
-          if (salto === 1 && folga < LIMITE_11H) {
+          if (salto === 1 && folga < LIMITE_11H && acordadoEm[iso2]) {
+            // Dia em que todos entram cedo por acordo com a equipe (24 e
+            // 31/12): nao e aviso, e excecao combinada. Vai para a lista
+            // do RH, que ainda tem de lancar as horas.
+            acordos.push({ pessoa_id: p.id, nome: p.nome, data: iso2,
+              faltam: LIMITE_11H - folga,
+              texto: `sai ${t1.codigo} as ${t1.hora_fim.slice(0, 5)} de ${dataBR(iso)} e entra ${t2.codigo} as ${t2.hora_inicio.slice(0, 5)} de ${dataBR(iso2)}: ${(folga / 60).toFixed(1)}h de descanso. RH: lancar ${emHoras(LIMITE_11H - folga)} como hora extra.` });
+          } else if (salto === 1 && folga < LIMITE_11H) {
             // Art. 66 da CLT. Faltando descanso, as horas que faltaram
             // se pagam como hora extra - nao e proibicao, e nao vale
             // chamar diarista por isso. Aviso, para o RH lancar.
@@ -704,7 +722,13 @@ const Regras = (function () {
         // nela e cobrar daria erro falso. O dia de festa entra aqui
         // porque ela esta parada por ordem de quem monta a escala - em
         // 24 e 25 so trabalha o jantar, em 31 e 01 so a manha.
-        if (semana.some(iso => afastadoEm(p, iso) || foraPelaOrigem(p, iso))) return;
+        // Dia de festa que nao e dela CONTA COMO FOLGA (10/12/2026): quem
+        // folga 24 e 25/12 trabalha os outros 5 dias. So o estoque, com
+        // folga fixa em rodizio, fica sem conferencia nessas semanas - o
+        // supervisor acerta a folga deles a mao.
+        if (semana.some(iso => afastadoEm(p, iso))) return;
+        if (folgaDoRodizio(p, dom) !== null
+            && semana.some(iso => foraPelaOrigem(p, iso) || origemDoDia[iso])) return;
 
         let trab = 0, folgasF = [], ausencias = 0, concedidas = 0, branco = 0;
         semana.forEach((iso, i) => {
@@ -753,10 +777,49 @@ const Regras = (function () {
         // gerador ainda prefere - mas nao e regra e nao vira erro.
       });
 
-      // ---- regra 5: pelo menos 1 domingo de folga no mes ----
-      // So cobra de mes CIVIL inteiro dentro do periodo. Numa janela de
-      // uma semana a regra nao faz sentido e daria erro falso.
-      mesesInteiros(ctx.inicio, ctx.fim).forEach(({ rotulo, domingos }) => {
+      // ---- regra 5: domingo de folga ----
+      // Fora do Salao (10/12/2026): EXATAMENTE 1 domingo de folga por mes
+      // civil. Mais de 1 e erro; nenhum e erro quando o mes acaba dentro
+      // da escala. Os domingos de antes da escala vem da escala anterior;
+      // sem nada gravado contam como trabalhados. O estoque (folga fixa
+      // em rodizio) fica de fora: com o rodizio dele um dos dois folga
+      // todo domingo.
+      const domExato = !reveza && !rodiziaTurnoDe(p) && folgaDoRodizio(p, ctx.inicio) === null;
+      if (domExato) {
+        const porMes = {};
+        listaDeDatas(ctx.inicio, ctx.fim).forEach(iso => {
+          if (diaSemana(iso) === 0) (porMes[iso.slice(0, 7)] = porMes[iso.slice(0, 7)] || []).push(iso);
+        });
+        Object.keys(porMes).forEach(ym => {
+          const [aa, mm] = ym.split('-').map(Number);
+          const ultimo = new Date(Date.UTC(aa, mm, 0)).getUTCDate();
+          const todos = [];
+          for (let d = 1; d <= ultimo; d++) {
+            const iso = ym + '-' + String(d).padStart(2, '0');
+            if (diaSemana(iso) === 0) todos.push(iso);
+          }
+          let folgas = 0, fora = false, branco = false;
+          todos.forEach(iso => {
+            if (iso > ctx.fim) return;
+            const cod = codigoEm(p.id, iso);
+            if (!cod) { if (iso >= ctx.inicio) branco = true; return; }
+            const t = turnoPor[cod];
+            if (cod === 'F') folgas++;
+            else if (t && !t.trabalha) fora = true;
+          });
+          const rot = String(mm).padStart(2, '0') + '/' + aa;
+          if (folgas > 1) {
+            avisar(5, 'erro', p, porMes[ym][0],
+              `${folgas} domingos de folga em ${rot}. O combinado e exatamente 1 por mes.`);
+          } else if (!folgas && !fora && !branco && todos[todos.length - 1] <= ctx.fim
+                     && podeFolgarDomingo(p)) {
+            avisar(5, 'erro', p, porMes[ym][0],
+              `nenhum domingo de folga em ${rot}. O combinado e exatamente 1 por mes.`);
+          }
+        });
+      }
+      // (Salao: a regra antiga, pelo menos 1 em mes civil inteiro)
+      if (!domExato && folgaDoRodizio(p, ctx.inicio) === null) mesesInteiros(ctx.inicio, ctx.fim).forEach(({ rotulo, domingos }) => {
         if (!podeFolgarDomingo(p)) return;                         // folga presa fora do domingo
         if (!domingos.every(iso => codigoEm(p.id, iso))) return;   // mes incompleto
         const folgou = domingos.some(iso => !trabalhaEm(p.id, iso));
@@ -918,8 +981,15 @@ const Regras = (function () {
           if (cgc && fechados.has(cgc.setor_id)) return false;
         }
         return true;
-      }).map(c => comAjuste(iso, c));
-      const esp = especialDe[iso];
+      }).map(c => comAjuste(iso, c))
+        // "Vale ate" do substituto: depois da data ele nao cobre mais
+        .map(c => (c.extra_ate && iso > c.extra_ate && (c.cargos_extra || []).length)
+          ? Object.assign({}, c, { cargos_extra: [] }) : c);
+      // Dia de UM turno so: turno unico (25/12, 01/01) ou dia que fecha
+      // cedo com turno de todos (24/12, 31/12). Igual ao gerador: no dia
+      // que so fecha cedo, o setor que rodizia (Salao) e cobrado normal.
+      const soCedo = especialDe[iso] === undefined && baseFechaCedo[iso] !== undefined;
+      const esp = especialDe[iso] !== undefined ? especialDe[iso] : baseFechaCedo[iso];
       if (esp === undefined) return todas;
 
       const aceita = (c) => !c.turnos || !c.turnos.length || c.turnos.indexOf(esp) >= 0;
@@ -929,6 +999,10 @@ const Regras = (function () {
       const fora = [];
       Object.keys(porCargo).forEach(cid => {
         const rs = porCargo[cid];
+        if (soCedo) {
+          const stc = (cargoPor[cid] || {}).setor_id;
+          if (stc && setorPor[stc] && setorPor[stc].rodizio_turno) { fora.push.apply(fora, rs); return; }
+        }
         const diretos = rs.filter(aceita);
         if (diretos.length) { fora.push.apply(fora, diretos); return; }   // passo 1
         const largos = rs.filter(c => (c.turnos || []).some(atravessaODia));
@@ -1006,6 +1080,21 @@ const Regras = (function () {
       porDia[iso] = {};
       const espHoje = especialDe[iso];
       const doDia = coberturaDoDia(iso, ds);
+      // Em dia de turno unico (25/12, 01/01) a exigencia se cumpre NO
+      // TURNO DO DIA, qualquer que fosse o turno dela - igual ao gerador.
+      // Antes a tela procurava o chefe de bar e a cozinheira chefe no I,
+      // que nao existe nesse dia, e contava 2 diarias que nao existiam.
+      // Vale tambem para o dia que fecha cedo (24/12, 31/12): todo mundo
+      // fora do Salao entra no turno do dia.
+      const umSoDe = (c) => {
+        if (espHoje !== undefined) return espHoje;
+        const bc = baseFechaCedo[iso];
+        if (bc === undefined) return undefined;
+        const stc = (cargoPor[c.cargo_id] || {}).setor_id;
+        return (stc && setorPor[stc] && setorPor[stc].rodizio_turno) ? undefined : bc;
+      };
+      const aceitaHoje = (c) => { const u = umSoDe(c); return u !== undefined ? ((cod) => cod === u) : aceitaDe(c); };
+      const aceitaSubHoje = (c) => { const u = umSoDe(c); return u !== undefined ? ((cod) => cod === u) : aceitaSubDe(c); };
 
       // ---- pre-passo: quem do "quem mais pode cobrir" sai do posto hoje
       // O gerador desconta a pessoa do cargo dela (emprestado). Aqui tem
@@ -1028,7 +1117,7 @@ const Regras = (function () {
       doDia.forEach(c => {
         if (!c.cargos_extra || !c.cargos_extra.length) return;
         if (c.extra_acumula) return;
-        const aceita = aceitaDe(c);
+        const aceita = aceitaHoje(c);
         const donos = (genteDoCargo[c.cargo_id] || [])
           .filter(p => !cobrePara[p.id + '|' + iso]);
         const disponiveis = donos.filter(p => aceita(codigoEm(p.id, iso))).length;
@@ -1037,7 +1126,7 @@ const Regras = (function () {
           : Math.max(0, (c.minimo || 0) - disponiveis);
         if (vagas <= 0) return;
         const so = soEstes(c);
-        const aceitaSub = aceitaSubDe(c);
+        const aceitaSub = aceitaSubHoje(c);
         c.cargos_extra.forEach(origem => {
           (genteDoCargo[origem] || []).forEach(p => {
             if (vagas <= 0) return;
@@ -1053,7 +1142,7 @@ const Regras = (function () {
       });
 
       doDia.forEach(c => {
-        const aceita = aceitaDe(c);
+        const aceita = aceitaHoje(c);
 
         // quem e do cargo e NAO saiu para cobrir outro cargo hoje
         const donos = (genteDoCargo[c.cargo_id] || [])
@@ -1083,7 +1172,7 @@ const Regras = (function () {
               ? c.minimo
               : Math.max(0, c.minimo - disponiveis);
             const so = soEstes(c);
-            const aceitaSub = aceitaSubDe(c);
+            const aceitaSub = aceitaSubHoje(c);
             const candidatos = c.cargos_extra
               .flatMap(id => genteDoCargo[id] || [])
               .filter(p => !so || so.has(p.id))
@@ -1226,12 +1315,38 @@ const Regras = (function () {
     datas.forEach(iso => {
       const f = feriadoEm[iso];
       if (!f || f.tipo === 'facultativo') return;
-      const falta = diarias.filter(x => x.data === iso)
-        .reduce((a, x) => a + x.faltam, 0);
+      const doDia = diarias.filter(x => x.data === iso);
+      const falta = doDia.reduce((a, x) => a + x.faltam, 0);
       if (!falta) return;
+      // diz QUAIS cargos: sem isso o numero nao se confere
+      const lista = doDia.map(x => `${x.cargo}${x.rotulo ? ' (' + x.rotulo + ')' : ''} ${x.faltam}`).join(', ');
       avisar(13, 'aviso', null, iso,
-        `${dataBR(iso)} (${f.nome || 'feriado'}): faltam ${falta} pessoa(s).`
+        `${dataBR(iso)} (${f.nome || 'feriado'}): faltam ${falta} pessoa(s) - ${lista}.`
+        + ' A conta usa a cobertura do dia da semana, no turno do dia.'
         + ' Em feriado a casa enche - tente remanejar folga antes de chamar diaria.');
+    });
+
+    // =============================================================
+    // regra 13b: cada grupo de fim de ano cobre todos os cargos
+    // -------------------------------------------------------------
+    // No dia de festa, cargo que fica com NINGUEM (nem o titular nem
+    // quem cobre) e erro: e o caso da cozinha sem chefe em 31/12 e 01/01
+    // quando a Zenilda e a Jessica caiam no mesmo grupo.
+    // =============================================================
+    Object.keys(origemDoDia).forEach(iso => {
+      if (iso < ctx.inicio || iso > ctx.fim) return;
+      const vistos = {};
+      Object.keys(porDia[iso] || {}).forEach(cid => {
+        const rots = porDia[iso][cid];
+        const pede = Object.keys(rots).reduce((a, r) => a + (rots[r].minimo || 0), 0);
+        const tem = Object.keys(rots).reduce((a, r) => a + (rots[r].tem || 0), 0);
+        if (!pede || tem || vistos[cid]) return;
+        if (!(genteDoCargo[cid] || []).length) return;     // cargo sem ninguem: e quadro, nao grupo
+        vistos[cid] = true;
+        avisar(13, 'erro', null, iso,
+          `${dataBR(iso)}: ${(cargoPor[cid] || {}).nome || '?'} sem ninguem do grupo deste dia.`
+          + ' Confira o "Grupo de fim de ano" na ficha de quem cobre o cargo.');
+      });
     });
 
     // =============================================================
@@ -1258,7 +1373,7 @@ const Regras = (function () {
       problemas,
       erros: problemas.filter(p => p.nivel === 'erro'),
       avisos: problemas.filter(p => p.nivel === 'aviso'),
-      porPessoa, porDia, contadores, diarias, posto,
+      porPessoa, porDia, contadores, diarias, posto, acordos,
       feriados: feriadoEm,
     };
   }
@@ -1290,16 +1405,57 @@ const Regras = (function () {
   function afastadoEm(p, iso) {
     if (!p) return null;
     if (p.status !== 'ferias' && p.status !== 'afastado') return null;
+    // Afastamento pelo INSS: codigo proprio (AF - o AT e atestado) e
+    // sem data de volta. Vale da data de inicio (se houver) em diante.
+    if (ehAfastINSS(p)) return (p.ferias_inicio && iso < p.ferias_inicio) ? null : 'AF';
     const ini = p.ferias_inicio, fim = p.ferias_fim;
     if (!ini || !fim) return p.status === 'afastado' ? 'AT' : 'FE';   // sem data: sempre
     if (iso < ini || iso > fim) return null;
     return p.status === 'afastado' ? 'AT' : 'FE';
   }
 
+  // --- grupo de fim de ano ----------------------------------------------
+  // Quem trabalha no Natal (24 e 25/12) e quem trabalha no Ano Novo (31/12
+  // e 01/01) sai do turno de cada um: jantar no Natal, manha no Ano Novo.
+  // O campo `grupo_festa` da ficha passa por cima disso para quem cobre
+  // alguem: a Jessica cobre a Zenilda, entao as duas nunca ficam no mesmo
+  // grupo. true = o dia e dela; false = nao e; null = vale o turno.
+  function grupoFestaEm(p, iso) {
+    if (!p || !p.grupo_festa) return null;
+    const md = String(iso).slice(5);
+    const par = (md === '12-24' || md === '12-25') ? 'natal'
+      : (md === '12-31' || md === '01-01') ? 'ano_novo' : null;
+    if (!par) return null;
+    return p.grupo_festa === par;
+  }
+
+  // --- folgas fixas em rodizio -----------------------------------------
+  // O estoque nao escolhe folga: e um rodizio fixo de duas semanas. Na
+  // semana de 13/12/2026 o Ricardo folga dom+qui e o Anderson qua+sab; na
+  // seguinte inverte, e assim sempre. Na ficha:
+  //   folgas_rodizio = { inicio: '2026-12-13', semanas: [[0,4],[3,6]] }
+  // (0 = domingo ... 6 = sabado). Devolve true se o dia e folga do
+  // rodizio, false se nao e, null se a pessoa nao tem rodizio.
+  function folgaDoRodizio(p, iso) {
+    let r = p && p.folgas_rodizio;
+    if (typeof r === 'string') { try { r = JSON.parse(r); } catch (e) { r = null; } }
+    if (!r || !r.inicio || !Array.isArray(r.semanas) || !r.semanas.length) return null;
+    const dom = emDias(iso) - diaSemana(iso);
+    const base = emDias(r.inicio) - diaSemana(r.inicio);
+    const n = r.semanas.length;
+    const k = ((Math.floor((dom - base) / 7) % n) + n) % n;
+    return (r.semanas[k] || []).indexOf(diaSemana(iso)) >= 0;
+  }
+
   // true so quando a pessoa esta fora do comeco ao fim da escala.
+  function ehAfastINSS(p) {
+    return !!(p && p.status === 'afastado' && p.afastamento_tipo === 'inss');
+  }
+
   function foraDoPeriodoTodo(p, ini, fim) {
     if (!p) return false;
     if (p.status !== 'ferias' && p.status !== 'afastado') return false;
+    if (ehAfastINSS(p)) return !p.ferias_inicio || p.ferias_inicio <= ini;
     if (!p.ferias_inicio || !p.ferias_fim) return true;
     return p.ferias_inicio <= ini && p.ferias_fim >= fim;
   }
@@ -1324,7 +1480,7 @@ const Regras = (function () {
     EH_ATE4, ritmoDe, nomeEscala,
     folgaFixaVale, podeFolgarDomingo,
     revezamentoDe, revezamentoPorPessoa, revezaTrabalha, EH_12X36, tipoEscalaDe,
-    afastadoEm, foraDoPeriodoTodo,
+    afastadoEm, foraDoPeriodoTodo, ehAfastINSS, grupoFestaEm, folgaDoRodizio,
   };
 })();
 

@@ -337,6 +337,9 @@ function naEscala(f) {
   if (!f) return false;
   if (f.status === 'desligado' || f.tipo_contrato === 'diarista') return false;
   if (f.status !== 'afastado') return true;
+  // Afastado pelo INSS (10/12/2026): aparece na grade como AF, para
+  // ninguem achar que sumiu - mas nao conta na equipe nem gera aviso.
+  if (Regras.ehAfastINSS(f)) return true;
   return !Regras.foraDoPeriodoTodo(f, primeiroDia(), ultimoDia());
 }
 
@@ -381,7 +384,8 @@ function telaEquipe() {
   const todos = equipeDaUnidade();
 
   // placar: quadro previsto x contratados x postos cobertos por diaria
-  const efetivos = todos.filter(f => f.tipo_contrato !== 'diarista' && f.status !== 'desligado');
+  // afastado pelo INSS nao conta na equipe: o posto dele fica para diaria
+  const efetivos = todos.filter(f => f.tipo_contrato !== 'diarista' && f.status !== 'desligado' && !Regras.ehAfastINSS(f));
   const diaristas = todos.filter(f => f.tipo_contrato === 'diarista' && f.status !== 'desligado');
   const previsto = cargos.reduce((s, x) => s + (x.pessoas_previstas || 0), 0);
   const emDiaria = Math.max(0, previsto - efetivos.length);
@@ -433,7 +437,7 @@ function telaEquipe() {
         const prev = st
           ? cargos.filter(c => c.setor_id === st.id).reduce((a, c) => a + (c.pessoas_previstas || 0), 0)
           : null;
-        const efet = gente.filter(f => f.tipo_contrato !== 'diarista' && f.status !== 'desligado').length;
+        const efet = gente.filter(f => f.tipo_contrato !== 'diarista' && f.status !== 'desligado' && !Regras.ehAfastINSS(f)).length;
         const falta = prev !== null ? Math.max(0, prev - efet) : 0;
         const cab = `<tr class="clicavel linha-setor" onclick="abrirFecharEquipe('${chave}')">
           <td><span class="seta ${aberto ? 'aberta' : ''}">&rsaquo;</span>
@@ -641,6 +645,14 @@ async function abrirPessoa(id) {
                   title="Apagar as datas">&times;</button>
         </div>
         <small class="dica" id="dica-afast"></small>
+        <label style="margin-top:8px">Motivo do afastamento</label>
+        <select id="p-afast-tipo">
+          <option value="" ${!f?.afastamento_tipo ? 'selected' : ''}>Comum (atestado) &mdash; aparece como AT</option>
+          <option value="inss" ${f?.afastamento_tipo === 'inss' ? 'selected' : ''}>Afastamento INSS, sem previsao de volta &mdash; aparece como AF</option>
+        </select>
+        <small class="dica">No afastamento pelo INSS basta a data de inicio (ou nenhuma).
+          A pessoa aparece na escala como AF, nao conta na equipe e nao gera aviso.
+          Vale para a situacao <strong>Afastado</strong>.</small>
       </div>
       <div class="campo" id="box-escala">
         <label>Escala</label>
@@ -735,6 +747,42 @@ async function abrirPessoa(id) {
         </div>
         <div class="sub" style="margin-top:4px">Nenhum marcado = pode folgar em qualquer dia.</div>
       </div>
+      <div class="campo">
+        <label>Folgas emendadas</label>
+        <select id="p-emendada">
+          ${[['preferencia', 'Preferencia (juntas se der)'], ['obrigatorio', 'Obrigatorio (sempre juntas)'], ['indiferente', 'Indiferente']]
+            .map(([v, r]) => `<option value="${v}" ${(f?.folga_emendada || 'preferencia') === v ? 'selected' : ''}>${r}</option>`).join('')}
+        </select>
+        <div class="sub">As 2 folgas da semana uma ao lado da outra.</div>
+      </div>
+      <div class="campo">
+        <label>Grupo de fim de ano</label>
+        <select id="p-grupo-festa">
+          ${[['', 'Pelo turno de sempre'], ['natal', 'Natal (24 e 25/12)'], ['ano_novo', 'Ano Novo (31/12 e 01/01)']]
+            .map(([v, r]) => `<option value="${v}" ${(f?.grupo_festa || '') === v ? 'selected' : ''}>${r}</option>`).join('')}
+        </select>
+        <div class="sub">Pelo turno: quem e da noite trabalha no Natal, quem e da manha
+          no Ano Novo. Escolha o outro grupo para quem cobre alguem: as duas pessoas
+          nunca ficam no mesmo grupo.</div>
+      </div>
+      <div class="campo largo">
+        <label>Folgas fixas em rodizio</label>
+        ${(() => {
+          const r = (() => { let r = f?.folgas_rodizio; if (typeof r === 'string') { try { r = JSON.parse(r); } catch (e) { r = null; } } return r || {}; })();
+          const sem = r.semanas || [];
+          const linha = (k) => `<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding-top:4px">
+            <span style="min-width:72px">Semana ${k + 1}</span>
+            ${DIAS.map((d, i) => `<label class="check" style="font-size:15px">
+              <input type="checkbox" class="p-rod${k}" value="${i}" ${(sem[k] || []).includes(i) ? 'checked' : ''}>
+              <span>${d}</span></label>`).join('')}</div>`;
+          return linha(0) + linha(1) + `<div style="display:flex;gap:8px;align-items:center;padding-top:6px">
+            <span>A semana 1 e a que comeca no domingo</span>
+            <input type="date" id="p-rod-ini" value="${esc(r.inicio || '')}" style="max-width:170px"></div>`;
+        })()}
+        <div class="sub" style="margin-top:4px">Para quem nao escolhe folga: o gerador poe a
+          folga sempre nestes dias, alternando semana 1 e semana 2 (o estoque). Deixe tudo
+          desmarcado para o normal.</div>
+      </div>
       <div class="campo largo">
         <label>Observacao</label>
         <textarea id="p-obs">${esc(f?.observacao || '')}</textarea>
@@ -824,7 +872,27 @@ async function salvarPessoa(id) {
   const contrato = v('p-contrato');
   const diar = contrato === 'diarista';
   const aIni = v('p-afast-ini'), aFim = v('p-afast-fim');
-  if ((aIni && !aFim) || (!aIni && aFim)) {
+  const afTipo = v('p-afast-tipo');
+  const inss = afTipo === 'inss' && v('p-status') === 'afastado';
+  if (afTipo === 'inss' && v('p-status') !== 'afastado') {
+    toast('Afastamento INSS: marque a situacao como Afastado.', 'erro'); return;
+  }
+  if (inss && aFim) {
+    toast('Afastamento INSS nao tem data de volta: deixe a data final em branco.', 'erro'); return;
+  }
+  // rodizio de folgas
+  const rod = [0, 1].map(k => [...document.querySelectorAll('.p-rod' + k)]
+    .filter(i => i.checked).map(i => Number(i.value)));
+  const rodIni = v('p-rod-ini');
+  let folgasRodizio = null;
+  if (rod[0].length || rod[1].length) {
+    if (!rodIni) { toast('Folgas em rodizio: informe o domingo em que comeca a semana 1.', 'erro'); return; }
+    if (new Date(rodIni + 'T12:00:00Z').getUTCDay() !== 0) {
+      toast('Folgas em rodizio: a data da semana 1 tem de ser um domingo.', 'erro'); return;
+    }
+    folgasRodizio = { inicio: rodIni, semanas: rod[1].length ? rod : [rod[0]] };
+  }
+  if (!inss && ((aIni && !aFim) || (!aIni && aFim))) {
     toast('O periodo de afastamento precisa das duas datas.', 'erro'); return;
   }
   if (aIni && aFim && aFim < aIni) {
@@ -861,6 +929,10 @@ async function salvarPessoa(id) {
       return d.length ? d : null;
     })(),
     observacao: v('p-obs') || null,
+    afastamento_tipo: afTipo || null,
+    folga_emendada: v('p-emendada') || 'preferencia',
+    grupo_festa: v('p-grupo-festa') || null,
+    folgas_rodizio: folgasRodizio,
     cadastro_conferido: document.getElementById('p-conferido').checked,
     atualizado_em: new Date().toISOString(),
   };
@@ -929,7 +1001,7 @@ function gruposDoSetor(setorId) {
 function telaSetores() {
   const setores = setoresDaUnidade();
   const cargos = cargosDaUnidade();
-  const equipe = equipeDaUnidade().filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista');
+  const equipe = equipeDaUnidade().filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista' && !Regras.ehAfastINSS(f));
 
   const linha = (st) => {
     const cs = cargos.filter(c => c.setor_id === st.id);
@@ -1211,7 +1283,7 @@ function telaCargos() {
   const cargos = cargosDaUnidade();
   const setores = setoresDaUnidade();
   const conta = (cid) => equipeDaUnidade()
-    .filter(f => f.cargo_id === cid && f.status !== 'desligado' && f.tipo_contrato !== 'diarista').length;
+    .filter(f => f.cargo_id === cid && f.status !== 'desligado' && f.tipo_contrato !== 'diarista' && !Regras.ehAfastINSS(f)).length;
 
   // Agrupa por setor, com os sem setor no fim.
   const grupos = setores.map(st => ({ setor: st, cargos: cargos.filter(c => c.setor_id === st.id) }))
@@ -1600,6 +1672,7 @@ function telaCobertura() {
                   ? `<div class="sub" style="font-size:13px">ou ${esc(
                       quemEx.length ? quemEx.join(', ') : extras.join(', '))}${
                       ex.extra_so_na_folga !== false ? ', so na folga' : ', qualquer dia'}${
+                      ex.extra_ate ? ', ate ' + esc(ex.extra_ate.split('-').reverse().join('/')) : ''}${
                       acum.length === 7 ? ', acumulando'
                         : acum.length ? ', acumulando ' + esc(acum.join(' ')) : ''}</div>` : ''}</td>
                 <td>${(() => {
@@ -1799,6 +1872,11 @@ function abrirExigencia(cargoId, rotulo) {
           <input type="checkbox" id="x-so-folga" ${soFolga ? 'checked' : ''}>
           <span>So quando o <strong>${esc(dono?.nome || 'cargo dono')}</strong> estiver de folga</span>
         </label>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
+          <span>Vale ate</span>
+          <input type="date" id="x-extra-ate" value="${esc(base?.extra_ate || '')}" style="max-width:170px">
+          <span class="sub">em branco = sempre</span>
+        </div>
         ${(() => {
           // turno de pessoa nomeada na lista = e por ele que se cobre
           const nn = trab.filter(t => t.especial
@@ -1937,6 +2015,7 @@ async function salvarExigencia(cargoId, rotuloAntigo) {
     cargos_extra: extras,
     extra_pessoas: nomeadas.length ? nomeadas : null,
     extra_so_na_folga: _marcadoX('x-so-folga', true),
+    extra_ate: (document.getElementById('x-extra-ate') || {}).value || null,
     extra_acumula: (() => {
       const cx = document.querySelector(`.x-acum[data-dia="${i.dataset.dia}"]`);
       return cx ? cx.checked : false;
@@ -2181,6 +2260,15 @@ function abrirEspecial(id) {
     </div>
 
     <div class="campo largo">
+      <label class="check" style="margin:0">
+        <input type="checkbox" id="de-acordo" ${e?.descanso_acordado ? 'checked' : ''}>
+        <span><strong>Descanso de 11h acordado com a equipe</strong></span></label>
+      <small class="dica">Marque quando todos entram cedo neste dia, mesmo quem saiu a
+        meia-noite na vespera (24 e 31 de dezembro). A falta de descanso nao vira aviso:
+        aparece na lista <strong>Excecoes acordadas</strong>, para o RH lancar as horas.</small>
+    </div>
+
+    <div class="campo largo">
       <label>Algum setor nao abre neste dia?</label>
       <div style="display:flex;flex-wrap:wrap;gap:10px 18px;margin-top:6px">
         ${SETORES.filter(x => x.unidade_id === unidadeAtual && x.ativo !== false)
@@ -2281,6 +2369,7 @@ async function salvarEspecial(id) {
     turnos_origem: origem.length ? origem : null,
     setores_fora: foraSet.length ? foraSet : null,
     ajustes: ajustes.length ? ajustes : null,
+    descanso_acordado: !!(document.getElementById('de-acordo') || {}).checked,
   };
   const r = id
     ? await sb.from('escala_dias_especiais').update(dados).eq('id', id).select().single()

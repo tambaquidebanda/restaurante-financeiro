@@ -675,14 +675,37 @@ function telaGrade() {
   `;
 }
 
+// Excecoes combinadas com a equipe (descanso de 11h em 24 e 31/12): nao
+// sao aviso, mas o RH ainda precisa lancar as horas. Ficam numa lista
+// propria, embaixo dos problemas.
+function painelAcordos(d) {
+  const l = d.acordos || [];
+  if (!l.length) return '';
+  const nomeP = (pid, nome) => {
+    const p = (typeof EQUIPE !== 'undefined' ? EQUIPE : []).find(x => x.id === pid);
+    return p ? nomeExibido(p.nome) : (nome || '');
+  };
+  return `<div class="tbox" style="margin-top:10px">
+    <div style="padding:10px 14px;border-bottom:1px solid var(--borda);font-weight:700">
+      Excecoes acordadas &mdash; para o RH &middot; ${l.length}</div>
+    <div class="sub" style="padding:8px 14px 0">Descanso de 11h combinado com a equipe nos dias
+      marcados assim em Dias especiais. Nao e erro, mas as horas que faltaram se lancam como extra.</div>
+    <table><tbody>${l.slice().sort((a, b) => a.data.localeCompare(b.data)
+        || String(a.nome).localeCompare(String(b.nome), 'pt-BR')).map(x => `<tr>
+      <td style="width:200px"><strong>${esc(nomeP(x.pessoa_id, x.nome))}</strong></td>
+      <td>${esc(x.texto)}</td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+
 function painelProblemas(d) {
-  if (!d.problemas.length) return '<div class="vazio">Nenhum problema. A escala respeita todas as regras.</div>';
+  if (!d.problemas.length) return '<div class="vazio">Nenhum problema. A escala respeita todas as regras.</div>'
+    + painelAcordos(d);
   const porRegra = {};
   d.problemas.forEach(p => { (porRegra[p.regra] = porRegra[p.regra] || []).push(p); });
   const TITULO = {
     0: 'Dias em branco', 2: 'Regra 2 - 5x2: 5 dias e 2 folgas por semana',
     3: 'Regra 3 - 4x3: 4 dias e 3 folgas (2 seguidas + 1 separada)',
-    4: 'Regra 4 - no maximo 6 dias seguidos', 5: 'Regra 5 - 1 domingo de folga por mes',
+    4: 'Regra 4 - no maximo 6 dias seguidos', 5: 'Regra 5 - domingo de folga (exatamente 1 por mes fora do Salao)',
     6: 'Regra 6 - 11h de descanso entre jornadas', 7: 'Regra 7 - 35h em volta de folga unica',
     9: 'Regra 9 - de ferias ou afastado nao entra', 10: 'Regra 10 - turno permitido para a pessoa',
   };
@@ -698,7 +721,7 @@ function painelProblemas(d) {
         <td>${esc(x.texto)}</td></tr>`).join('')}
         ${lista.length > 60 ? `<tr><td colspan="2" class="sub">e mais ${lista.length - 60}...</td></tr>` : ''}
       </tbody></table></div>`;
-  }).join('');
+  }).join('') + painelAcordos(d);
 }
 
 function painelDiarias(d) {
