@@ -929,7 +929,10 @@ const Gerador = (function () {
         if (foraPelaOrigem(a.p, iso)) return;        // setor fechado: ja e folga
         const L = Linha(); const c = poe(L, 1, trab(a, d));
         if (L.vazia()) return;
-        const abreFesta = !!(abreNoDiaSetor[iso] && st && abreNoDiaSetor[iso].has(st));
+        // abre por festa: o setor esta na lista do dia (24/12) OU o dia
+        // convoca o turno dele (31/12 convoca todo o turno da manha)
+        const abreFesta = !!(abreNoDiaSetor[iso] && st && abreNoDiaSetor[iso].has(st))
+          || convocadaNoDia(a.p, iso);
         const folga = R.folgaDoRodizio(a.p, iso) && !abreFesta;
         por(L, '= ' + ((folga ? 0 : 1) - c), 'rodizio#' + a.idx);
       });
