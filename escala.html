@@ -219,6 +219,9 @@
     .modal header { padding: 18px 22px; border-bottom: 1px solid var(--borda); }
     .modal header h3 { font: 800 21px Archivo, sans-serif; }
     .modal .conteudo { padding: 18px 22px; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
+    /* lista de setores do modal de aprovacao: nao deixa o flex espremer a
+       tabela quando ha conteudo embaixo dela - quem rola e o modal todo */
+    .modal .conteudo > .tbox.lista-setores { flex: none; }
     .modal footer { padding: 14px 22px; border-top: 1px solid var(--borda); display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
     .campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
     .campo { display: flex; flex-direction: column; gap: 5px; }

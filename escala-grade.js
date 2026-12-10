@@ -987,7 +987,7 @@ function abrirAprovados() {
     voce continua mexendo nos quadradinhos a mao. O que muda e que ele passa a vir
     <strong>desmarcado</strong> na tela de gerar, com pergunta antes de refazer, e fica
     guardada uma copia daquele momento que as proximas geracoes nao apagam.</p>
-    <div class="tbox"><table><thead><tr>
+    <div class="tbox lista-setores"><table><thead><tr>
       <th></th><th>Setor</th><th>Como esta</th><th></th>
     </tr></thead><tbody>${linhas || '<tr><td colspan="4" class="vazio">Nenhum setor com gente cadastrada.</td></tr>'}</tbody></table></div>
     ${emAberto > 1 ? `
