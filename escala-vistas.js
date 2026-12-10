@@ -15,7 +15,12 @@
 // (porCodigo / abrirDia), para nao existirem duas formas de gravar.
 // ===================================================================
 
-let vistaGrade = 'semana';   // 'semana' | 'nomes' | 'grade'
+// 'semana' | 'nomes' | 'grade' - volta na que estava ao recarregar
+let vistaGrade = (() => {
+  let v = null;
+  try { v = localStorage.getItem('escala-vista'); } catch (e) { /* navegador travado */ }
+  return ['semana', 'nomes', 'grade'].indexOf(v) >= 0 ? v : 'semana';
+})();
 let semanaVista = null;      // domingo da semana mostrada
 
 // --- garante que a semana escolhida esta dentro do mes ------------
@@ -27,7 +32,11 @@ function ajustarVista() {
   }
 }
 
-function trocarVista(v) { vistaGrade = v; ajustarVista(); pintar(); }
+function trocarVista(v) {
+  vistaGrade = v;
+  try { localStorage.setItem('escala-vista', v); } catch (e) { /* navegador travado */ }
+  ajustarVista(); pintar();
+}
 function andarVistaSemana(n) {
   const doms = semanasDoMes();
   const i = doms.indexOf(semanaVista) + n;

@@ -47,8 +47,18 @@ const MENUS = [
 // grupos fechados na barra lateral (o do assunto aberto nunca fecha sozinho)
 let gruposFechados = new Set();
 
-let menuAtual = 'cadastro';
-let abaAtual = 'equipe';
+// A tela principal e a Grade. Recarregando, volta para a tela em que a
+// pessoa estava (guardada neste navegador); tela que nao existe mais cai
+// na Grade.
+let abaAtual = (() => {
+  let salva = null;
+  try { salva = localStorage.getItem('escala-aba'); } catch (e) { /* navegador travado */ }
+  return MENUS.some(g => g.abas.some(a => a.id === salva)) ? salva : 'grade';
+})();
+let menuAtual = (MENUS.find(g => g.abas.some(a => a.id === abaAtual)) || MENUS[0]).id;
+function lembrarAba() {
+  try { localStorage.setItem('escala-aba', abaAtual); } catch (e) { /* navegador travado */ }
+}
 let unidadeAtual = UNIDADES_ESCALA[0];
 let UNIDADES = [], SETORES = [], CARGOS = [], TURNOS = [], COBERTURA = [], FERIADOS = [], EQUIPE = [];
 let ESPECIAIS = [];                       // dias em que a casa abre so um periodo
@@ -251,11 +261,13 @@ function irParaMenu(id) {
   menuAtual = id;
   gruposFechados.delete(id);
   abaAtual = MENUS.find(x => x.id === id).abas[0].id;
+  lembrarAba();
   pintarAbas(); abrirAba();
 }
 
 function irPara(id) {
   abaAtual = id;
+  lembrarAba();
   menuAtual = (MENUS.find(g => g.abas.some(a => a.id === id)) || {}).id || menuAtual;
   gruposFechados.delete(menuAtual);
   alternarMenu(false);                      // no celular, fecha a gaveta
