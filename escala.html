@@ -466,14 +466,20 @@
     .fsem td.c .h.i { display: inline; font-size: 8.5px; margin-left: 3px; }
     .fsem .h.cob { font-size: 8px; }
     .fsem tr.lc td { padding: 1px 6px; font-size: 10px; }
+    /* cabecalho de cada setor numa linha so: nome, unidade e periodo lado
+       a lado, e o dia da semana na mesma linha da data. Cada setor gasta
+       ~10mm a menos, e e isso que poe 4 setores na primeira folha. */
     .fsem thead th { padding: 1px 3px; }
-    .fsem thead th .nd { font-size: 13px; }
-    .fsem thead th .ds { font-size: 9.5px; }
-    .fsem .folha-topo { padding-bottom: 3px; margin-bottom: 4px; }
-    .fsem .folha-setor { font-size: 17px; }
-    .fsem .folha-uni { font-size: 11px; }
-    .fsem .folha-periodo { font-size: 13px; }
-    .fsem .folha-legenda { margin-top: 4px; font-size: 9px; }
+    .fsem thead th .ds, .fsem thead th .nd { display: inline; }
+    .fsem thead th .ds { margin-right: 4px; font-size: 9.5px; }
+    .fsem thead th .nd { font-size: 12px; }
+    .fsem .folha-topo { padding-bottom: 1px; margin-bottom: 2px; border-bottom-width: 1.5px;
+      align-items: baseline; }
+    .fsem .folha-topo > div:first-child { display: flex; gap: 10px; align-items: baseline; }
+    .fsem .folha-setor { font-size: 15px; }
+    .fsem .folha-uni { font-size: 10.5px; }
+    .fsem .folha-periodo { font-size: 12px; }
+    .fsem .folha-legenda { margin-top: 1px; font-size: 8.5px; line-height: 1.2; gap: 0 12px; }
     /* so durante a medida do encaixe (arrumarPaginas): a folha como no papel */
     .mural-papel.medindo .fsem { width: 283mm; max-width: none; padding: 0;
       box-shadow: none; border-radius: 0; }
