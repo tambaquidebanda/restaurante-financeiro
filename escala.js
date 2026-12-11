@@ -16,7 +16,12 @@
 // "unidades" e "perfis", so leitura.
 // ════════════════════════════════════════════════════════════════
 
-let sb, user, ehAdmin = false;
+// ehDono: administrador do sistema (perfis.is_admin). ehAdmin: pode
+// editar a escala DESTA unidade - o dono, ou quem ele marcou na tela
+// Configuracoes (escala_config.editores). O nome ficou ehAdmin porque o
+// programa inteiro ja pergunta por ele antes de deixar mexer.
+let sb, user, ehAdmin = false, ehDono = false;
+let PERFIS = [];                          // logins, so para o dono escolher editores
 
 const DIAS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sab'];
 const UNIDADES_ESCALA = [
@@ -187,7 +192,7 @@ async function carregar() {
   corpo.innerHTML = '<div class="vazio">Carregando...</div>';
   try {
     const { data: perfil } = await sb.from('perfis').select('is_admin').eq('id', user.id).maybeSingle();
-    ehAdmin = perfil?.is_admin === true;
+    ehDono = perfil?.is_admin === true;
 
     [UNIDADES, SETORES, CARGOS, TURNOS, COBERTURA, FERIADOS, EQUIPE, CONFIG_ESCALA,
      QUEM_COBRE, ESPECIAIS] = await Promise.all([
@@ -202,6 +207,11 @@ async function carregar() {
       sel('escala_coberturas', '*', q => q.order('data_inicio')).catch(() => []),
       sel('escala_dias_especiais', '*', q => q.order('data')).catch(() => []),
     ]);
+
+    PERFIS = ehDono
+      ? await sel('perfis', 'id,nome,email,ativo,is_admin', q => q.order('nome')).catch(() => [])
+      : [];
+    atualizarPermissao();
 
     const selU = document.getElementById('sel-unidade');
     selU.innerHTML = UNIDADES
@@ -219,8 +229,16 @@ async function carregar() {
   }
 }
 
+// quem pode editar muda com a unidade: a Anna pode editar o Centro e nao
+// o Parque 10
+function atualizarPermissao() {
+  const c = (CONFIG_ESCALA || []).find(x => x.unidade_id === unidadeAtual);
+  ehAdmin = ehDono || (!!user && ((c && c.editores) || []).indexOf(user.id) >= 0);
+}
+
 function trocarUnidade() {
   unidadeAtual = document.getElementById('sel-unidade').value;
+  atualizarPermissao();
   filtro.cargo = '';
   filtro.setor = '';
   equipeAberta = new Set();
@@ -2778,7 +2796,48 @@ function telaConfig() {
         Este numero e so a sugestao: na hora de criar cada escala da para mudar.</p>
       ${ehAdmin ? `<div style="margin-top:14px">
         <button class="btn-pri" onclick="salvarConfig()">Salvar</button></div>` : ''}
+    </div>
+    ${telaEditores(c, uni)}`;
+}
+
+// Quem pode editar a escala desta unidade. So o administrador do sistema
+// marca; quem esta marcado pode tudo na escala da unidade (grade, gerar,
+// equipe, cargos, coberturas), menos esta lista.
+function telaEditores(c, uni) {
+  const marcados = (c && c.editores) || [];
+  if (!ehDono) {
+    return ehAdmin ? `<p class="sub" style="margin-top:14px">Voce pode editar a escala de ${uni}.</p>` : '';
+  }
+  const gente = (PERFIS || []).filter(p => p.ativo !== false && !p.is_admin);
+  return `
+    <div class="tbox" style="padding:18px;max-width:720px;margin-top:16px">
+      <h3 style="margin:0 0 4px">Quem pode editar a escala de ${uni}</h3>
+      <p class="sub" style="margin:0 0 12px">Quem nao esta marcado so ve a escala. Quem esta
+        marcado pode mexer em tudo da escala desta unidade: grade, gerar, equipe, cargos e
+        coberturas. O login tambem precisa ter "Escala" liberado na tela de Usuarios do
+        financeiro, senao nem entra.</p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px 16px">
+        ${gente.map(p => `<label class="check"><input type="checkbox" class="cfg-ed" value="${esc(p.id)}"
+            ${marcados.indexOf(p.id) >= 0 ? 'checked' : ''}>
+          <span>${esc(p.nome || p.email)}<span class="sub2">${esc(p.email || '')}</span></span></label>`).join('')}
+      </div>
+      <div style="margin-top:14px"><button class="btn-pri" onclick="salvarEditores()">Salvar quem edita</button></div>
     </div>`;
+}
+
+async function salvarEditores() {
+  if (!ehDono || !(await garantirSessao())) return;
+  const ids = [...document.querySelectorAll('.cfg-ed')].filter(i => i.checked).map(i => i.value);
+  const c = configDaUnidade();
+  const { data, error } = await sb.from('escala_config')
+    .upsert({ unidade_id: unidadeAtual, semanas_padrao: Number(c?.semanas_padrao) || 4,
+              editores: ids, atualizado_em: new Date().toISOString() },
+            { onConflict: 'unidade_id' })
+    .select().single();
+  if (error) { toast('Nao salvou: ' + error.message, 'erro'); return; }
+  CONFIG_ESCALA = (CONFIG_ESCALA || []).filter(x => x.unidade_id !== unidadeAtual).concat(data);
+  atualizarPermissao();
+  pintar(); toast(`Salvo: ${ids.length} pessoa(s) podem editar.`, 'ok');
 }
 
 async function salvarConfig() {
@@ -2790,6 +2849,7 @@ async function salvarConfig() {
     .select().single();
   if (error) { toast('Nao salvou: ' + error.message, 'erro'); return; }
   CONFIG_ESCALA = (CONFIG_ESCALA || []).filter(x => x.unidade_id !== unidadeAtual).concat(data);
+  atualizarPermissao();
   pintar(); toast('Salvo.', 'ok');
 }
 
