@@ -203,6 +203,59 @@ function pintarMural() {
         : MURAL.tipo === 'diarias' ? folhasDiarias(uni)
         : folhasSemana(uni)
     }</div>`;
+  if (MURAL.tipo === 'semana') arrumarPaginas(el);
+}
+
+// ===================================================================
+// ENCAIXE DOS SETORES NAS PAGINAS (folha da semana)
+// -------------------------------------------------------------------
+// Na ordem dos setores, a Supervisao deixava meia pagina em branco e o
+// Atendimento ia sozinho para outra. Aqui cada setor e medido na tela e
+// as paginas sao montadas assim: abre a pagina com o proximo setor da
+// ordem e completa o espaco que sobra com a combinacao de setores mais
+// adiante que mais enche a folha. Nada e fixo: se a equipe muda de
+// tamanho, o encaixe muda junto. O setor continua inteiro.
+// ===================================================================
+const PAGINA_MM = 192;   // A4 deitado, margem de 7mm, com uma folga
+const ENTRE_MM = 6;      // espaco entre dois setores na mesma pagina
+
+function arrumarPaginas(el) {
+  const papel = el.querySelector('.mural-papel');
+  const secs = papel ? [...papel.querySelectorAll(':scope > section.fsem')] : [];
+  if (secs.length < 2) return;
+  const mm = px => px * 25.4 / 96;
+  // na tela a folha tem 10mm de margem em cima e embaixo, e e mais
+  // estreita que no papel: a medida sai um pouco maior, nunca menor
+  const alt = secs.map(s => {
+    const cs = getComputedStyle(s);
+    return mm(s.getBoundingClientRect().height
+      - parseFloat(cs.paddingTop || 0) - parseFloat(cs.paddingBottom || 0));
+  });
+  if (alt.some(h => !(h > 0))) return;          // mural escondido: deixa como esta
+  const falta = secs.map((_, i) => i);
+  const paginas = [];
+  while (falta.length) {
+    const abre = falta.shift();
+    let resta = PAGINA_MM - alt[abre];
+    // a combinacao dos proximos setores que mais enche o resto da pagina
+    // (sao poucos setores: da para testar todas)
+    const cand = falta.filter(i => alt[i] + ENTRE_MM <= resta).slice(0, 14);
+    let melhor = [], soma = 0;
+    for (let m = 1; m < (1 << cand.length); m++) {
+      let t = 0; const pega = [];
+      for (let b = 0; b < cand.length; b++) if (m & (1 << b)) { t += alt[cand[b]] + ENTRE_MM; pega.push(cand[b]); }
+      if (t <= resta && t > soma + 0.01) { soma = t; melhor = pega; }
+    }
+    melhor.forEach(i => falta.splice(falta.indexOf(i), 1));
+    paginas.push([abre].concat(melhor.sort((a, b) => a - b)));
+  }
+  const marca = document.createComment('folhas');
+  papel.insertBefore(marca, secs[0]);
+  paginas.forEach((pg, n) => pg.forEach((i, k) => {
+    secs[i].classList.toggle('nova-pagina', n > 0 && k === 0);
+    papel.insertBefore(secs[i], marca);
+  }));
+  marca.remove();
 }
 
 // ===================================================================

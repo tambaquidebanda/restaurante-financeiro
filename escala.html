@@ -525,6 +525,8 @@
         page-break-inside: avoid; break-inside: avoid; }
       .folha + .folha { margin-top: 9mm; }
       .fsem + .fsem { margin-top: 6mm; }
+      /* pagina montada pelo encaixe (arrumarPaginas): comeca folha nova */
+      .fsem.nova-pagina { page-break-before: always; break-before: page; margin-top: 0; }
       .sem-imprimir { display: none !important; }
       .folha tr { page-break-inside: avoid; break-inside: avoid; }
       .folha tr.lc { page-break-after: avoid; break-after: avoid; }
