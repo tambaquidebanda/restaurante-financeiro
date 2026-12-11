@@ -451,6 +451,9 @@
     .folha td.folga { background: #f4f6f5; color: #7b8984; }
     .folha td.folga .sigla { font-weight: 700; }
     .folha td.vazio { color: #c3ccc8; }
+    /* a linha do nome do setor dentro do thead: sem fundo nem grade */
+    .folha thead tr.ltopo th { background: none; border: 0; padding: 0;
+      text-align: left; font-weight: 400; }
     .folha-legenda { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 4px 16px;
       font-size: 10px; color: #44524c; }
     .tmes td.c .sigla { font-size: 13px; }
@@ -495,12 +498,19 @@
       #mural, #mural * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
       .mural-barra { display: none !important; }
       .mural-papel { padding: 0; gap: 0; display: block; }
+      /* varios setores na mesma pagina. O setor que cabe inteiro numa
+         pagina nunca e partido: se nao cabe no resto desta, vai todo para
+         a proxima. O que nao cabe numa pagina so continua na seguinte com
+         o cabecalho repetido (o nome do setor esta dentro do thead). */
       .folha { width: auto; max-width: none; padding: 0; box-shadow: none; border-radius: 0;
-        page-break-after: always; break-after: page; }
-      .folha:last-child { page-break-after: auto; break-after: auto; }
+        page-break-after: auto; break-after: auto;
+        page-break-inside: avoid; break-inside: avoid; }
+      .folha + .folha { margin-top: 9mm; }
       .sem-imprimir { display: none !important; }
       .folha tr { page-break-inside: avoid; break-inside: avoid; }
+      .folha tr.lc { page-break-after: avoid; break-after: avoid; }
       .folha thead { display: table-header-group; }
+      .folha-legenda { page-break-before: avoid; break-before: avoid; }
     }
     .campo .dica { font-size: 12px; font-weight: 400; color: var(--tinta2); line-height: 1.35; text-transform: none; letter-spacing: 0; }
     /* "de ___ ate ___" numa linha so, com o X de limpar no fim */

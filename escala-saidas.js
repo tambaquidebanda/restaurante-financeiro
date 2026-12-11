@@ -300,6 +300,13 @@ function cabecalhoFolha(uni, setor, periodo) {
   </div>`;
 }
 
+// O nome do setor mora dentro do <thead>: o navegador repete o thead no
+// alto de cada pagina, entao o setor que nao cabe numa folha so continua
+// na seguinte com o nome e os dias em cima.
+function topoNaTabela(uni, setor, periodo, ncols) {
+  return `<tr class="ltopo"><th colspan="${ncols}">${cabecalhoFolha(uni, setor, periodo)}</th></tr>`;
+}
+
 function legendaFolha(codigos) {
   const ts = [...new Set(codigos)].map(c => turnoDe(c)).filter(Boolean)
     .sort((a, b) => (a.ordem || 0) - (b.ordem || 0));
@@ -364,8 +371,9 @@ function folhasSemana(uni) {
     }).join('');
 
     return `<section class="folha">
-      ${cabecalhoFolha(uni, st.nome, `Semana de ${dataBR(dias[0])} a ${dataBR(dias[6])}`)}
-      <table class="tsem"><thead><tr><th class="n">Nome</th>${thead}</tr></thead>
+      <table class="tsem"><thead>
+        ${topoNaTabela(uni, st.nome, `Semana de ${dataBR(dias[0])} a ${dataBR(dias[6])}`, 8)}
+        <tr><th class="n">Nome</th>${thead}</tr></thead>
         <tbody>${corpo}</tbody></table>
       ${legendaFolha(usados)}
     </section>`;
@@ -429,8 +437,9 @@ function folhasMes(uni) {
         ? `${dataBR(dias[0])} a ${dataBR(dias[dias.length - 1])}`
         : rotuloPeriodoCurto();
       folhas.push(`<section class="folha">
-        ${cabecalhoFolha(uni, st.nome, titulo)}
-        <table class="tmes"><thead><tr><th class="n">Nome</th>${thead}</tr></thead>
+        <table class="tmes"><thead>
+          ${topoNaTabela(uni, st.nome, titulo, dias.length + 1)}
+          <tr><th class="n">Nome</th>${thead}</tr></thead>
           <tbody>${corpo}</tbody></table>
         ${k === metades.length - 1 ? legendaFolha(usados) : ''}
       </section>`);
