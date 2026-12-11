@@ -265,14 +265,8 @@ function vagasDoCargo(cargoId, dias) {
 
 // --- quem entra na folha, agrupado por setor e cargo --------------
 function blocosDoMural(dias) {
-  // Afastado pelo INSS aparece na Grade como AF, mas no papel nao: quem
-  // esta afastado o periodo impresso todo sai da folha. Se o afastamento
-  // comecar no meio do periodo, a pessoa fica, com AF a partir do dia.
-  const ini = dias && dias.length ? dias[0] : primeiroDia();
-  const fim = dias && dias.length ? dias[dias.length - 1] : ultimoDia();
   const pessoas = equipeDaUnidade()
-    .filter(naEscala)
-    .filter(p => !(Regras.ehAfastINSS(p) && Regras.foraDoPeriodoTodo(p, ini, fim)));
+    .filter(naEscala);
   return setoresDaUnidade()
     .filter(st => !MURAL.setorId || st.id === MURAL.setorId)
     .map(st => {

@@ -337,9 +337,9 @@ function naEscala(f) {
   if (!f) return false;
   if (f.status === 'desligado' || f.tipo_contrato === 'diarista') return false;
   if (f.status !== 'afastado') return true;
-  // Afastado pelo INSS (10/12/2026): aparece na grade como AF, para
-  // ninguem achar que sumiu - mas nao conta na equipe nem gera aviso.
-  if (Regras.ehAfastINSS(f)) return true;
+  // Afastado pelo INSS (11/12/2026): some da grade e do papel como
+  // qualquer afastado do periodo todo - nao se conta com ele, e quando
+  // voltar o status volta para ativo. O aviso no alto diz quem saiu.
   return !Regras.foraDoPeriodoTodo(f, primeiroDia(), ultimoDia());
 }
 
