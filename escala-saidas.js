@@ -212,8 +212,9 @@ function pintarMural() {
 // Na ordem dos setores, a Supervisao deixava meia pagina em branco e o
 // Atendimento ia sozinho para outra. Aqui cada setor e medido na tela e
 // as paginas sao montadas assim: abre a pagina com o proximo setor da
-// ordem e completa o espaco que sobra com a combinacao de setores mais
-// adiante que mais enche a folha. Nada e fixo: se a equipe muda de
+// ordem, poe os que vem logo depois enquanto couberem e completa o
+// espaco que sobra com a combinacao de setores mais adiante que mais
+// enche a folha. Quem decide o que vai junto e a ordem da tela Setores. Nada e fixo: se a equipe muda de
 // tamanho, o encaixe muda junto. O setor continua inteiro.
 // ===================================================================
 const PAGINA_MM = 192;   // A4 deitado, margem de 7mm, com uma folga
@@ -237,6 +238,14 @@ function arrumarPaginas(el) {
   while (falta.length) {
     const abre = falta.shift();
     let resta = PAGINA_MM - alt[abre];
+    // primeiro, os setores que vem logo em seguida na ordem, enquanto
+    // couberem: a ordem dos setores (tela Setores) e quem manda o que
+    // abre a primeira pagina
+    const seguidos = [];
+    while (falta.length && alt[falta[0]] + ENTRE_MM <= resta) {
+      resta -= alt[falta[0]] + ENTRE_MM;
+      seguidos.push(falta.shift());
+    }
     // a combinacao dos proximos setores que mais enche o resto da pagina
     // (sao poucos setores: da para testar todas)
     const cand = falta.filter(i => alt[i] + ENTRE_MM <= resta).slice(0, 14);
@@ -247,7 +256,7 @@ function arrumarPaginas(el) {
       if (t <= resta && t > soma + 0.01) { soma = t; melhor = pega; }
     }
     melhor.forEach(i => falta.splice(falta.indexOf(i), 1));
-    paginas.push([abre].concat(melhor.sort((a, b) => a - b)));
+    paginas.push([abre].concat(seguidos, melhor.sort((a, b) => a - b)));
   }
   const marca = document.createComment('folhas');
   papel.insertBefore(marca, secs[0]);
