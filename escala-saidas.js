@@ -307,6 +307,27 @@ function topoNaTabela(uni, setor, periodo, ncols) {
   return `<tr class="ltopo"><th colspan="${ncols}">${cabecalhoFolha(uni, setor, periodo)}</th></tr>`;
 }
 
+// Cada cargo vira blocos que o papel nao parte: o nome do cargo com as
+// 3 primeiras pessoas, e as 3 ultimas. Assim nunca sobram 1 ou 2 pessoas
+// do cargo sozinhas numa folha e o resto na outra; cargo de ate 6
+// pessoas vai inteiro. linhas: [{ cargo: bool, html }]
+function corpoPorCargo(linhas) {
+  const grupos = [];
+  linhas.filter(l => l.html).forEach(l => {
+    if (l.cargo || !grupos.length) grupos.push([]);
+    grupos[grupos.length - 1].push(l.html);
+  });
+  const tb = (rs, junto) => rs.length
+    ? `<tbody${junto ? ' class="junto"' : ''}>${rs.join('')}</tbody>` : '';
+  return grupos.map(g => {
+    const temCab = g.length && g[0].indexOf('class="lc') >= 0;
+    const ini = temCab ? 4 : 3;              // cabecalho + 3 pessoas
+    if (g.length <= ini + 3) return tb(g, true);
+    return tb(g.slice(0, ini), true) + tb(g.slice(ini, g.length - 3), false)
+      + tb(g.slice(g.length - 3), true);
+  }).join('');
+}
+
 function legendaFolha(codigos) {
   const ts = [...new Set(codigos)].map(c => turnoDe(c)).filter(Boolean)
     .sort((a, b) => (a.ordem || 0) - (b.ordem || 0));
@@ -339,7 +360,7 @@ function folhasSemana(uni) {
         ${f ? `<div class="fn">${esc(f.nome || 'feriado')}</div>` : ''}</th>`;
     }).join('');
 
-    const corpo = linhas.map(l => {
+    const corpo = corpoPorCargo(linhas.map(l => ({ cargo: !!l.cargo, html: (() => {
       if (l.cargo) return `<tr class="lc"><td colspan="8">${esc(l.cargo)}${
         l.diarias ? ` &middot; ${l.diarias} diaria${l.diarias > 1 ? 's' : ''} na semana` : ''}</td></tr>`;
       if (l.vaga) {
@@ -368,13 +389,13 @@ function folhasSemana(uni) {
           ${cob ? `<span class="h cob">${esc(cob)}</span>` : ''}</td>`;
       }).join('');
       return `<tr><th class="n">${esc(nomeExibido(p.nome))}</th>${cels}</tr>`;
-    }).join('');
+    })() })));
 
     return `<section class="folha">
       <table class="tsem"><thead>
         ${topoNaTabela(uni, st.nome, `Semana de ${dataBR(dias[0])} a ${dataBR(dias[6])}`, 8)}
         <tr><th class="n">Nome</th>${thead}</tr></thead>
-        <tbody>${corpo}</tbody></table>
+        ${corpo}</table>
       ${legendaFolha(usados)}
     </section>`;
   }).join('');
@@ -407,7 +428,7 @@ function folhasMes(uni) {
           <div class="nd">${iso.slice(8)}</div></th>`;
       }).join('');
 
-      const corpo = linhas.map(l => {
+      const corpo = corpoPorCargo(linhas.map(l => ({ cargo: !!l.cargo, html: (() => {
         if (l.cargo) return `<tr class="lc"><td colspan="${dias.length + 1}">${esc(l.cargo)}${
           l.diarias ? ` &middot; ${l.diarias} diaria${l.diarias > 1 ? 's' : ''} no periodo` : ''}</td></tr>`;
         if (l.vaga) {
@@ -431,7 +452,7 @@ function folhasMes(uni) {
             cod ? `<span class="sigla">${esc(cod)}</span>` : '&middot;'}</td>`;
         }).join('');
         return `<tr><th class="n">${esc(nomeExibido(p.nome))}</th>${cels}</tr>`;
-      }).join('');
+      })() })));
 
       const titulo = metades.length > 1
         ? `${dataBR(dias[0])} a ${dataBR(dias[dias.length - 1])}`
@@ -440,7 +461,7 @@ function folhasMes(uni) {
         <table class="tmes"><thead>
           ${topoNaTabela(uni, st.nome, titulo, dias.length + 1)}
           <tr><th class="n">Nome</th>${thead}</tr></thead>
-          <tbody>${corpo}</tbody></table>
+          ${corpo}</table>
         ${k === metades.length - 1 ? legendaFolha(usados) : ''}
       </section>`);
     });

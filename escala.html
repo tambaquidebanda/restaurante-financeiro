@@ -509,6 +509,9 @@
       .sem-imprimir { display: none !important; }
       .folha tr { page-break-inside: avoid; break-inside: avoid; }
       .folha tr.lc { page-break-after: avoid; break-after: avoid; }
+      /* bloco do cargo (ver corpoPorCargo): nao sobra 1 ou 2 pessoas
+         separadas do resto do cargo */
+      .folha tbody.junto { page-break-inside: avoid; break-inside: avoid; }
       .folha thead { display: table-header-group; }
       .folha-legenda { page-break-before: avoid; break-before: avoid; }
     }
