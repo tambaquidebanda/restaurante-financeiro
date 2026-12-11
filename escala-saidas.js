@@ -218,20 +218,19 @@ function pintarMural() {
 // tamanho, o encaixe muda junto. O setor continua inteiro.
 // ===================================================================
 const PAGINA_MM = 192;   // A4 deitado, margem de 7mm, com uma folga
-const ENTRE_MM = 6;      // espaco entre dois setores na mesma pagina
+const ENTRE_MM = 4;      // espaco entre dois setores na mesma pagina
 
 function arrumarPaginas(el) {
   const papel = el.querySelector('.mural-papel');
   const secs = papel ? [...papel.querySelectorAll(':scope > section.fsem')] : [];
   if (secs.length < 2) return;
   const mm = px => px * 25.4 / 96;
-  // na tela a folha tem 10mm de margem em cima e embaixo, e e mais
-  // estreita que no papel: a medida sai um pouco maior, nunca menor
-  const alt = secs.map(s => {
-    const cs = getComputedStyle(s);
-    return mm(s.getBoundingClientRect().height
-      - parseFloat(cs.paddingTop || 0) - parseFloat(cs.paddingBottom || 0));
-  });
+  // mede com a folha na largura do papel (A4 deitado menos as margens),
+  // sem a moldura da tela: na tela ela e mais estreita, o texto quebra
+  // mais e o setor parecia maior do que sai impresso
+  papel.classList.add('medindo');
+  const alt = secs.map(s => mm(s.getBoundingClientRect().height));
+  papel.classList.remove('medindo');
   if (alt.some(h => !(h > 0))) return;          // mural escondido: deixa como esta
   const falta = secs.map((_, i) => i);
   const paginas = [];

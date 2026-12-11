@@ -474,6 +474,9 @@
     .fsem .folha-uni { font-size: 11px; }
     .fsem .folha-periodo { font-size: 13px; }
     .fsem .folha-legenda { margin-top: 4px; font-size: 9px; }
+    /* so durante a medida do encaixe (arrumarPaginas): a folha como no papel */
+    .mural-papel.medindo .fsem { width: 283mm; max-width: none; padding: 0;
+      box-shadow: none; border-radius: 0; }
     .tmes td.c .sigla { font-size: 13px; }
     .tmes th.n { width: 44mm; font-size: 12px; }
 
@@ -524,7 +527,7 @@
         page-break-after: auto; break-after: auto;
         page-break-inside: avoid; break-inside: avoid; }
       .folha + .folha { margin-top: 9mm; }
-      .fsem + .fsem { margin-top: 6mm; }
+      .fsem + .fsem { margin-top: 4mm; }
       /* pagina montada pelo encaixe (arrumarPaginas): comeca folha nova */
       .fsem.nova-pagina { page-break-before: always; break-before: page; margin-top: 0; }
       .sem-imprimir { display: none !important; }
