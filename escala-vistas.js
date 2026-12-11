@@ -218,11 +218,41 @@ function blocoSemana(d, dom, comSetas) {
     </th>${cels}</tr>`;
   };
 
+  // quem vem de outra unidade cobrir um cargo deste setor: so le, a
+  // escala dela e feita na unidade dela
+  const linhaVisita = (v) => {
+    const cels = dias.map(iso => {
+      const cod = v.porDia[iso];
+      const t = cod ? turnoDe(cod) : null;
+      if (!cod) return `<td class="vs-cel vazia fixo"><span class="vs-vazia">&nbsp;</span></td>`;
+      const cor = corDoTurno(t, cod);
+      return `<td class="vs-cel trab fixo" style="background:${esc(tomClaro(cor))};color:${esc(tomEscuro(cor))}"
+                  title="vem de ${esc(v.casa)}: a escala dela e feita la">
+        <span class="vs-cod">${esc(cod)}</span>
+        <span class="vs-nome">${esc(t ? t.nome : cod)}</span>
+        ${t && t.trabalha ? `<span class="vs-h">${hhmm(t.hora_inicio)}</span>
+                             <span class="vs-h">${hhmm(t.hora_fim)}</span>` : ''}
+        <span class="vs-cobre">vem de ${esc(v.casa)}</span></td>`;
+    }).join('');
+    const cg = corDoCargo(v.cargo_id);
+    return `<tr><th class="vs-pessoa ${cg ? 'cg' : ''}" ${cg ? `style="--cg:${esc(cg)}"` : ''}>
+      <span class="vs-linha">
+        <span class="vs-av">${esc(iniciais(nomeExibido(v.pessoa.nome)))}</span>
+        <span class="vs-txt">
+          <span class="vs-n">${esc(nomeExibido(v.pessoa.nome))}</span>
+          <span class="vs-f">${esc((cargoDe(v.cargo_id) || {}).nome || '')} &middot; de ${esc(v.casa)}</span>
+        </span>
+      </span>
+    </th>${cels}</tr>`;
+  };
+
   const blocos = setoresDaUnidade().map(st => {
     const gente = gentedoSetor(st, dias);
-    if (!gente.length) return '';
+    const visitas = cargosDaUnidade().filter(c => c.setor_id === st.id)
+      .flatMap(c => visitasDoCargo(c.id, dias));
+    if (!gente.length && !visitas.length) return '';
     return `<tr class="vs-setor"><th colspan="8">${esc(st.nome)}</th></tr>`
-      + gente.map(linha).join('');
+      + gente.map(linha).join('') + visitas.map(linhaVisita).join('');
   }).join('');
 
   return `

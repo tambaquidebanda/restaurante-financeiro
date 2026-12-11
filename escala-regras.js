@@ -113,6 +113,12 @@ const Regras = (function () {
   //                dias_semana,turno,ativo}]   quem cobre quem (item 10)
   //   dias      { 'pessoaId|AAAA-MM-DD': 'M' }   o mes sendo montado
   //   prefixo   { 'pessoaId|AAAA-MM-DD': 'M' }   dias ja fechados antes do mes
+  //   visitantes [pessoa]   gente de OUTRA unidade que vem cobrir aqui; o
+  //               dia dela chega em `dias` (no turno daqui) e a cobertura
+  //               em `coberturas`, um dia por linha. Nao se cobra dela
+  //               nenhuma regra pessoal - isso e da escala da casa dela.
+  //   saidas    [{pessoa_id,cod,dias,sempre,coberto}]  gente DAQUI que cobre
+  //               a folga de alguem em outra unidade (so para avisar)
   //   inicio,fim 'AAAA-MM-DD'
   // ---------------------------------------------------------------
 
@@ -577,8 +583,10 @@ const Regras = (function () {
         const ehOTurnoDoDia = (turnoUnicoDoDia !== undefined && cod === turnoUnicoDoDia)
                            || fechaCedoDe[iso] !== undefined;
 
-        // regra 10 - turno permitido para esta pessoa
-        if (!ehOTurnoDoDia) {
+        // regra 10 - turno permitido para esta pessoa. O codigo de
+        // "trabalho em outra unidade" nao entra: ele vem da cobertura
+        // entre unidades, nao da lista de turnos da ficha.
+        if (!ehOTurnoDoDia && !t.outra_unidade_id) {
           if (p.turno_fixo && cod !== p.turno_fixo) {
             avisar(10, 'erro', p, iso,
               `${dataBR(iso)}: tem turno fixo ${p.turno_fixo} e recebeu ${cod}.`);
@@ -1033,7 +1041,8 @@ const Regras = (function () {
     const posto = {};         // 'pessoaId|iso' -> {cargo_id, rotulo, sai}
     (ctx.coberturas || []).forEach(cb => {
       if (cb.ativo === false) return;
-      const p = pessoas.find(x => x.id === cb.funcionario_id);
+      const p = pessoas.find(x => x.id === cb.funcionario_id)
+        || (ctx.visitantes || []).find(x => x.id === cb.funcionario_id);
       if (!p || !cb.cargo_id) return;
       const de = cb.data_inicio > ctx.inicio ? cb.data_inicio : ctx.inicio;
       const ate = cb.data_fim < ctx.fim ? cb.data_fim : ctx.fim;
@@ -1048,10 +1057,29 @@ const Regras = (function () {
       });
     });
 
+    // ---- regra 17: cobertura em outra unidade marcada como "sempre" ----
+    // No dia em que quem ela cobre folga la, ela tem de estar com o codigo
+    // da outra unidade. "Quando der" nao avisa aqui: o que faltar aparece
+    // como diaria na outra unidade.
+    (ctx.saidas || []).forEach(sd => {
+      if (!sd.sempre) return;
+      const p = pessoas.find(x => x.id === sd.pessoa_id);
+      if (!p) return;
+      (sd.dias || []).forEach(iso => {
+        if (iso < ctx.inicio || iso > ctx.fim) return;
+        const cod = codigoEm(p.id, iso);
+        if (cod === sd.cod) return;
+        avisar(17, 'aviso', p, iso,
+          `${dataBR(iso)}: devia cobrir ${sd.coberto || 'a folga'} na outra unidade`
+          + ` (codigo ${sd.cod}) e esta com ${cod || 'nada'}.`);
+      });
+    });
+
     // quais turnos atendem uma exigencia
     const aceitaDe = (c) => (cod) => {
       const t = turnoPor[cod];
       if (!t || !t.trabalha) return false;
+      if (t.outra_unidade_id) return false;     // esta trabalhando na outra unidade
       return (c.turnos && c.turnos.length) ? c.turnos.includes(cod) : true;
     };
 

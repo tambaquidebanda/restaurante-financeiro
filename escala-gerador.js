@@ -58,6 +58,10 @@ const Gerador = (function () {
                       // faltar num dia comum, entao o gerador tira a
                       // folga do feriado antes de abrir o buraco.
     folgaFeriado: 8,  // folgou num feriado tendo outro dia na semana.
+    // ---- cobertura em outra unidade, "quando der" ----
+    // Abaixo da diaria da casa (1000): a casa da pessoa vem primeiro.
+    // O que ela nao cobrir vira diaria na outra unidade.
+    foraDaCasa: 600,
                       // Pequeno de proposito: so desempata, nao briga
                       // com folga seguida (12) nem com o grupo (25).
     revezaTurno: 8,   // a 2a vez que a MESMA pessoa sai do turno dela no
@@ -181,7 +185,21 @@ const Gerador = (function () {
     const setorIds = Array.isArray(setorId) ? setorId : [setorId];
     const turnoPor = {};
     (ctx.turnos || []).forEach(t => { turnoPor[t.codigo] = t; });
-    const trabalhaveis = (ctx.turnos || []).filter(t => t.trabalha);
+    // O codigo "trabalho em outra unidade" (P10 no Centro, CT no Parque 10)
+    // conta como dia trabalhado, mas nunca cobre posto desta unidade e so
+    // existe nos dias da cobertura entre unidades - fica fora da lista geral.
+    const trabalhaveis = (ctx.turnos || []).filter(t => t.trabalha && !t.outra_unidade_id);
+    // 'pessoaId|iso' -> { cod, sempre }: dia em que a pessoa daqui cobre
+    // alguem de outra unidade (folga de quem ela cobre, la)
+    const saidaEm = {};
+    (ctx.saidas || []).forEach(sd => (sd.dias || []).forEach(iso => {
+      saidaEm[sd.pessoa_id + '|' + iso] = sd;
+    }));
+    // 'cargoId|iso' -> [turno]: quem vem de outra unidade cobrir aqui
+    const visitaEm = {};
+    (ctx.visitas || []).forEach(v => {
+      (visitaEm[v.cargo_id + '|' + v.data] = visitaEm[v.cargo_id + '|' + v.data] || []).push(v.turno);
+    });
 
     const cargos = (ctx.cargos || []).filter(c => setorIds.indexOf(c.setor_id) >= 0);
     const idsCargo = new Set(cargos.map(c => c.id));
@@ -522,7 +540,10 @@ const Gerador = (function () {
           if (turnoPor[cod]) cedo.push(turnoPor[cod]);
         });
       }
-      ativos.push({ p, turnos: ts.concat(extra, cedo), turnosBase: ts, idx: ativos.length });
+      // o codigo de outra unidade, so para quem tem cobertura la
+      const fora = [...new Set((ctx.saidas || []).filter(sd => sd.pessoa_id === p.id)
+        .map(sd => sd.cod))].map(cod => turnoPor[cod]).filter(Boolean);
+      ativos.push({ p, turnos: ts.concat(extra, cedo, fora), turnosBase: ts, idx: ativos.length });
     });
     const porIdPessoa = {};
     ativos.forEach(a => { porIdPessoa[a.p.id] = a; });
@@ -584,6 +605,12 @@ const Gerador = (function () {
     // especial, so o turno do dia; nos outros, a lista normal dela.
     const podeNoDia = (a, iso, cod) => {
       if (foraPelaOrigem(a.p, iso)) return false;
+      // trabalho em outra unidade: so no dia em que quem ela cobre folga la
+      const tu = turnoPor[cod];
+      if (tu && tu.outra_unidade_id) {
+        const sd = saidaEm[a.p.id + '|' + iso];
+        return !!sd && sd.cod === cod;
+      }
       const esp = especialDe[iso];
       if (esp !== undefined) return cod === esp;
       const base = a.turnosBase || a.turnos;
@@ -615,6 +642,29 @@ const Gerador = (function () {
           const Lc = Linha();
           Lc.add(1, vw(a.idx, d));
           por(Lc, '= 1', 'convocada#' + a.idx);
+        }
+      });
+    });
+
+    // ---- cobertura em outra unidade ----
+    // "sempre": no dia em que quem ela cobre folga la, ela vai (ordem;
+    // so cede se nao houver escala nenhuma assim). "quando der": vai se
+    // a casa dela nao precisar mais - nao ir custa menos que uma diaria
+    // daqui, e la vira diaria.
+    ativos.forEach(a => {
+      datas.forEach((iso, d) => {
+        const sd = saidaEm[a.p.id + '|' + iso];
+        if (!sd || fixo(a.p.id, iso)) return;
+        if (!podeNoDia(a, iso, sd.cod)) return;
+        const x = vx(a.idx, d, sd.cod);
+        if (sd.sempre) {
+          const L = Linha(); L.add(1, x);
+          por(L, '= 1', 'outra-unidade#' + a.idx);
+        } else {
+          const f = `fu${a.idx}_${d}`;
+          bin.add(f); obj.add(PESO.foraDaCasa, f);
+          const L = Linha(); L.add(1, x); L.add(1, f);
+          por(L, '>= 1', 'fora-quando-der');
         }
       });
     });
@@ -1930,6 +1980,10 @@ const Gerador = (function () {
           if (!a) { c0 += aceita(fixo(p.id, iso)) ? 1 : 0; return; }
           cods.forEach(cod => { c0 += poe(L, 1, trabT(a, d, cod)); });
         });
+        // mais quem vem de outra unidade cobrir este cargo hoje (ja
+        // decidido na escala da casa dela)
+        const deFora = (visitaEm[c.cargo_id + '|' + iso] || []).filter(cod => aceita(cod)).length;
+        c0 += deFora;
 
         // menos quem do meu cargo foi emprestado para outro posto hoje
         (emprestado[c.cargo_id + '|' + d] || []).forEach(e => {
@@ -1962,7 +2016,7 @@ const Gerador = (function () {
           (emprestado[c.cargo_id + '|' + d] || []).forEach(e => {
             if (aceita(e.cod)) Lv.add(-1, e.z);
           });
-          por(Lv, '<= ' + ((c.minimo || 0) - cv), 'z-so-na-folga');
+          por(Lv, '<= ' + ((c.minimo || 0) - cv - deFora), 'z-so-na-folga');
         }
 
         // Quando o cadastro NOMEIA quem cobre este posto, isso e uma
@@ -2304,6 +2358,8 @@ onmessage = function (ev) {
     'rodizio': 40000,
     'domingo': 30000,
     'folga-emendada': 15000,
+    // cobertura "sempre" em outra unidade (a Jessica nas folgas do Victor)
+    'outra-unidade': 40000,
   };
 
   // `tirar(r, i)` opcional: linhas a jogar fora de vez. Serve para a
@@ -2391,7 +2447,7 @@ onmessage = function (ev) {
                  'carrega-mesa', 'semana', 'folga-colada', 'folga-permitida', 'domingo-justo',
                  'cobertura-manual', 'z-so-na-folga', 'turno-fixo',
                  'seguidos', 'par', 'piso-semana', 'semana-parcial',
-                 'rodizio', 'domingo', 'folga-emendada'];
+                 'rodizio', 'domingo', 'folga-emendada', 'outra-unidade'];
 
   // Devolve { familia, idx[] } ou null se nem tirando uma familia inteira fecha.
   async function porQueNaoFecha(m, segundos) {

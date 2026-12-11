@@ -169,6 +169,7 @@ async function carregarGrade(alvo) {
       (ds || []).forEach(d => { PREFIXO[d.funcionario_id + '|' + d.data] = d.codigo; });
     }
     Object.assign(PREFIXO, IMPORTADOS);
+    await carregarDeFora();
   } catch (e) {
     gradeErro = e.message || String(e);
   }
@@ -207,6 +208,146 @@ function coberturasDoPeriodo() {
     && c.data_inicio <= ultimoDia() && c.data_fim >= primeiroDia());
 }
 
+// ===================================================================
+// COBERTURA ENTRE UNIDADES
+// -------------------------------------------------------------------
+// Uma linha de "Quem cobre quem" cuja pessoa e de outra unidade liga as
+// duas escalas (a Iana do Centro nas folgas da Zuleide no Parque 10; a
+// Jessica do Parque 10 nas folgas do Victor no Centro). Cada unidade le
+// da outra so o que precisa, como esta gravado:
+//   - na casa de quem cobre: as folgas de quem e coberto, la. Nesses dias
+//     ela pode receber o codigo "trabalho em outra unidade" (P10, CT).
+//   - onde a cobertura acontece: os dias em que a escala da casa dela
+//     diz que ela vem. Esses dias fecham a cobertura do cargo aqui.
+// ===================================================================
+let DE_FORA = {};   // 'pessoaId|iso' -> codigo gravado na escala da outra unidade
+let VISITAS = [];   // [{ pessoa, cargo_id, data, turno }] quem vem de fora cobrir aqui
+let SAIDAS = [];    // [{ pessoa_id, cod, dias, sempre, coberto }] gente daqui que vai la
+
+function unidadeDaPessoa(pid) { return (EQUIPE.find(p => p.id === pid) || {}).unidade_id; }
+
+function coberturasCruzadas() {
+  return (QUEM_COBRE || []).filter(c => {
+    if (c.ativo === false) return false;
+    if (c.data_inicio > ultimoDia() || c.data_fim < primeiroDia()) return false;
+    const casa = unidadeDaPessoa(c.funcionario_id);
+    if (!casa || casa === c.unidade_id) return false;
+    return c.unidade_id === unidadeAtual || casa === unidadeAtual;
+  });
+}
+
+// o codigo que, na escala da unidade `casa`, quer dizer "trabalhando na
+// unidade `destino`"
+function codigoNaOutraUnidade(casa, destino) {
+  const t = TURNOS.find(x => x.unidade_id === casa && x.outra_unidade_id === destino);
+  return t ? t.codigo : null;
+}
+
+function setorFechadoEm(uni, setorId, iso) {
+  return (ESPECIAIS || []).some(e => e.unidade_id === uni && e.data === iso
+    && (e.setores_fora || []).indexOf(setorId) >= 0);
+}
+
+async function carregarDeFora() {
+  DE_FORA = {}; VISITAS = []; SAIDAS = [];
+  const cruz = coberturasCruzadas();
+  if (!cruz.length) return;
+  const porUni = {};                     // unidade -> Set(pessoaId) a ler la
+  const quer = (u, pid) => { (porUni[u] = porUni[u] || new Set()).add(pid); };
+  cruz.forEach(c => {
+    if (c.unidade_id === unidadeAtual) quer(unidadeDaPessoa(c.funcionario_id), c.funcionario_id);
+    else if (c.coberto_id) quer(c.unidade_id, c.coberto_id);
+  });
+  for (const uni of Object.keys(porUni)) {
+    const { data: vs } = await sb.from('escala_versoes').select('id')
+      .eq('unidade_id', uni).neq('status', 'arquivada')
+      .lte('data_inicio', ultimoDia()).gte('data_fim', primeiroDia());
+    const ids = (vs || []).map(v => v.id);
+    if (!ids.length) continue;
+    const ds = await sel('escala_dias', 'funcionario_id,data,codigo',
+      q => q.in('versao_id', ids).in('funcionario_id', [...porUni[uni]])
+            .gte('data', primeiroDia()).lte('data', ultimoDia())
+            .order('funcionario_id').order('data'));
+    (ds || []).forEach(d => { DE_FORA[d.funcionario_id + '|' + d.data] = d.codigo; });
+  }
+  montarDeFora(cruz);
+}
+
+function montarDeFora(cruz) {
+  VISITAS = []; SAIDAS = [];
+  const dias = Regras.listaDeDatas(primeiroDia(), ultimoDia());
+  const vale = (c, iso) => iso >= c.data_inicio && iso <= c.data_fim
+    && (!c.dias_semana || !c.dias_semana.length || c.dias_semana.indexOf(Regras.diaSemana(iso)) >= 0);
+  cruz.forEach(c => {
+    const casa = unidadeDaPessoa(c.funcionario_id);
+    const quem = EQUIPE.find(x => x.id === c.funcionario_id);
+    const coberto = c.coberto_id ? EQUIPE.find(x => x.id === c.coberto_id) : null;
+    if (c.unidade_id === unidadeAtual) {
+      // vem de fora: conta no dia em que a escala da casa dela diz que
+      // ela esta aqui, no turno daqui escolhido na cobertura
+      const turno = c.turno || (coberto && coberto.turno_padrao) || null;
+      dias.forEach(iso => {
+        if (!vale(c, iso)) return;
+        const cod = DE_FORA[c.funcionario_id + '|' + iso];
+        const t = TURNOS.find(x => x.unidade_id === casa && x.codigo === cod);
+        if (!t || t.outra_unidade_id !== unidadeAtual) return;
+        VISITAS.push({ pessoa: quem, cargo_id: c.cargo_id, data: iso, turno });
+      });
+      return;
+    }
+    // vai daqui para la: nos dias de folga de quem ela cobre, la
+    const cod = codigoNaOutraUnidade(unidadeAtual, c.unidade_id);
+    if (!cod) return;
+    const st = (cargoDe(c.cargo_id) || {}).setor_id;
+    const lista = dias.filter(iso => {
+      if (!vale(c, iso)) return false;
+      if (setorFechadoEm(c.unidade_id, st, iso)) return false;   // la nem abre
+      if (!c.nas_folgas) return true;
+      if (!coberto) return false;
+      const cc = Regras.afastadoEm(coberto, iso) || DE_FORA[coberto.id + '|' + iso];
+      if (!cc) return false;
+      const tt = TURNOS.find(x => x.unidade_id === c.unidade_id && x.codigo === cc);
+      return !!tt && !tt.trabalha;
+    });
+    if (lista.length) SAIDAS.push({ pessoa_id: c.funcionario_id, cod, dias: lista,
+      sempre: (c.prioridade || 'sempre') !== 'quando_der',
+      coberto: coberto ? nomeExibido(coberto.nome) : null });
+  });
+}
+
+// quem vem de outra unidade cobrir um cargo, nos dias pedidos, para as
+// telas e a folha mostrarem a pessoa embaixo do cargo que ela cobre
+//   -> [{ pessoa, cargo_id, casa, porDia: { iso: turno } }]
+function visitasDoCargo(cargoId, dias) {
+  const dentro = new Set(dias || []);
+  const por = {};
+  VISITAS.forEach(v => {
+    if (v.cargo_id !== cargoId || !dentro.has(v.data) || !v.pessoa) return;
+    const k = v.pessoa.id;
+    if (!por[k]) por[k] = { pessoa: v.pessoa, cargo_id: cargoId,
+                            casa: nomeUnidade(v.pessoa.unidade_id), porDia: {} };
+    por[k].porDia[v.data] = v.turno;
+  });
+  return Object.keys(por).map(k => por[k])
+    .sort((a, b) => (a.pessoa.nome || '').localeCompare(b.pessoa.nome || '', 'pt-BR'));
+}
+
+// o que a outra unidade acrescenta ao validador desta
+function ctxDeFora(dias, coberturas) {
+  const diasV = Object.assign({}, dias);
+  VISITAS.forEach(v => { if (v.turno) diasV[v.pessoa.id + '|' + v.data] = v.turno; });
+  const vistos = {};
+  VISITAS.forEach(v => { vistos[v.pessoa.id] = v.pessoa; });
+  return {
+    dias: diasV,
+    visitantes: Object.keys(vistos).map(k => vistos[k]),
+    coberturas: (coberturas || []).concat(VISITAS.map(v => ({
+      funcionario_id: v.pessoa.id, cargo_id: v.cargo_id, data_inicio: v.data,
+      data_fim: v.data, turno: v.turno, ativo: true }))),
+    saidas: SAIDAS,
+  };
+}
+
 function revalidar() {
   if (!gradeIni) return;
   gradeDiag = Regras.validar({
@@ -218,8 +359,8 @@ function revalidar() {
     feriados: FERIADOS.filter(f => f.unidade_id === unidadeAtual),
     especiais: ESPECIAIS.filter(e => e.unidade_id === unidadeAtual),
     dispensas: dispensasDaEscala(),
-    coberturas: coberturasDoPeriodo(),
-    dias: GRADE, prefixo: PREFIXO,
+    ...ctxDeFora(GRADE, coberturasDoPeriodo()),
+    prefixo: PREFIXO,
     inicio: inicioDaEscala(), fim: ultimoDia(),
   });
 }
@@ -708,6 +849,7 @@ function painelProblemas(d) {
     4: 'Regra 4 - no maximo 6 dias seguidos', 5: 'Regra 5 - domingo de folga (fora do Salao: trabalha 3, folga 1)',
     6: 'Regra 6 - 11h de descanso entre jornadas', 7: 'Regra 7 - 35h em volta de folga unica',
     9: 'Regra 9 - de ferias ou afastado nao entra', 10: 'Regra 10 - turno permitido para a pessoa',
+    17: 'Regra 17 - cobertura em outra unidade',
   };
   return Object.keys(porRegra).sort((a, b) => a - b).map(r => {
     const lista = porRegra[r];
@@ -1450,6 +1592,10 @@ function contextoGerador(manuais, marcados, de, poupa) {
     especiais: ESPECIAIS.filter(e => e.unidade_id === unidadeAtual),
     dispensas: dispensasDaEscala(),
     coberturas: coberturasDoPeriodo(),
+    // cobertura entre unidades: quem vem cobrir aqui (ja decidido na
+    // escala da casa dela) e quem daqui vai cobrir folga la
+    visitas: VISITAS.map(v => ({ cargo_id: v.cargo_id, data: v.data, turno: v.turno })),
+    saidas: SAIDAS,
     fixos, inicio: ini, fim,
   };
 }
@@ -1672,7 +1818,8 @@ async function rodarGerador() {
     // 12x36. Sem eles o validador acha que o Salao nao reveza e cobra
     // de todo mundo a semana da 5x2.
     setores: ctx.setores,
-    dias: previa, prefixo: PREFIXO,
+    ...ctxDeFora(previa, ctx.coberturas),
+    prefixo: PREFIXO,
     inicio: ctx.inicio, fim: ctx.fim,
   });
   const erros = diag.problemas.filter(p => p.nivel === 'erro');

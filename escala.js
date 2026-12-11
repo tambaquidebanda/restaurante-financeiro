@@ -1453,7 +1453,8 @@ function telaTurnos() {
   const trab = ts.filter(t => t.trabalha), naoTrab = ts.filter(t => !t.trabalha);
   const linha = (t) => `<tr class="${ehAdmin ? 'clicavel' : ''}" ${ehAdmin ? `onclick="abrirTurno('${t.id}')"` : ''}>
       <td><span class="cod" style="background:${esc(t.cor)}">${esc(t.codigo)}</span></td>
-      <td><strong>${esc(t.nome)}</strong></td>
+      <td><strong>${esc(t.nome)}</strong>${t.outra_unidade_id
+        ? `<span class="sub2">trabalhando em ${esc(nomeUnidade(t.outra_unidade_id))}</span>` : ''}</td>
       <td>${t.trabalha ? `${hhmm(t.hora_inicio)} as ${hhmm(t.hora_fim)}` : '—'}</td>
       <td>${t.intervalo_min ? t.intervalo_min + ' min' : '—'}</td>
       <td>${t.trabalha ? jornada(t) : '—'}</td>
@@ -1539,6 +1540,16 @@ function abrirTurno(id) {
           4x3 quanto para 12x36 - e o caso dos turnos A e B do Salao, que
           continuam os mesmos 12h nos dois jeitos.</small></div>
       </div>
+      <div class="campo largo"><label>Trabalho em outra unidade</label>
+        <select id="t-fora">
+          <option value="">Nao - e turno desta unidade</option>
+          ${UNIDADES.filter(u => u.id !== unidadeAtual && APELIDO_UNIDADE[u.id]).map(u => `<option value="${u.id}"
+            ${t?.outra_unidade_id === u.id ? 'selected' : ''}>Sim - trabalhando em ${esc(nomeUnidade(u.id))}</option>`).join('')}
+        </select>
+        <small class="dica">Codigo usado na cobertura entre unidades (ex.: a Iana do Centro
+          cobrindo a folga da Zuleide no Parque 10). Conta como dia trabalhado da pessoa,
+          mas nao cobre nenhum posto desta unidade. O sistema cria esse codigo sozinho
+          quando voce lanca a cobertura em "Quem cobre quem".</small></div>
       <div class="campo"><label>Cor na grade</label><input type="color" id="t-cor" value="${esc(t?.cor || '#0e6b68')}"></div>
       <div class="campo largo"><label class="check">
         <input type="checkbox" id="t-ativo" ${t?.ativo !== false ? 'checked' : ''}><span>Turno em uso</span></label></div>
@@ -1599,10 +1610,12 @@ async function salvarTurno(id) {
     dados.hora_fim = document.getElementById('t-fim').value || null;
     dados.intervalo_min = Number(document.getElementById('t-int').value || 0);
     dados.tipo_escala = document.getElementById('t-escala')?.value || null;
+    dados.outra_unidade_id = document.getElementById('t-fora')?.value || null;
   } else {
     // codigo de ausencia nao tem horario: limpa o que tiver sobrado
     dados.hora_inicio = null; dados.hora_fim = null;
     dados.intervalo_min = null; dados.tipo_escala = null;
+    dados.outra_unidade_id = null;
   }
   // virar um codigo que ja esta em uso de trabalho para folga (ou o
   // contrario) muda a escala inteira de quem usa: pede confirmacao
@@ -2494,9 +2507,13 @@ function telaQuemCobre() {
       <td>${esc(cargo?.nome || '(cargo apagado)')}
         ${coberto ? `<span class="sub2">no lugar de ${esc(nomeExibido(coberto.nome))}</span>` : ''}</td>
       <td>${esc(nomeUnidade(c.unidade_id))}
-        ${fora ? '<span class="tag t-av">outra unidade</span>' : ''}</td>
+        ${fora ? `<span class="tag t-av">outra unidade</span>
+          <span class="sub2">${c.prioridade === 'quando_der' ? 'quando der' : 'sempre'}</span>` : ''}</td>
       <td>${dataBR(c.data_inicio)} a ${dataBR(c.data_fim)}
-        <span class="sub2">${esc(textoDosDias(c))}</span></td>
+        <span class="sub2">${c.nas_folgas && coberto
+          ? 'nas folgas de ' + esc(nomeExibido(coberto.nome))
+            + (c.dias_semana && c.dias_semana.length ? ' (' + esc(textoDosDias(c)) + ')' : '')
+          : esc(textoDosDias(c))}</span></td>
       <td>${esc(c.turno || 'qualquer turno')}</td>
       <td>${esc((MOTIVOS_COBERTURA.find(m => m[0] === c.motivo) || [,'-'])[1])}</td>
       <td style="text-align:right">${ehAdmin
@@ -2532,7 +2549,7 @@ function abrirQuemCobre(id) {
   const hoje = new Date().toISOString().slice(0, 10);
   const gente = candidatosACobrir();
   const marcados = new Set(c?.dias_semana || []);
-  const trab = TURNOS.filter(t => t.unidade_id === (c?.unidade_id || unidadeAtual) && t.trabalha);
+  const trab = turnosParaCobrir(c?.unidade_id || unidadeAtual);
 
   modal(c ? 'Cobertura' : 'Nova cobertura', `
     <div class="campos">
@@ -2570,6 +2587,22 @@ function abrirQuemCobre(id) {
           No dia marcado a pessoa sai do cargo dela - se marcar todos, o cargo dela
           fica descoberto todos os dias. Nenhum marcado = todos os dias do periodo.</span></div>
 
+      <div class="campo largo"><label>Quando cobre</label>
+        <select id="qc-quando">
+          <option value="dias" ${c?.nas_folgas ? '' : 'selected'}>Nos dias da semana marcados acima</option>
+          <option value="folgas" ${c?.nas_folgas ? 'selected' : ''}>Nas folgas de quem e coberto (escolha a pessoa em "No lugar de quem")</option>
+        </select>
+        <span class="sub2">"Nas folgas" segue a escala de quem e coberto: se a folga dela muda, a
+          cobertura muda junto. Dias da semana marcados acima limitam ainda mais.</span></div>
+
+      <div class="campo largo"><label>Quando a pessoa e de OUTRA unidade</label>
+        <select id="qc-prio">
+          <option value="sempre" ${c?.prioridade === 'quando_der' ? '' : 'selected'}>Sempre - a unidade dela se ajeita sem ela nesses dias</option>
+          <option value="quando_der" ${c?.prioridade === 'quando_der' ? 'selected' : ''}>Quando der - a unidade dela vem primeiro; o que faltar vira diaria aqui</option>
+        </select>
+        <span class="sub2">Na escala da unidade dela, esses dias aparecem com o codigo de
+          "trabalho em outra unidade" (ex.: P10). O sistema cria o codigo sozinho.</span></div>
+
       <div class="campo"><label>Turno</label>
         <select id="qc-turno"><option value="">Qualquer turno que sirva</option>
           ${trab.map(t => `<option value="${esc(t.codigo)}" ${c?.turno === t.codigo ? 'selected' : ''}>
@@ -2600,9 +2633,45 @@ function cargosParaCobrir(unidadeId, escolhido) {
       ${esc(setorDe(c.setor_id)?.nome || '')} &rsaquo; ${esc(c.nome)}</option>`).join('');
 }
 
+// turnos de trabalho da unidade onde a cobertura acontece (o codigo de
+// "trabalho em outra unidade" nao serve para cobrir posto)
+function turnosParaCobrir(unidadeId) {
+  return TURNOS.filter(t => t.unidade_id === unidadeId && t.trabalha && !t.outra_unidade_id);
+}
+
 function recarregarCargosDaCobertura() {
   const u = document.getElementById('qc-uni').value;
   document.getElementById('qc-cargo').innerHTML = cargosParaCobrir(u, null);
+  document.getElementById('qc-turno').innerHTML = '<option value="">Qualquer turno que sirva</option>'
+    + turnosParaCobrir(u).map(t => `<option value="${esc(t.codigo)}">${esc(t.codigo)} &mdash; ${esc(t.nome)}</option>`).join('');
+}
+
+// Cobertura entre unidades: a escala da casa da pessoa precisa de um
+// codigo que diga "hoje ela esta na outra unidade". Se ainda nao existe,
+// cria - com o horario do turno escolhido na cobertura.
+async function garantirCodigoOutraUnidade(casa, destino, turnoCod) {
+  if (TURNOS.some(t => t.unidade_id === casa && t.outra_unidade_id === destino)) return true;
+  const base = TURNOS.find(t => t.unidade_id === destino && t.codigo === turnoCod);
+  const apelido = nomeUnidade(destino);
+  // "Parque 10" -> P10; "Centro" -> CE
+  const palavras = apelido.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+  let cod = palavras.map(w => /\d/.test(w) ? w : w[0]).join('').slice(0, 4);
+  if (cod.length < 2) cod = (palavras[0] || 'OU').slice(0, 2);
+  const usados = new Set(TURNOS.filter(t => t.unidade_id === casa).map(t => t.codigo));
+  for (let i = 2; usados.has(cod); i++) cod = cod.slice(0, 3) + i;
+  const dados = {
+    unidade_id: casa, codigo: cod, nome: 'No ' + apelido, trabalha: true,
+    hora_inicio: base ? base.hora_inicio : '08:00', hora_fim: base ? base.hora_fim : '17:00',
+    intervalo_min: base ? base.intervalo_min : 60, tipo_escala: null,
+    outra_unidade_id: destino, cor: '#7a5cc2', ativo: true,
+    ordem: Math.max(0, ...TURNOS.map(x => x.ordem || 0)) + 1,
+  };
+  const r = await sb.from('escala_turnos').insert(dados).select().single();
+  if (r.error) { toast('Nao criou o codigo da outra unidade: ' + r.error.message, 'erro'); return false; }
+  TURNOS.push(r.data);
+  toast(`Criei o codigo ${cod} (${dados.nome}) na escala de ${nomeUnidade(casa)}.`, 'ok');
+  return true;
 }
 
 async function salvarQuemCobre(id) {
@@ -2625,14 +2694,30 @@ async function salvarQuemCobre(id) {
   }
 
   const dias = [...document.querySelectorAll('.qc-dia')].filter(i => i.checked).map(i => Number(i.value));
+  const destino = document.getElementById('qc-uni').value;
+  const nasFolgas = document.getElementById('qc-quando').value === 'folgas';
+  const cobertoId = document.getElementById('qc-coberto').value || null;
+  const turnoCob = document.getElementById('qc-turno').value || null;
+  if (nasFolgas && !cobertoId) {
+    toast('Para cobrir "nas folgas", escolha a pessoa em "No lugar de quem".', 'erro'); return;
+  }
+  const deFora = p && p.unidade_id !== destino;
+  if (nasFolgas && !deFora) {
+    toast('"Nas folgas" vale por enquanto so para cobertura entre unidades. Aqui, marque os dias da semana.', 'erro'); return;
+  }
+  if (deFora && !turnoCob) {
+    toast('Cobertura em outra unidade precisa do turno em que ela trabalha la.', 'erro'); return;
+  }
   const dados = {
     unidade_id: document.getElementById('qc-uni').value,
     funcionario_id: quem,
     cargo_id: cargoId,
-    coberto_id: document.getElementById('qc-coberto').value || null,
+    coberto_id: cobertoId,
+    nas_folgas: nasFolgas,
+    prioridade: document.getElementById('qc-prio').value,
     data_inicio: de, data_fim: ate,
     dias_semana: dias.length ? dias : null,
-    turno: document.getElementById('qc-turno').value || null,
+    turno: turnoCob,
     motivo: document.getElementById('qc-motivo').value,
     observacao: document.getElementById('qc-obs').value.trim() || null,
     ativo: document.getElementById('qc-ativo').checked,
@@ -2643,8 +2728,10 @@ async function salvarQuemCobre(id) {
   if (r.error) { toast('Nao salvou: ' + r.error.message, 'erro'); return; }
   QUEM_COBRE = id ? QUEM_COBRE.map(x => x.id === id ? r.data : x) : QUEM_COBRE.concat(r.data);
   fecharModal();
+  if (deFora) await garantirCodigoOutraUnidade(p.unidade_id, destino, turnoCob);
+  if (typeof carregarDeFora === 'function' && gradeIni) await carregarDeFora();
   if (typeof revalidar === 'function') revalidar();
-  pintar(); toast('Salvo.', 'ok');
+  pintar(); if (!deFora) toast('Salvo.', 'ok');
 }
 
 async function excluirQuemCobre(id) {
@@ -2657,6 +2744,7 @@ async function excluirQuemCobre(id) {
   if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
   QUEM_COBRE = QUEM_COBRE.filter(x => x.id !== id);
   fecharModal();
+  if (typeof carregarDeFora === 'function' && gradeIni) await carregarDeFora();
   if (typeof revalidar === 'function') revalidar();
   pintar(); toast('Excluido.', 'ok');
 }

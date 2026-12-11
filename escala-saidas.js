@@ -29,8 +29,18 @@ function domingosDoMes() {
 // Devolve o texto curto que vai embaixo do codigo na folha impressa:
 // "cobre Copeiro Louca" ou "cobre a ZENILDA".
 function coberturaDoDia(pid, iso) {
+  // trabalhando em outra unidade hoje: diz onde e no lugar de quem
+  const tFora = turnoDe(codigoDoDia(pid, iso));
+  if (tFora && tFora.outra_unidade_id) {
+    const cf = (typeof QUEM_COBRE === 'undefined' ? [] : QUEM_COBRE).find(x =>
+      x.ativo !== false && x.funcionario_id === pid && x.unidade_id === tFora.outra_unidade_id
+      && x.data_inicio <= iso && x.data_fim >= iso);
+    const cb = cf && cf.coberto_id && EQUIPE.find(p => p.id === cf.coberto_id);
+    return cb ? 'cobre ' + nomeExibido(cb.nome) : null;
+  }
   const c = (typeof QUEM_COBRE === 'undefined' ? [] : QUEM_COBRE).find(x =>
     x.ativo !== false && x.funcionario_id === pid
+    && x.unidade_id === (EQUIPE.find(p => p.id === pid) || {}).unidade_id
     && x.data_inicio <= iso && x.data_fim >= iso
     && (!x.dias_semana || !x.dias_semana.length
         || x.dias_semana.indexOf(Regras.diaSemana(iso)) >= 0));
@@ -278,11 +288,14 @@ function blocosDoMural(dias) {
           .sort((a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
         // cargo sem ninguem cadastrado tambem sai, se tiver vaga aberta
         const vagas = dias ? vagasDoCargo(c.id, dias) : [];
-        if (!gente.length && !vagas.length) return;
+        // quem vem de outra unidade cobrir este cargo nesses dias
+        const visitas = dias ? visitasDoCargo(c.id, dias) : [];
+        if (!gente.length && !vagas.length && !visitas.length) return;
         const n = vagas.reduce((a, v) => a + v.dias.size, 0);
         diarias += n;
         linhas.push({ cargo: c.nome, diarias: n });
         gente.forEach(p => linhas.push({ pessoa: p }));
+        visitas.forEach(v => linhas.push({ visita: v }));
         vagas.forEach(v => linhas.push({ vaga: v }));
       });
       return { st, linhas, diarias };
@@ -363,6 +376,19 @@ function folhasSemana(uni) {
     const corpo = corpoPorCargo(linhas.map(l => ({ cargo: !!l.cargo, html: (() => {
       if (l.cargo) return `<tr class="lc"><td colspan="8">${esc(l.cargo)}${
         l.diarias ? ` &middot; ${l.diarias} diaria${l.diarias > 1 ? 's' : ''} na semana` : ''}</td></tr>`;
+      if (l.visita) {
+        const v = l.visita;
+        return `<tr><th class="n">${esc(nomeExibido(v.pessoa.nome))}<span class="sub2">de ${esc(v.casa)}</span></th>
+          ${dias.map(iso => {
+            const cod = v.porDia[iso];
+            const t = cod ? turnoDe(cod) : null;
+            if (!cod) return '<td class="c vazio">&middot;</td>';
+            usados.push(cod);
+            return `<td class="c cobrindo"><span class="sigla">${esc(cod)}</span>
+              <span class="h">${esc(faixaDoTurno(t, iso))}</span>
+              <span class="h cob">vem de ${esc(v.casa)}</span></td>`;
+          }).join('')}</tr>`;
+      }
       if (l.vaga) {
         const v = l.vaga;
         return `<tr class="ldl"><th class="n">Diaria ${v.n}<span class="sub2">${esc(v.rotulo)}</span></th>
@@ -431,6 +457,17 @@ function folhasMes(uni) {
       const corpo = corpoPorCargo(linhas.map(l => ({ cargo: !!l.cargo, html: (() => {
         if (l.cargo) return `<tr class="lc"><td colspan="${dias.length + 1}">${esc(l.cargo)}${
           l.diarias ? ` &middot; ${l.diarias} diaria${l.diarias > 1 ? 's' : ''} no periodo` : ''}</td></tr>`;
+        if (l.visita) {
+          const v = l.visita;
+          if (!dias.some(iso => v.porDia[iso])) return '';
+          return `<tr><th class="n">${esc(nomeExibido(v.pessoa.nome))}<span class="sub2">de ${esc(v.casa)}</span></th>
+            ${dias.map(iso => {
+              const cod = v.porDia[iso];
+              if (cod) usados.push(cod);
+              return `<td class="c ${cod ? 'cobrindo' : 'vazio'} ${Regras.diaSemana(iso) === 0 ? 'dom' : ''}">${
+                cod ? `<span class="sigla">${esc(cod)}</span>` : '&middot;'}</td>`;
+            }).join('')}</tr>`;
+        }
         if (l.vaga) {
           const v = l.vaga;
           // vaga que nao cai nesta metade do periodo nao ocupa linha
