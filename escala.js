@@ -21,7 +21,8 @@
 // Configuracoes (escala_config.editores). O nome ficou ehAdmin porque o
 // programa inteiro ja pergunta por ele antes de deixar mexer.
 let sb, user, ehAdmin = false, ehDono = false;
-let PERFIS = [];                          // logins, so para o dono escolher editores
+let PERFIS = [];
+const SEM_FIM = '2099-12-31';             // cobertura "sem data para acabar"                          // logins, so para o dono escolher editores
 
 const DIAS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sab'];
 const UNIDADES_ESCALA = [
@@ -2149,7 +2150,12 @@ function blocoEspeciais() {
     const cedo = e.tipo === 'fecha_cedo' || (!e.turno_codigo && e.hora_fim);
     const t = TURNOS.find(x => x.unidade_id === unidadeAtual && x.codigo === e.turno_codigo);
     const faixa = t ? `${t.hora_inicio.slice(0, 5)} as ${t.hora_fim.slice(0, 5)}` : '';
-    const como = cedo
+    const sU = SETORES.filter(x => x.unidade_id === unidadeAtual && x.ativo !== false);
+    const fechadoTudo = !e.turno_codigo && !e.hora_fim && sU.length > 0
+      && sU.every(x => (e.setores_fora || []).indexOf(x.id) >= 0);
+    const como = fechadoTudo
+      ? '<strong>Unidade fechada</strong> &middot; ninguem trabalha'
+      : cedo
       ? `<strong>Fecha mais cedo</strong> &middot; ${e.turno_codigo
             ? `todos entram no ${esc(e.turno_codigo)}` : 'cada um no seu horario'},
          saem as ${esc((e.hora_fim || '').slice(0, 5))}`
@@ -2158,7 +2164,7 @@ function blocoEspeciais() {
     const quem = (e.turnos_origem || []).length
       ? `<br><span class="sub">trabalha quem e do turno ${esc((e.turnos_origem || []).join(', '))}</span>`
       : '';
-    const fch = (e.setores_fora || []).length
+    const fch = (e.setores_fora || []).length && !fechadoTudo
       ? `<br><span class="sub">nao abre: ${(e.setores_fora || [])
           .map(id => esc((SETORES.find(x => x.id === id) || {}).nome || '?')).join(', ')}</span>`
       : '';
@@ -2206,7 +2212,13 @@ function abrirEspecial(id) {
   const e = id ? ESPECIAIS.find(x => x.id === id) : null;
   const ts = TURNOS.filter(t => t.unidade_id === unidadeAtual && t.trabalha)
     .sort((a, b) => (a.hora_inicio || '').localeCompare(b.hora_inicio || ''));
-  const tipo = (e && e.tipo) || (e && !e.turno_codigo && e.hora_fim ? 'fecha_cedo' : 'turno_unico');
+  const setoresU = SETORES.filter(x => x.unidade_id === unidadeAtual && x.ativo !== false);
+  // "unidade fechada" e gravado como um dia sem horario com todos os
+  // setores em "nao abre": o gerador e o validador ja entendem isso
+  const fechadoTudo = !!e && !e.turno_codigo && !e.hora_fim && setoresU.length > 0
+    && setoresU.every(x => (e.setores_fora || []).indexOf(x.id) >= 0);
+  const tipo = fechadoTudo ? 'fechado'
+    : (e && e.tipo) || (e && !e.turno_codigo && e.hora_fim ? 'fecha_cedo' : 'turno_unico');
 
   // cargos da unidade, para os numeros proprios do dia
   const cgs = CARGOS.filter(c => {
@@ -2228,8 +2240,14 @@ function abrirEspecial(id) {
         <select id="de-tipo" onchange="mudarTipoEspecial()">
           <option value="fecha_cedo" ${tipo === 'fecha_cedo' ? 'selected' : ''}>Fecha mais cedo (cada um no seu horario)</option>
           <option value="turno_unico" ${tipo === 'turno_unico' ? 'selected' : ''}>Turno unico (todos no mesmo horario)</option>
+          <option value="fechado" ${tipo === 'fechado' ? 'selected' : ''}>Unidade fechada (ninguem trabalha)</option>
         </select></div>
     </div>
+    <div class="campo largo" id="de-bl-fechado" style="display:${tipo === 'fechado' ? '' : 'none'}">
+      <small class="dica">Ninguem desta unidade e escalado neste dia e nao abre diaria.
+        Para quem e 5x2, o dia fechado conta como uma das duas folgas da semana.</small>
+    </div>
+    <div id="de-bl-resto" style="display:${tipo === 'fechado' ? 'none' : ''}">
 
     <div class="campos" id="de-bl-cedo" style="display:${tipo === 'fecha_cedo' ? '' : 'none'}">
       <div class="campo"><label>Todos saem as</label>
@@ -2315,8 +2333,10 @@ function abrirEspecial(id) {
         nem vira diaria.</small>
     </div>
 
+    </div>
     <div class="campo largo"><label>Observacao</label>
       <input id="de-desc" value="${esc(e?.descricao || '')}" placeholder="ex.: vespera de Natal, so almoco"></div>
+    <div id="de-bl-resto2" style="display:${tipo === 'fechado' ? 'none' : ''}">
 
     <details style="border-top:1px solid var(--bd);padding-top:12px;margin-top:12px"
       ${Object.keys(aj).length ? 'open' : ''}>
@@ -2346,6 +2366,7 @@ function abrirEspecial(id) {
         }).join('')).join('')}
       </tbody></table></div>
     </details>
+    </div>
   `, `
     ${e ? `<button class="btn-mini btn-perigo" onclick="excluirEspecial('${e.id}')">Excluir</button>` : '<span></span>'}
     <div style="display:flex;gap:10px">
@@ -2359,6 +2380,9 @@ function mudarTipoEspecial() {
   const t = document.getElementById('de-tipo').value;
   document.getElementById('de-bl-cedo').style.display = t === 'fecha_cedo' ? '' : 'none';
   document.getElementById('de-bl-unico').style.display = t === 'turno_unico' ? '' : 'none';
+  document.getElementById('de-bl-fechado').style.display = t === 'fechado' ? '' : 'none';
+  document.getElementById('de-bl-resto').style.display = t === 'fechado' ? 'none' : '';
+  document.getElementById('de-bl-resto2').style.display = t === 'fechado' ? 'none' : '';
 }
 
 async function salvarEspecial(id) {
@@ -2366,6 +2390,7 @@ async function salvarEspecial(id) {
   const data = document.getElementById('de-data').value;
   const tipo = document.getElementById('de-tipo').value;
   if (!data) { toast('Informe a data.', 'erro'); return; }
+  if (tipo === 'fechado') return salvarDiaFechado(id, data);
 
   const turno_codigo = tipo === 'turno_unico'
     ? document.getElementById('de-turno').value
@@ -2414,6 +2439,31 @@ async function salvarEspecial(id) {
   ESPECIAIS = id ? ESPECIAIS.map(x => x.id === id ? r.data : x) : ESPECIAIS.concat(r.data);
   ESPECIAIS.sort((a, b) => a.data.localeCompare(b.data));
   fecharModal(); pintar(); toast('Salvo.', 'ok');
+}
+
+// Unidade fechada: dia sem horario, com todos os setores em "nao abre".
+// Vai gravado como "fecha_cedo" sem hora de saida - para o gerador e o
+// validador e um dia comum em que nenhum setor abre.
+async function salvarDiaFechado(id, data) {
+  const todos = SETORES.filter(x => x.unidade_id === unidadeAtual && x.ativo !== false).map(x => x.id);
+  const dados = {
+    unidade_id: unidadeAtual, data, tipo: 'fecha_cedo', turno_codigo: null, hora_fim: null,
+    descricao: document.getElementById('de-desc').value.trim() || 'Unidade fechada',
+    setores_abrem: null, turnos_origem: null, setores_fora: todos, ajustes: null,
+    descanso_acordado: false,
+  };
+  const r = id
+    ? await sb.from('escala_dias_especiais').update(dados).eq('id', id).select().single()
+    : await sb.from('escala_dias_especiais').insert(dados).select().single();
+  if (r.error) {
+    toast(/duplicate key/i.test(r.error.message)
+      ? 'Ja existe um horario especial nessa data.'
+      : 'Nao salvou: ' + r.error.message, 'erro');
+    return;
+  }
+  ESPECIAIS = id ? ESPECIAIS.map(x => x.id === id ? r.data : x) : ESPECIAIS.concat(r.data);
+  ESPECIAIS.sort((a, b) => a.data.localeCompare(b.data));
+  fecharModal(); pintar(); toast('Salvo: unidade fechada em ' + dataBR(data) + '.', 'ok');
 }
 
 async function excluirEspecial(id) {
@@ -2527,7 +2577,8 @@ function telaQuemCobre() {
       <td>${esc(nomeUnidade(c.unidade_id))}
         ${fora ? `<span class="tag t-av">outra unidade</span>
           <span class="sub2">${c.prioridade === 'quando_der' ? 'quando der' : 'sempre'}</span>` : ''}</td>
-      <td>${dataBR(c.data_inicio)} a ${dataBR(c.data_fim)}
+      <td>${c.data_fim === SEM_FIM ? 'desde ' + dataBR(c.data_inicio) + ', sem data para acabar'
+            : dataBR(c.data_inicio) + ' a ' + dataBR(c.data_fim)}
         <span class="sub2">${c.nas_folgas && coberto
           ? 'nas folgas de ' + esc(nomeExibido(coberto.nome))
             + (c.dias_semana && c.dias_semana.length ? ' (' + esc(textoDosDias(c)) + ')' : '')
@@ -2593,7 +2644,12 @@ function abrirQuemCobre(id) {
       <div class="campo"><label>De</label>
         <input type="date" id="qc-de" value="${c?.data_inicio || hoje}"></div>
       <div class="campo"><label>Ate</label>
-        <input type="date" id="qc-ate" value="${c?.data_fim || hoje}"></div>
+        <input type="date" id="qc-ate" value="${c && c.data_fim !== SEM_FIM ? c.data_fim : hoje}"
+          ${c?.data_fim === SEM_FIM ? 'disabled' : ''}>
+        <label class="check" style="margin-top:4px;font-size:14px;text-transform:none;letter-spacing:0;font-weight:400">
+          <input type="checkbox" id="qc-semfim" ${c?.data_fim === SEM_FIM ? 'checked' : ''}
+            onchange="document.getElementById('qc-ate').disabled = this.checked">
+          <span>Sem data para acabar</span></label></div>
 
       <div class="campo largo"><label>Em quais dias da semana</label>
         <div style="display:flex;flex-wrap:wrap;gap:12px;padding-top:4px">
@@ -2695,7 +2751,9 @@ async function garantirCodigoOutraUnidade(casa, destino, turnoCod) {
 async function salvarQuemCobre(id) {
   if (!(await garantirSessao())) return;
   const de = document.getElementById('qc-de').value;
-  const ate = document.getElementById('qc-ate').value;
+  // "sem data para acabar" grava uma data bem longe: todas as contas de
+  // periodo (de <= dia <= ate) continuam valendo sem caso especial
+  const ate = document.getElementById('qc-semfim')?.checked ? SEM_FIM : document.getElementById('qc-ate').value;
   if (!de || !ate) { toast('Preencha o periodo.', 'erro'); return; }
   if (ate < de) { toast('A data final e antes da inicial.', 'erro'); return; }
 
@@ -2756,7 +2814,8 @@ async function excluirQuemCobre(id) {
   const c = QUEM_COBRE.find(x => x.id === id);
   if (!c) return;
   const p = pessoaDe(c.funcionario_id);
-  if (!confirm(`Excluir a cobertura de ${p ? p.nome : '?'} de ${dataBR(c.data_inicio)} a ${dataBR(c.data_fim)}?`)) return;
+  if (!confirm(`Excluir a cobertura de ${p ? p.nome : '?'} ${c.data_fim === SEM_FIM
+    ? 'desde ' + dataBR(c.data_inicio) : 'de ' + dataBR(c.data_inicio) + ' a ' + dataBR(c.data_fim)}?`)) return;
   if (!(await garantirSessao())) return;
   const { error } = await sb.from('escala_coberturas').delete().eq('id', id);
   if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
