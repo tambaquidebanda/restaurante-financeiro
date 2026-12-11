@@ -417,7 +417,7 @@ function folhasSemana(uni) {
       return `<tr><th class="n">${esc(nomeExibido(p.nome))}</th>${cels}</tr>`;
     })() })));
 
-    return `<section class="folha">
+    return `<section class="folha fsem">
       <table class="tsem"><thead>
         ${topoNaTabela(uni, st.nome, `Semana de ${dataBR(dias[0])} a ${dataBR(dias[6])}`, 8)}
         <tr><th class="n">Nome</th>${thead}</tr></thead>

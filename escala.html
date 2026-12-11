@@ -456,6 +456,24 @@
       text-align: left; font-weight: 400; }
     .folha-legenda { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 4px 16px;
       font-size: 10px; color: #44524c; }
+    /* folha da semana enxuta: sigla, horario e intervalo numa linha so
+       (folga tambem). A linha da pessoa cai de 3 linhas de texto para 1 e
+       cabe bem mais gente por pagina. Cobertura ainda ganha a 2a linha. */
+    .fsem th, .fsem td { padding: 1px 3px; line-height: 1.12; }
+    .fsem th.n { font-size: 12px; width: 46mm; }
+    .fsem td.c .sigla { display: inline; font-size: 12.5px; margin-right: 4px; }
+    .fsem td.c .sigla + .h { display: inline; font-size: 10.5px; }
+    .fsem td.c .h.i { display: inline; font-size: 8.5px; margin-left: 3px; }
+    .fsem .h.cob { font-size: 8px; }
+    .fsem tr.lc td { padding: 1px 6px; font-size: 10px; }
+    .fsem thead th { padding: 1px 3px; }
+    .fsem thead th .nd { font-size: 13px; }
+    .fsem thead th .ds { font-size: 9.5px; }
+    .fsem .folha-topo { padding-bottom: 3px; margin-bottom: 4px; }
+    .fsem .folha-setor { font-size: 17px; }
+    .fsem .folha-uni { font-size: 11px; }
+    .fsem .folha-periodo { font-size: 13px; }
+    .fsem .folha-legenda { margin-top: 4px; font-size: 9px; }
     .tmes td.c .sigla { font-size: 13px; }
     .tmes th.n { width: 44mm; font-size: 12px; }
 
@@ -488,7 +506,7 @@
     @media (max-width: 760px) { .zap-item { grid-template-columns: 1fr; } }
 
     @media print {
-      @page { size: A4 landscape; margin: 8mm; }
+      @page { size: A4 landscape; margin: 7mm; }
       body.imprimindo > *:not(#mural) { display: none !important; }
       #mural { position: static; overflow: visible; background: #fff; }
       /* papel e papel: a folha nao escurece */
@@ -506,6 +524,7 @@
         page-break-after: auto; break-after: auto;
         page-break-inside: avoid; break-inside: avoid; }
       .folha + .folha { margin-top: 9mm; }
+      .fsem + .fsem { margin-top: 6mm; }
       .sem-imprimir { display: none !important; }
       .folha tr { page-break-inside: avoid; break-inside: avoid; }
       .folha tr.lc { page-break-after: avoid; break-after: avoid; }
