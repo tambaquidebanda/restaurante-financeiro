@@ -2774,6 +2774,9 @@ async function salvarQuemCobre(id) {
   const nasFolgas = document.getElementById('qc-quando').value === 'folgas';
   const cobertoId = document.getElementById('qc-coberto').value || null;
   const turnoCob = document.getElementById('qc-turno').value || null;
+  if (cobertoId && cobertoId === quem) {
+    toast('"Quem cobre" e "No lugar de quem" estao com a mesma pessoa.', 'erro'); return;
+  }
   if (nasFolgas && !cobertoId) {
     toast('Para cobrir "nas folgas", escolha a pessoa em "No lugar de quem".', 'erro'); return;
   }
