@@ -117,7 +117,13 @@ function gruposUsados() {
   });
   return [...vistos].sort();
 }
-function turnoDe(cod) { return TURNOS.find(t => t.codigo === cod); }
+// O mesmo codigo (M, N, F) existe em cada unidade, com horario proprio:
+// vale o da unidade aberta na tela; sem ele, o primeiro que houver.
+function turnoDe(cod, uni) {
+  const u = uni || unidadeAtual;
+  return TURNOS.find(t => t.codigo === cod && t.unidade_id === u)
+    || TURNOS.find(t => t.codigo === cod);
+}
 
 // Le uma tabela inteira, em paginas de 1000 (o PostgREST corta em 1000).
 async function sel(tabela, cols, montar) {
@@ -531,7 +537,7 @@ function linhaPessoa(f, opc = {}) {
   const { temTel = true, temAdm = true, comSetor = true } = opc;
   const c = cargoDe(f.cargo_id);
   const st = c ? setorDe(c.setor_id) : null;
-  const cod = turnoDe(f.turno_fixo || f.turno_padrao);
+  const cod = turnoDe(f.turno_fixo || f.turno_padrao, f.unidade_id);
   const sit = {
     ativo: '<span class="tag t-ok">ativo</span>',
     ferias: '<span class="tag t-av">ferias</span>',
