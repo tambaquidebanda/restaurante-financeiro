@@ -2016,7 +2016,22 @@ const Gerador = (function () {
           (emprestado[c.cargo_id + '|' + d] || []).forEach(e => {
             if (aceita(e.cod)) Lv.add(-1, e.z);
           });
-          por(Lv, '<= ' + ((c.minimo || 0) - cv - deFora), 'z-so-na-folga');
+          // A conta so vale no dia em que o substituto entra. Sem a chave
+          // `zy`, ela tambem limitava os DONOS ao minimo: no Parque 10 o
+          // Atendente de Delivery (minimo 0 na quarta) nao podia trabalhar
+          // na quarta, e na semana com o 25/12 fechado faltava vaga para
+          // os 5 dias da 5x2 (11/12/2026).
+          //   zy = 0: nenhum substituto neste dia; os donos ficam livres
+          //   zy = 1: substituto entrou; donos + substitutos <= minimo
+          const zs = zDaExigencia[ci + '|' + d];
+          const zy = `zy${ci}_${d}`; bin.add(zy);
+          const Lz = Linha();
+          zs.forEach(z => Lz.add(1, z));
+          Lz.add(-zs.length, zy);
+          por(Lz, '<= 0', 'z-so-na-folga');
+          const GRANDE = 99;
+          Lv.add(GRANDE, zy);
+          por(Lv, '<= ' + ((c.minimo || 0) - cv - deFora + GRANDE), 'z-so-na-folga');
         }
 
         // Quando o cadastro NOMEIA quem cobre este posto, isso e uma
