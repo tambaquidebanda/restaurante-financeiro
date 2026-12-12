@@ -577,7 +577,14 @@ function abrirDia(pid, iso) {
       : 'Esta de ferias neste dia. Mude o periodo no cadastro dela.', 'aviso');
     return;
   }
-  const { trab, ausencias } = turnosDaPessoa(p);
+  const { trab: proprios, ausencias } = turnosDaPessoa(p);
+  // "trabalhando em outra unidade" (P10, TDB): aparece para quem tem
+  // cobertura cadastrada naquela unidade nesse dia, mesmo com turno fixo
+  const foraDaCasa = TURNOS.filter(t => t.unidade_id === unidadeAtual && t.outra_unidade_id
+    && t.trabalha && !proprios.includes(t)
+    && (QUEM_COBRE || []).some(c => c.ativo !== false && c.funcionario_id === pid
+      && c.unidade_id === t.outra_unidade_id && c.data_inicio <= iso && iso <= c.data_fim));
+  const trab = proprios.concat(foraDaCasa);
   const atual = GRADE[pid + '|' + iso] || '';
   const botao = (t) => `<button class="btn-cod ${atual === t.codigo ? 'on' : ''}"
       style="--c:${esc(t.cor || CORES_AUSENCIA[t.codigo] || '#78857f')}"
