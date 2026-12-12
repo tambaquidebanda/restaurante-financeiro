@@ -607,7 +607,9 @@ const Regras = (function () {
             avisar(10, 'erro', p, iso,
               `${dataBR(iso)}: ${cod} (${t.nome}) e de pessoa nomeada, e ela nao esta na lista.`);
           }
-          if (t.tipo_escala && t.tipo_escala !== escala) {
+          // turno marcado a mao na ficha vence o tipo de escala do turno:
+          // o cumim que estuda e vem de manha (M, de 5x2) na semana de aula
+          if (t.tipo_escala && t.tipo_escala !== escala && !(lista && lista.includes(cod))) {
             avisar(10, 'erro', p, iso,
               `${dataBR(iso)}: ${cod} e turno de ${t.tipo_escala} e ela e ${escala}.`);
           }
