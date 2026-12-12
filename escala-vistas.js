@@ -348,6 +348,16 @@ function vistaNomes(d) {
         if (!t || !t.trabalha) return;
         (grupos[cod] = grupos[cod] || []).push(x);
       });
+      // quem vem de outra unidade cobrir este cargo hoje: ja entrava na
+      // conta da diaria, mas o nome nao aparecia. So le - a escala dela
+      // e feita na unidade dela.
+      (VISITAS || []).forEach(v => {
+        if (v.cargo_id !== c.id || v.data !== iso || !v.pessoa || !v.turno) return;
+        const t = turnoDe(v.turno);
+        if (!t || !t.trabalha) return;
+        (grupos[v.turno] = grupos[v.turno] || []).push({ p: v.pessoa,
+          tag: 'de ' + nomeUnidade(v.pessoa.unidade_id), visita: true });
+      });
       // O que falta para fechar a cobertura deste cargo neste dia.
       // A diaria fica junto do turno dela: so assim da para ler a
       // coluna de cima para baixo e ver quem entra as 8 e quem entra
@@ -378,9 +388,10 @@ function vistaNomes(d) {
       const corpo = codigos.map(cod => {
         const t = turnoDe(cod);
         const cor = corDoTurno(t, cod);
-        const nomes = (grupos[cod] || []).map(({ p, tag }) => `<span class="vn-nome"
+        const nomes = (grupos[cod] || []).map(({ p, tag, visita }) => `<span class="vn-nome"
             style="background:${esc(tomClaro(cor, 0.8))};color:${esc(tomEscuro(cor))}"
-            ${ehAdmin && !travado ? `draggable="true"
+            ${visita ? `title="${esc(tag.replace(/^de /, 'vem de '))}: a escala dela e feita la"` : ''}
+            ${ehAdmin && !travado && !visita ? `draggable="true"
               ondragstart="arrastarPessoa(event,'${p.id}','${iso}')"
               onclick="abrirDia('${p.id}','${iso}')"` : ''}
             >${esc(nomeExibido(p.nome))}${tag
