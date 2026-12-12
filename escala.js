@@ -2727,10 +2727,16 @@ async function garantirCodigoOutraUnidade(casa, destino, turnoCod) {
   if (TURNOS.some(t => t.unidade_id === casa && t.outra_unidade_id === destino)) return true;
   const base = TURNOS.find(t => t.unidade_id === destino && t.codigo === turnoCod);
   const apelido = nomeUnidade(destino);
-  // "Parque 10" -> P10; "Centro" -> CE
+  // o codigo que a equipe ja usa para cada unidade; as outras saem do
+  // nome ("Parque 10" -> P10)
+  const CODIGO_DA_UNIDADE = {
+    'e031eced-0652-4af0-ad2a-13b65a29f814': 'TDB',   // Centro = Tambaqui de Banda
+    '6696a0dc-71f9-4a98-bdb4-42d9dd989cb1': 'P10',
+  };
   const palavras = apelido.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
-  let cod = palavras.map(w => /\d/.test(w) ? w : w[0]).join('').slice(0, 4);
+  let cod = CODIGO_DA_UNIDADE[destino]
+    || palavras.map(w => /\d/.test(w) ? w : w[0]).join('').slice(0, 4);
   if (cod.length < 2) cod = (palavras[0] || 'OU').slice(0, 2);
   const usados = new Set(TURNOS.filter(t => t.unidade_id === casa).map(t => t.codigo));
   for (let i = 2; usados.has(cod); i++) cod = cod.slice(0, 3) + i;
