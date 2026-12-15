@@ -1469,6 +1469,13 @@ function abrirGerador() {
 
   const faixa = faixaImportada();
 
+  // dias especiais dentro da janela: da para trava-los, para o gerador
+  // refazer a semana em volta sem tocar no que ja foi combinado com a
+  // equipe (24 e 25/12, por exemplo)
+  const especiaisJanela = (ESPECIAIS || [])
+    .filter(e => e.unidade_id === unidadeAtual && e.data >= ini && e.data <= fim)
+    .sort((a, b) => a.data.localeCompare(b.data));
+
   modal('Gerar a escala', `
     <div class="campos">
       <div class="campo largo">
@@ -1512,6 +1519,19 @@ function abrirGerador() {
         <div class="sub">Vale em <em>Refazer</em>, em qualquer data. O que voce clicou na
           grade fica; o resto o gerador refaz em volta.</div>
       </div>
+
+      ${especiaisJanela.length ? `<div class="campo largo">
+        <label>Nao mexer nestes dias</label>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;padding-top:4px">
+          ${especiaisJanela.map(e => `<label class="check" style="font-size:15px">
+            <input type="checkbox" class="g-trava" value="${esc(e.data)}">
+            <span>${dataBR(e.data).slice(0, 5)} ${esc(e.descricao || '')}</span>
+          </label>`).join('')}
+        </div>
+        <div class="sub" style="margin-top:4px">O dia marcado fica exatamente como esta
+          na grade, para todo mundo dos setores que eu gerar - quem trabalha e quem
+          folga. O resto do periodo eu refaco em volta dele.</div>
+      </div>` : ''}
 
       <div class="campo">
         <label>Tempo maximo por setor</label>
@@ -1561,7 +1581,7 @@ function fecharGerador() {
 
 // marcados = ids dos setores que o usuario mandou gerar. "Refazer" so vale
 // para a gente desses setores; quem ficou de fora continua intocado.
-function contextoGerador(manuais, marcados, de, poupa) {
+function contextoGerador(manuais, marcados, de, poupa, travados) {
   const ini = inicioDaEscala(), fim = ultimoDia();
   // dia a partir do qual o gerador pode decidir; antes disso, o que esta
   // na grade e lei - serve para travar a semana montada a mao
@@ -1576,6 +1596,8 @@ function contextoGerador(manuais, marcados, de, poupa) {
     && iso >= aPartirDe
     // o que o usuario marcou a mao fica, se ele pediu
     && !(poupa && MANUAIS.has(pid + '|' + iso))
+    // dia travado na janela do gerador: fica como esta
+    && !(travados && travados.has(iso))
     && (!marcados || marcados.has(setorDaPessoa[pid]));
 
   // tudo que o gerador NAO pode mexer
@@ -1680,7 +1702,9 @@ async function rodarGerador() {
     btn.disabled = false; btn.textContent = 'Gerar'; return;
   }
 
-  const ctx = contextoGerador(manuais, marcados, de, poupa);
+  const travados = new Set([...document.querySelectorAll('.g-trava')]
+    .filter(i => i.checked).map(i => i.value));
+  const ctx = contextoGerador(manuais, marcados, de, poupa, travados);
   const setores = agruparSetores(setoresDaUnidade().filter(st => marcados.has(st.id)), ctx);
   GERANDO = { setores: [], dias: {}, travadas: [], parando: false, ctx, marcados };
 
