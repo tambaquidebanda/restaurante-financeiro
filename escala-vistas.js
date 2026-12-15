@@ -199,7 +199,7 @@ function blocoSemana(d, dom, comSetas) {
       const dentro = cod
         ? `<span class="vs-cod">${esc(cod)}</span>
            <span class="vs-nome">${esc(t ? t.nome : cod)}</span>
-           ${trabalha ? `<span class="vs-h">${hhmm(t.hora_inicio)}</span>
+           ${trabalha ? `<span class="vs-h">${entradaNoDia(t, iso)}</span>
                          <span class="vs-h">${saidaNoDia(t, iso)}</span>` : ''}
            ${onde ? `<span class="vs-cobre">${esc(onde)}</span>` : ''}`
         : '<span class="vs-vazia">&nbsp;</span>';
@@ -239,7 +239,7 @@ function blocoSemana(d, dom, comSetas) {
                   title="vem de ${esc(v.casa)}: a escala dela e feita la">
         <span class="vs-cod">${esc(cod)}</span>
         <span class="vs-nome">${esc(t ? t.nome : cod)}</span>
-        ${t && t.trabalha ? `<span class="vs-h">${hhmm(t.hora_inicio)}</span>
+        ${t && t.trabalha ? `<span class="vs-h">${entradaNoDia(t, iso)}</span>
                              <span class="vs-h">${saidaNoDia(t, iso)}</span>` : ''}
         <span class="vs-cobre">vem de ${esc(v.casa)}</span></td>`;
     }).join('');
@@ -410,7 +410,7 @@ function vistaNomes(d) {
         return `<div class="vn-turno">
           <div class="vn-cab"><span class="vn-pt" style="background:${esc(cor)}"></span>
             ${esc(t ? t.nome : cod)}
-            ${t ? `<span class="vn-h">${hhmm(t.hora_inicio)} - ${saidaNoDia(t, iso)}</span>` : ''}</div>
+            ${t ? `<span class="vn-h">${entradaNoDia(t, iso)} - ${saidaNoDia(t, iso)}</span>` : ''}</div>
           ${nomes}${vagas}</div>`;
       }).join('');
 

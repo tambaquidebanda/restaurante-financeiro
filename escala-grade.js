@@ -590,7 +590,7 @@ function abrirDia(pid, iso) {
       style="--c:${esc(t.cor || CORES_AUSENCIA[t.codigo] || '#78857f')}"
       onclick="porCodigo('${pid}','${iso}','${esc(t.codigo)}'); fecharModal();">
       <strong>${esc(t.codigo)}</strong><span>${esc(t.nome)}${
-        t.hora_inicio ? `<br>${hhmm(t.hora_inicio)}-${saidaNoDia(t, iso)}` : ''}</span></button>`;
+        t.hora_inicio ? `<br>${entradaNoDia(t, iso)}-${saidaNoDia(t, iso)}` : ''}</span></button>`;
 
   const probs = (gradeDiag?.porPessoa[pid] || []).filter(x => x.data === iso);
 

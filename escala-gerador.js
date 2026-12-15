@@ -325,6 +325,16 @@ const Gerador = (function () {
     (ctx.especiais || []).forEach(e => {
       if (fechaCedoDe[e.data] && e.turno_codigo) baseFechaCedo[e.data] = e.turno_codigo;
     });
+    // hora de ENTRADA naquele dia: em dia que fecha mais cedo todo
+    // mundo entra na hora do turno do dia, o Salao tambem (15/12/2026).
+    // A turma continua a mesma; muda so a hora, que o descanso usa.
+    const inicioNoDia = (iso, t) => {
+      const i = R.inicioMin(t);
+      const h = fechaCedoDe[iso], b = turnoPor[baseFechaCedo[iso]];
+      if (!h || !b || i === null || i >= R.hhmmEmMin(h)) return i;
+      const ib = R.inicioMin(b);
+      return ib === null ? i : Math.min(i, ib);
+    };
 
     // ---------------------------------------------------------------
     // QUEM TRABALHA NO DIA ESPECIAL, pelo turno de origem
@@ -1340,7 +1350,7 @@ const Gerador = (function () {
         const fim = fimNoDia(iso1, t1);
         if (fim === null) return;
         a.turnos.forEach(t2 => {
-          const ini = R.inicioMin(t2);
+          const ini = inicioNoDia(iso2, t2);
           if (ini === null) return;
           if ((ini + salto * 1440) - fim < alvo) fora.push([t1.codigo, t2.codigo]);
         });

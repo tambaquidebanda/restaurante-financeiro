@@ -351,7 +351,7 @@ const Regras = (function () {
     function jornadaDoDia(iso, t) {
       const h = fechaCedoDe[iso];
       if (!h) return jornadaComNoturnaMin(t);
-      const i = inicioMin(t), f = fimDoDia(iso, t);
+      const i = inicioDoDia(iso, t), f = fimDoDia(iso, t);
       if (i === null || f === null || f <= i) return 0;
       const inter = Number(t.intervalo_min || 0) || 0;
       return Math.max(0, (f - i) - inter);
@@ -421,6 +421,21 @@ const Regras = (function () {
     (ctx.especiais || []).forEach(e => {
       if (fechaCedoDe[e.data] && e.turno_codigo) baseFechaCedo[e.data] = e.turno_codigo;
     });
+
+    // A hora em que a pessoa ENTRA naquele dia. Em dia que fecha mais
+    // cedo todo mundo entra na hora do turno do dia - o Salao tambem
+    // (decidido em 15/12/2026: garcons e cumins entram 08:00 em 24 e
+    // 31/12). A turma (A/B) continua gravada, para a cobertura por
+    // turma; muda so a hora.
+    function inicioDoDia(iso, t) {
+      const i = inicioMin(t);
+      const h = fechaCedoDe[iso], b = turnoPor[baseFechaCedo[iso]];
+      if (!h || !b || i === null || i >= hhmmEmMin(h)) return i;
+      const ib = inicioMin(b);
+      return ib === null ? i : Math.min(i, ib);
+    }
+    const minEmHHMM = (m) => String(Math.floor(m / 60) % 24).padStart(2, '0') + ':'
+      + String(m % 60).padStart(2, '0');
 
     // A hora em que a pessoa SAI naquele dia. Em dia que fecha mais
     // cedo e a hora do dia, nao a do turno dela: e isso que o descanso
@@ -664,7 +679,9 @@ const Regras = (function () {
           if (n + salto > emDias(ctx.fim)) break;
           const t2 = turnoPor[codigoEm(p.id, iso2)];
           if (!t2 || !t2.trabalha || inicioMin(t2) === null) continue;   // ainda de folga
-          const folga = (n + salto) * 1440 + inicioMin(t2) - fimAbs;
+          const ent2 = inicioDoDia(iso2, t2), entra2 = minEmHHMM(ent2);
+          const sai1 = minEmHHMM(f1);
+          const folga = (n + salto) * 1440 + ent2 - fimAbs;
 
           if (salto === 1 && folga < LIMITE_11H && acordadoEm[iso2]) {
             // Dia em que todos entram cedo por acordo com a equipe (24 e
@@ -672,14 +689,14 @@ const Regras = (function () {
             // do RH, que ainda tem de lancar as horas.
             acordos.push({ pessoa_id: p.id, nome: p.nome, data: iso2,
               faltam: LIMITE_11H - folga,
-              texto: `sai ${t1.codigo} as ${t1.hora_fim.slice(0, 5)} de ${dataBR(iso)} e entra ${t2.codigo} as ${t2.hora_inicio.slice(0, 5)} de ${dataBR(iso2)}: ${(folga / 60).toFixed(1)}h de descanso. RH: lancar ${emHoras(LIMITE_11H - folga)} como hora extra.` });
+              texto: `sai ${t1.codigo} as ${sai1} de ${dataBR(iso)} e entra ${t2.codigo} as ${entra2} de ${dataBR(iso2)}: ${(folga / 60).toFixed(1)}h de descanso. RH: lancar ${emHoras(LIMITE_11H - folga)} como hora extra.` });
           } else if (salto === 1 && folga < LIMITE_11H) {
             // Art. 66 da CLT. Faltando descanso, as horas que faltaram
             // se pagam como hora extra - nao e proibicao, e nao vale
             // chamar diarista por isso. Aviso, para o RH lancar.
             const faltam = LIMITE_11H - folga;
             avisar(6, 'aviso', p, iso2,
-              `sai ${t1.codigo} as ${t1.hora_fim.slice(0, 5)} de ${dataBR(iso)} e entra ${t2.codigo} as ${t2.hora_inicio.slice(0, 5)} de ${dataBR(iso2)}: ${(folga / 60).toFixed(1)}h de descanso, o minimo e 11h.`
+              `sai ${t1.codigo} as ${sai1} de ${dataBR(iso)} e entra ${t2.codigo} as ${entra2} de ${dataBR(iso2)}: ${(folga / 60).toFixed(1)}h de descanso, o minimo e 11h.`
               + ` RH: lancar ${emHoras(faltam)} como hora extra.`);
           }
           if (salto === 2 && folga < LIMITE_35H) {

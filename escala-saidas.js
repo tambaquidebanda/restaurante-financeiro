@@ -86,10 +86,24 @@ function fechaCedoEm(iso) {
   return e && e.hora_fim ? String(e.hora_fim).slice(0, 5) : null;
 }
 
+// Nesse mesmo dia todo mundo ENTRA na hora do turno do dia, o Salao
+// tambem (15/12/2026: garcons e cumins 08:00 em 24 e 31/12). A turma
+// continua gravada; so a hora muda. Devolve 'HH:MM' de entrada.
+function entradaNoDia(t, iso) {
+  const ini = hhmm((t || {}).hora_inicio);
+  const cedo = iso ? fechaCedoEm(iso) : null;
+  if (!cedo || !ini || ini >= cedo) return ini;
+  const e = (typeof ESPECIAIS !== 'undefined' ? ESPECIAIS : [])
+    .find(x => x.data === iso && x.unidade_id === unidadeAtual && x.turno_codigo);
+  const b = e ? turnoDe(e.turno_codigo) : null;
+  const ib = b && b.hora_inicio ? hhmm(b.hora_inicio) : null;
+  return ib && ib < ini ? ib : ini;
+}
+
 // --- "10:00-22:00": curto, porque a coluna do dia tem ~29mm ------
 function faixaDoTurno(t, iso) {
   if (!t || !t.trabalha) return '';
-  const ini = hhmm(t.hora_inicio);
+  const ini = entradaNoDia(t, iso);
   const cedo = iso ? fechaCedoEm(iso) : null;
   if (cedo && ini < cedo) return `${ini}-${cedo}`;
   return `${ini}-${hhmm(t.hora_fim)}`;
