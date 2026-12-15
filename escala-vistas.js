@@ -151,6 +151,15 @@ function gentedoSetor(st, dias) {
     .map(x => x.p);
 }
 
+// hora de saida que a tela mostra: em dia que fecha mais cedo (24 e
+// 31/12) todos saem na hora do dia, e nao na do turno - o garcom da
+// Turma A lia 10:00-22:00 em 24/12. Mesma conta da folha impressa.
+function saidaNoDia(t, iso) {
+  const cedo = (typeof fechaCedoEm === 'function' && iso) ? fechaCedoEm(iso) : null;
+  if (cedo && t && t.hora_inicio && hhmm(t.hora_inicio) < cedo) return cedo;
+  return hhmm((t || {}).hora_fim);
+}
+
 // ===================================================================
 // VISTA SEMANA - uma linha por pessoa
 // ===================================================================
@@ -191,7 +200,7 @@ function blocoSemana(d, dom, comSetas) {
         ? `<span class="vs-cod">${esc(cod)}</span>
            <span class="vs-nome">${esc(t ? t.nome : cod)}</span>
            ${trabalha ? `<span class="vs-h">${hhmm(t.hora_inicio)}</span>
-                         <span class="vs-h">${hhmm(t.hora_fim)}</span>` : ''}
+                         <span class="vs-h">${saidaNoDia(t, iso)}</span>` : ''}
            ${onde ? `<span class="vs-cobre">${esc(onde)}</span>` : ''}`
         : '<span class="vs-vazia">&nbsp;</span>';
       const estilo = cod
@@ -231,7 +240,7 @@ function blocoSemana(d, dom, comSetas) {
         <span class="vs-cod">${esc(cod)}</span>
         <span class="vs-nome">${esc(t ? t.nome : cod)}</span>
         ${t && t.trabalha ? `<span class="vs-h">${hhmm(t.hora_inicio)}</span>
-                             <span class="vs-h">${hhmm(t.hora_fim)}</span>` : ''}
+                             <span class="vs-h">${saidaNoDia(t, iso)}</span>` : ''}
         <span class="vs-cobre">vem de ${esc(v.casa)}</span></td>`;
     }).join('');
     const cg = corDoCargo(v.cargo_id);
@@ -401,7 +410,7 @@ function vistaNomes(d) {
         return `<div class="vn-turno">
           <div class="vn-cab"><span class="vn-pt" style="background:${esc(cor)}"></span>
             ${esc(t ? t.nome : cod)}
-            ${t ? `<span class="vn-h">${hhmm(t.hora_inicio)} - ${hhmm(t.hora_fim)}</span>` : ''}</div>
+            ${t ? `<span class="vn-h">${hhmm(t.hora_inicio)} - ${saidaNoDia(t, iso)}</span>` : ''}</div>
           ${nomes}${vagas}</div>`;
       }).join('');
 
