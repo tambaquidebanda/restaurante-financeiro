@@ -584,7 +584,12 @@ function abrirDia(pid, iso) {
     && t.trabalha && !proprios.includes(t)
     && (QUEM_COBRE || []).some(c => c.ativo !== false && c.funcionario_id === pid
       && c.unidade_id === t.outra_unidade_id && c.data_inicio <= iso && iso <= c.data_fim));
-  const trab = proprios.concat(foraDaCasa);
+  // dia especial (24, 25, 31/12 e 01/01): o turno do dia vale para todo
+  // mundo, o Salao tambem - aparece mesmo que nao seja da escala dela
+  const esp = (ESPECIAIS || []).find(e => e.unidade_id === unidadeAtual && e.data === iso && e.turno_codigo);
+  const tDia = esp ? TURNOS.find(t => t.unidade_id === unidadeAtual && t.codigo === esp.turno_codigo) : null;
+  const doDia = (tDia && tDia.trabalha && !proprios.includes(tDia)) ? [tDia] : [];
+  const trab = doDia.concat(proprios, foraDaCasa);
   const atual = GRADE[pid + '|' + iso] || '';
   const botao = (t) => `<button class="btn-cod ${atual === t.codigo ? 'on' : ''}"
       style="--c:${esc(t.cor || CORES_AUSENCIA[t.codigo] || '#78857f')}"
