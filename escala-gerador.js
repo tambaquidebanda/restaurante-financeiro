@@ -542,14 +542,13 @@ const Gerador = (function () {
       // dia, que pode nao ser o dela: precisa estar na lista aqui,
       // senao o modelo nem chega a criar a escolha. `podeNoDia` cuida
       // de ele so valer naquele dia.
+      // (o Salao tambem, desde 15/12/2026)
       const cedo = [];
-      if (!rodiziaTurnoDe(p)) {
-        Object.keys(baseFechaCedo).forEach(iso => {
-          const cod = baseFechaCedo[iso];
-          if (ts.some(t => t.codigo === cod) || cedo.some(t => t.codigo === cod)) return;
-          if (turnoPor[cod]) cedo.push(turnoPor[cod]);
-        });
-      }
+      Object.keys(baseFechaCedo).forEach(iso => {
+        const cod = baseFechaCedo[iso];
+        if (ts.some(t => t.codigo === cod) || cedo.some(t => t.codigo === cod)) return;
+        if (turnoPor[cod]) cedo.push(turnoPor[cod]);
+      });
       // o codigo de outra unidade, so para quem tem cobertura la
       const fora = [...new Set((ctx.saidas || []).filter(sd => sd.pessoa_id === p.id)
         .map(sd => sd.cod))].map(cod => turnoPor[cod]).filter(Boolean);
@@ -627,7 +626,7 @@ const Gerador = (function () {
       // dia que fecha mais cedo: quem nao e de setor que rodizia vai
       // todo mundo para o turno do dia
       const bc = baseFechaCedo[iso];
-      if (bc !== undefined && !rodiziaTurnoDe(a.p)) return cod === bc;
+      if (bc !== undefined) return cod === bc;        // o Salao tambem
       return base.some(t => t.codigo === cod);
     };
 
@@ -754,8 +753,7 @@ const Gerador = (function () {
       // a turma da manha e a da noite cabem no mesmo turno.
       const exigeDoDia = (iso) => {
         const umSo = (especialDe[iso] !== undefined) ? especialDe[iso]
-          : (baseFechaCedo[iso] !== undefined && !setorRodizio[sx.id]
-              ? baseFechaCedo[iso] : undefined);
+          : (baseFechaCedo[iso] !== undefined ? baseFechaCedo[iso] : undefined);
         if (umSo === undefined) return codsBaseC.map(cod => ({ cods: [cod], mn: mn }));
         return [{ cods: [umSo], mn: mn * codsBaseC.length }];
       };
@@ -1770,7 +1768,6 @@ const Gerador = (function () {
     const valeNoEspecial = {};          // iso -> Set de indices de exigencia
     Object.keys(umTurnoSoEm).forEach(iso => {
       const esp = umTurnoSoEm[iso], ds = R.diaSemana(iso), ok = new Set();
-      const soCedo = baseFechaCedo[iso] !== undefined && especialDe[iso] === undefined;
       const porCargo = {};
       exigencias.forEach((c, ci) => {
         if (c.dia_semana !== ds) return;
@@ -1778,12 +1775,6 @@ const Gerador = (function () {
       });
       Object.keys(porCargo).forEach(cid => {
         const lista = porCargo[cid];
-        // setor que rodizia num dia que so fecha mais cedo: cobranca
-        // normal do dia da semana, as turmas continuam de pe
-        if (soCedo) {
-          const stc = (cargoPor[cid] || {}).setor_id;
-          if (stc && setorRodizio[stc]) { lista.forEach(x => ok.add(x)); return; }
-        }
         const diretos = lista.filter(ci => {
           const t = exigencias[ci].turnos;
           return !t || !t.length || t.indexOf(esp) >= 0;
@@ -1970,10 +1961,8 @@ const Gerador = (function () {
         // Dia de horario especial: a exigencia que vale e decidida pela
         // regra de tres passos, e e cumprida NO TURNO DO DIA.
         if (!exigeNoDia(ci, iso)) return;
-        const stc = (cargoPor[c.cargo_id] || {}).setor_id;
         const umSo = (especialDe[iso] !== undefined) ? especialDe[iso]
-          : ((baseFechaCedo[iso] !== undefined && !(stc && setorRodizio[stc]))
-              ? baseFechaCedo[iso] : undefined);
+          : (baseFechaCedo[iso] !== undefined ? baseFechaCedo[iso] : undefined);
         const aceita = umSo !== undefined ? ((cod) => cod === umSo) : aceitaBase;
         const cods = umSo !== undefined ? [umSo] : codsBase;
 

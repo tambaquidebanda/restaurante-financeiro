@@ -882,11 +882,10 @@ const Regras = (function () {
       });
 
       // ---- turno do dia que fecha mais cedo ----
-      // Fora dos setores que rodiziam a hora de entrada, todo mundo
-      // entra no mesmo horario nesse dia.
+      // Todo mundo entra no mesmo horario nesse dia - o Salao tambem,
+      // desde 15/12/2026: em 24 e 31/12 nao existe Turma A e B.
       Object.keys(baseFechaCedo).forEach(iso => {
         if (iso < ctx.inicio || iso > ctx.fim) return;
-        if (rodiziaTurnoDe(p)) return;
         const cod = codigoEm(p.id, iso);
         if (!cod) return;
         const t = turnoPor[cod];
@@ -1012,9 +1011,8 @@ const Regras = (function () {
         .map(c => (c.extra_ate && iso > c.extra_ate && (c.cargos_extra || []).length)
           ? Object.assign({}, c, { cargos_extra: [] }) : c);
       // Dia de UM turno so: turno unico (25/12, 01/01) ou dia que fecha
-      // cedo com turno de todos (24/12, 31/12). Igual ao gerador: no dia
-      // que so fecha cedo, o setor que rodizia (Salao) e cobrado normal.
-      const soCedo = especialDe[iso] === undefined && baseFechaCedo[iso] !== undefined;
+      // cedo com turno de todos (24/12, 31/12). Desde 15/12/2026 o Salao
+      // tambem: nesses dias nao existe Turma A e B, so o turno do dia.
       const esp = especialDe[iso] !== undefined ? especialDe[iso] : baseFechaCedo[iso];
       if (esp === undefined) return todas;
 
@@ -1025,10 +1023,6 @@ const Regras = (function () {
       const fora = [];
       Object.keys(porCargo).forEach(cid => {
         const rs = porCargo[cid];
-        if (soCedo) {
-          const stc = (cargoPor[cid] || {}).setor_id;
-          if (stc && setorPor[stc] && setorPor[stc].rodizio_turno) { fora.push.apply(fora, rs); return; }
-        }
         const diretos = rs.filter(aceita);
         if (diretos.length) { fora.push.apply(fora, diretos); return; }   // passo 1
         const largos = rs.filter(c => (c.turnos || []).some(atravessaODia));
@@ -1134,10 +1128,7 @@ const Regras = (function () {
       // fora do Salao entra no turno do dia.
       const umSoDe = (c) => {
         if (espHoje !== undefined) return espHoje;
-        const bc = baseFechaCedo[iso];
-        if (bc === undefined) return undefined;
-        const stc = (cargoPor[c.cargo_id] || {}).setor_id;
-        return (stc && setorPor[stc] && setorPor[stc].rodizio_turno) ? undefined : bc;
+        return baseFechaCedo[iso];       // o Salao tambem (15/12/2026)
       };
       const aceitaHoje = (c) => { const u = umSoDe(c); return u !== undefined ? ((cod) => cod === u) : aceitaDe(c); };
       const aceitaSubHoje = (c) => { const u = umSoDe(c); return u !== undefined ? ((cod) => cod === u) : aceitaSubDe(c); };
