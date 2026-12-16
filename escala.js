@@ -598,7 +598,7 @@ async function abrirPessoa(id) {
         const i = EQUIPE.findIndex(x => x.id === id);
         if (i >= 0) EQUIPE[i] = fresca; else EQUIPE.push(fresca);
       }
-      CARGOS = await sel('escala_cargos', '*', q => q.order('nome'));
+      CARGOS = await sel('escala_cargos', '*', q => q.order('ordem'));
     } catch (e) {
       // sem rede: abre com o que tem, melhor do que nao abrir
       toast('Nao deu para conferir a ficha no banco agora. '

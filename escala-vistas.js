@@ -97,21 +97,17 @@ function semanasDoMes() {
 // ===================================================================
 // ORDEM DAS PESSOAS: quem entra cedo perto de quem entra cedo
 // -------------------------------------------------------------------
-// A hora de entrada que a pessoa mais repete na semana. Quem so folga
-// na semana cai no fim da lista.
 // ===================================================================
-function horaDaSemana(pid, dias) {
-  const contas = {};
-  dias.forEach(iso => {
-    const t = turnoDe(codigoDoDia(pid, iso));
-    if (t && t.trabalha) {
-      const h = hhmm(t.hora_inicio) || '99:99';
-      contas[h] = (contas[h] || 0) + 1;
-    }
-  });
-  const hs = Object.keys(contas);
+function horaDoCadastro(p) {
+  // A hora de entrada do turno de sempre da pessoa, tirada do CADASTRO e
+  // nao da escala: antes a ordem saia do turno que ela mais fazia na
+  // semana, e cada troca na grade mudava o nome de lugar (16/12/2026).
+  // Turno de entrada; sem ele, o mais cedo dos turnos permitidos.
+  const cods = [p.turno_padrao].concat(p.turnos_permitidos || []).filter(Boolean);
+  const hs = cods.map(c => turnoDe(c)).filter(t => t && t.trabalha)
+    .map(t => hhmm(t.hora_inicio) || '99:99');
   if (!hs.length) return '99:99';
-  return hs.sort((a, b) => contas[b] - contas[a] || a.localeCompare(b))[0];
+  return p.turno_padrao ? hs[0] : hs.sort()[0];
 }
 
 // a equipe de um setor, ja na ordem: manha junto, noite junto
@@ -127,7 +123,11 @@ const CORES_CARGO = ['#2f6f9f', '#2e8b57', '#b06d1f', '#7a5ab0',
 function lugarDoCargo(cargoId) {
   const c = cargoDe(cargoId);
   if (!c) return -1;
+  // a ordem da tela de cargos, sempre: a lista em memoria ja voltou do
+  // banco em ordem alfabetica (abrir uma ficha recarregava assim)
   return cargosDaUnidade().filter(x => x.setor_id === c.setor_id)
+    .sort((a, b) => ((a.ordem ?? 99) - (b.ordem ?? 99))
+      || (a.nome || '').localeCompare(b.nome || '', 'pt-BR'))
     .findIndex(x => x.id === c.id);
 }
 
@@ -136,12 +136,18 @@ function corDoCargo(cargoId) {
   return i < 0 ? null : CORES_CARGO[i % CORES_CARGO.length];
 }
 
+// Ordem fixa: cargo (na ordem da tela de cargos), turno de sempre,
+// nome. No setor que rodizia o turno (Salao: garcom e cumim caem na
+// Turma A num dia e na B no outro) nao ha turno de sempre - e cargo e
+// nome. Nada aqui depende do que esta na grade, entao mexer na escala
+// nao tira ninguem do lugar.
 function gentedoSetor(st, dias) {
   const cargos = cargosDaUnidade().filter(c => c.setor_id === st.id);
+  const semTurno = !!st.rodizio_turno;
   return equipeDaUnidade()
     .filter(naEscala)
     .filter(p => cargos.some(c => c.id === p.cargo_id))
-    .map(p => ({ p, h: horaDaSemana(p.id, dias),
+    .map(p => ({ p, h: semTurno ? '' : horaDoCadastro(p),
                  o: lugarDoCargo(p.cargo_id),
                  c: (cargoDe(p.cargo_id) || {}).nome || '' }))
     .sort((a, b) => (a.o - b.o)
