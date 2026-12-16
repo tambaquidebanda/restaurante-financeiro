@@ -1322,14 +1322,12 @@ const Regras = (function () {
         const cg = cargoPor[p.cargo_id];
         return !!(cg && cg.setor_id === sx.id);
       });
-      const rodizia = !!sx.rodizio_turno;
       datas.forEach(iso => {
-        // setor que rodizia a hora de entrada mantem as duas turmas no
-        // dia que fecha cedo: todo mundo sai as 17:24, mas a turma da
-        // manha ainda abre e a da noite ainda fecha
+        // dia de um turno so (24, 25, 31/12 e 01/01): nao existe turma,
+        // as duas exigencias somam no turno do dia - o Salao tambem,
+        // desde 15/12/2026 (igual ao gerador)
         const umSo = especialDe[iso] !== undefined ? especialDe[iso]
-          : (baseFechaCedo[iso] !== undefined && !rodizia
-              ? baseFechaCedo[iso] : undefined);
+          : (baseFechaCedo[iso] !== undefined ? baseFechaCedo[iso] : undefined);
         const exige = (umSo !== undefined)
           ? [{ cods: [umSo], mn: mn * codsBase.length }]
           : codsBase.map(cod => ({ cods: [cod], mn: mn }));
