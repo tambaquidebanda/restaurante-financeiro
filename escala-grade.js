@@ -1808,9 +1808,24 @@ async function rodarGerador() {
               // Se esta rodada falhar por qualquer motivo, fica valendo o
               // resultado da rodada frouxa: ela e so para melhorar, nunca
               // para derrubar um bloco que ja tinha solucao.
+              // A linha que quebrou NAO some: ela afrouxa so o tanto que
+              // precisou na rodada frouxa. Sumindo, o dia ficava sem teto
+              // nenhum e o gerador empilhava gente nele - foi assim que
+              // 23/12 saiu com 6 garcons num dia de 4 (16/12/2026).
+              // Linha de igualdade continua saindo inteira.
+              const folgaDe = {};
+              (fr.folgas || []).forEach(f => {
+                const v = Math.round(((s2.Columns || {})[f.nome] || {}).Primal || 0);
+                if (v > 0) folgaDe[f.linha] = v;
+              });
+              const m3 = Object.assign({}, modelo, { estrut: modelo.estrut.map((r, i) => {
+                const v = folgaDe[i];
+                if (!v || r.sinal === '=') return r;
+                return Object.assign({}, r, { rhs: Number(r.rhs) + (r.sinal === '<=' ? v : -v) });
+              }) });
               try {
                 const s3 = await Gerador.resolver(
-                  Gerador.lpFrouxo(modelo, {}, (r, i) => quebradas.has(i)).lp, segundos);
+                  Gerador.lpFrouxo(m3, {}, (r, i) => quebradas.has(i) && r.sinal === '=').lp, segundos);
                 if (!GERANDO || GERANDO.parando) return;
                 linha.ms = (linha.ms || 0) + (s3.ms || 0);
                 if (/optimal|feasible|time limit/i.test(s3.Status || '')
