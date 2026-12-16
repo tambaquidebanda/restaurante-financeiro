@@ -1715,7 +1715,20 @@ const Gerador = (function () {
         return c;
       };
 
+      // Setor FECHADO no 25/12 e no 01/01 nao tem festa para dividir: a
+      // equipe toda ja folga nos dois feriados, e 24 e 31 sao dias
+      // normais. Sem isto, quem trabalhava 24 era empurrado para folgar
+      // 31 e o Parque 10 inteiro folgava junto no 31 (16/12/2026).
+      const feriadoDe = (suf) => datas.filter(x => x.slice(4) === suf)[0];
+      const f25 = feriadoDe('-12-25'), f01 = feriadoDe('-01-01');
+      const setorFora = (p, iso) => {
+        const st = setorDaPessoa(p), fora = foraNoDia[iso];
+        return !!(st && fora && fora.has(st));
+      };
+      const semFesta = (a) => !!(f25 && f01) && setorFora(a.p, f25) && setorFora(a.p, f01);
+
       ativos.forEach(a => {
+        if (semFesta(a)) return;
         const livre = natal.concat(ano).some(d => trab(a, d).tipo === 'var');
         if (!livre) return;                    // tudo ja gravado a mao
         bin.add(gPar(a));
