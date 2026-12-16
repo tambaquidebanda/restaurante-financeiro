@@ -1151,6 +1151,30 @@ const Regras = (function () {
       };
 
       const destino = {};            // pessoaId -> chave da exigencia que ela cobre
+
+      // Ela faz falta no posto dela hoje? Se sair, a exigencia do cargo
+      // dela (no turno em que ela esta) fica abaixo do minimo e a troca so
+      // muda o buraco de lugar. Ai ela NAO sai de um posto que doi mais
+      // ("Quanto doi faltar alguem aqui", peso_diaria) - o buraco fica no
+      // de baixo, igual ao gerador. Empate segue como antes: ela cobre.
+      // 16/12/2026: a Giselle, supervisora do P10, trabalhando num domingo
+      // em que a Jessica folga - a diaria e da Atendente, nao da Supervisao.
+      const pesoDe = (cid) => Math.max(1, Number((cargoPor[cid] || {}).peso_diaria) || 1);
+      const fazFaltaNoDela = (p, origem) => doDia.some(o => {
+        if (o.cargo_id !== origem) return false;
+        const ac = aceitaHoje(o);
+        const cod = codigoEm(p.id, iso);
+        if (!ac(cod)) return false;
+        const ficam = (genteDoCargo[origem] || [])
+          .filter(q => q.id !== p.id && !cobrePara[q.id + '|' + iso] && !destino[q.id])
+          .filter(q => ac(codigoEm(q.id, iso))).length
+          + (quemCobre[origem + '|' + iso] || []).filter(x => {
+            const c2 = codigoEm(x.pessoa.id, iso);
+            return ac(c2) && (!x.turno || x.turno === c2);
+          }).length;
+        return ficam < (o.minimo || 0);
+      });
+
       doDia.forEach(c => {
         if (!c.cargos_extra || !c.cargos_extra.length) return;
         if (c.extra_acumula) return;
@@ -1171,6 +1195,7 @@ const Regras = (function () {
             if (cobrePara[p.id + '|' + iso]) return;
             if (destino[p.id]) return;            // um posto por dia, so
             if (!aceitaSub(codigoEm(p.id, iso))) return;
+            if (pesoDe(origem) > pesoDe(c.cargo_id) && fazFaltaNoDela(p, origem)) return;
             destino[p.id] = chaveEx(c);
             posto[p.id + '|' + iso] = { cargo_id: c.cargo_id, rotulo: c.rotulo, sai: true };
             vagas--;
