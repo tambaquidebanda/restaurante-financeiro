@@ -341,6 +341,67 @@ function genteNoCargo(d, cargo, iso) {
   return fora;
 }
 
+// ===================================================================
+// Quem trabalha num cargo num dia, por turno, e as diarias que faltam
+// em cada turno. Serve a tela "Quem trabalha" e a folha impressa dela,
+// para as duas mostrarem a mesma coisa.
+//   -> { grupos: {cod: [{p, tag, visita}]}, faltaDoCod: {cod: n},
+//        faltaSolta: [{rotulo, n}], codigos: [cod...], quantos }
+// ===================================================================
+// valor da diaria do cargo, ou null se nao cadastrado
+function valorDiariaDe(c) {
+  const v = c && c.valor_diaria;
+  return (v === null || v === undefined || v === '') ? null : Number(v);
+}
+
+function turnosDoCargoNoDia(d, c, iso) {
+  // agrupa quem trabalha por turno, na ordem da hora de entrada
+  const grupos = {};
+  genteNoCargo(d, c, iso).forEach(x => {
+    const cod = codigoDoDia(x.p.id, iso);
+    const t = turnoDe(cod);
+    if (!t || !t.trabalha) return;
+    (grupos[cod] = grupos[cod] || []).push(x);
+  });
+  // quem vem de outra unidade cobrir este cargo hoje: ja entrava na
+  // conta da diaria, mas o nome nao aparecia. So le - a escala dela
+  // e feita na unidade dela.
+  (VISITAS || []).forEach(v => {
+    if (v.cargo_id !== c.id || v.data !== iso || !v.pessoa || !v.turno) return;
+    const t = turnoDe(v.turno);
+    if (!t || !t.trabalha) return;
+    (grupos[v.turno] = grupos[v.turno] || []).push({ p: v.pessoa,
+      tag: 'de ' + nomeUnidade(v.pessoa.unidade_id), visita: true });
+  });
+  // O que falta para fechar a cobertura deste cargo neste dia.
+  // A diaria fica junto do turno dela: so assim da para ler a
+  // coluna de cima para baixo e ver quem entra as 8 e quem entra
+  // as 15. Exigencia que nao aponta turno nenhum nao da para
+  // encaixar e continua embaixo, como era antes.
+  const conta = (d.porDia[iso] || {})[c.id] || {};
+  const faltaDoCod = {};        // codigo do turno -> quantas diarias
+  const faltaSolta = [];        // exigencia sem turno definido
+  Object.keys(conta).filter(r => conta[r].falta > 0).forEach(r => {
+    const ts = (conta[r].turnos || []).filter(x => turnoDe(x));
+    if (!ts.length) { faltaSolta.push({ rotulo: r, n: conta[r].falta }); return; }
+    // se a exigencia aceita mais de um turno, a diaria vai para o
+    // que ja tem gente - e o turno que de fato esta funcionando
+    const alvo = ts.find(x => grupos[x]) || ts[0];
+    faltaDoCod[alvo] = (faltaDoCod[alvo] || 0) + conta[r].falta;
+  });
+
+  // turno sem ninguem mas com diaria tambem aparece: o cargo esta
+  // aberto naquele horario e so o diarista cobre
+  const codigos = [...new Set(Object.keys(grupos).concat(Object.keys(faltaDoCod)))]
+    .sort((a, b) => {
+      const ta = turnoDe(a) || {}, tb = turnoDe(b) || {};
+      return String(ta.hora_inicio || '').localeCompare(String(tb.hora_inicio || ''))
+        || a.localeCompare(b);
+    });
+  const quantos = codigos.reduce((n, x) => n + (grupos[x] || []).length, 0);
+  return { grupos, faltaDoCod, faltaSolta, codigos, quantos };
+}
+
 function vistaNomes(d) {
   ajustarVista();
   const doms = semanasDoMes();
@@ -355,50 +416,8 @@ function vistaNomes(d) {
       const travado = ehFixo(iso) || foraDoMes(iso);
       const fe = d.feriados[iso];
 
-      // agrupa quem trabalha por turno, na ordem da hora de entrada
-      const grupos = {};
-      genteNoCargo(d, c, iso).forEach(x => {
-        const cod = codigoDoDia(x.p.id, iso);
-        const t = turnoDe(cod);
-        if (!t || !t.trabalha) return;
-        (grupos[cod] = grupos[cod] || []).push(x);
-      });
-      // quem vem de outra unidade cobrir este cargo hoje: ja entrava na
-      // conta da diaria, mas o nome nao aparecia. So le - a escala dela
-      // e feita na unidade dela.
-      (VISITAS || []).forEach(v => {
-        if (v.cargo_id !== c.id || v.data !== iso || !v.pessoa || !v.turno) return;
-        const t = turnoDe(v.turno);
-        if (!t || !t.trabalha) return;
-        (grupos[v.turno] = grupos[v.turno] || []).push({ p: v.pessoa,
-          tag: 'de ' + nomeUnidade(v.pessoa.unidade_id), visita: true });
-      });
-      // O que falta para fechar a cobertura deste cargo neste dia.
-      // A diaria fica junto do turno dela: so assim da para ler a
-      // coluna de cima para baixo e ver quem entra as 8 e quem entra
-      // as 15. Exigencia que nao aponta turno nenhum nao da para
-      // encaixar e continua embaixo, como era antes.
+      const { grupos, faltaDoCod, faltaSolta, codigos, quantos } = turnosDoCargoNoDia(d, c, iso);
       const conta = (d.porDia[iso] || {})[c.id] || {};
-      const faltaDoCod = {};        // codigo do turno -> quantas diarias
-      const faltaSolta = [];        // exigencia sem turno definido
-      Object.keys(conta).filter(r => conta[r].falta > 0).forEach(r => {
-        const ts = (conta[r].turnos || []).filter(x => turnoDe(x));
-        if (!ts.length) { faltaSolta.push({ rotulo: r, n: conta[r].falta }); return; }
-        // se a exigencia aceita mais de um turno, a diaria vai para o
-        // que ja tem gente - e o turno que de fato esta funcionando
-        const alvo = ts.find(x => grupos[x]) || ts[0];
-        faltaDoCod[alvo] = (faltaDoCod[alvo] || 0) + conta[r].falta;
-      });
-
-      // turno sem ninguem mas com diaria tambem aparece: o cargo esta
-      // aberto naquele horario e so o diarista cobre
-      const codigos = [...new Set(Object.keys(grupos).concat(Object.keys(faltaDoCod)))]
-        .sort((a, b) => {
-          const ta = turnoDe(a) || {}, tb = turnoDe(b) || {};
-          return String(ta.hora_inicio || '').localeCompare(String(tb.hora_inicio || ''))
-            || a.localeCompare(b);
-        });
-      const quantos = codigos.reduce((n, x) => n + (grupos[x] || []).length, 0);
 
       const corpo = codigos.map(cod => {
         const t = turnoDe(cod);
@@ -412,7 +431,8 @@ function vistaNomes(d) {
             >${esc(nomeExibido(p.nome))}${tag
               ? ` <small class="vn-de">${esc(tag)}</small>` : ''}</span>`).join('');
         const vagas = Array.from({ length: faltaDoCod[cod] || 0 },
-          (_, k) => `<span class="vn-diaria">Diaria ${k + 1}</span>`).join('');
+          (_, k) => `<span class="vn-diaria">Diaria ${k + 1}${
+            valorDiariaDe(c) !== null ? ` &middot; ${esc(reais(valorDiariaDe(c)))}` : ''}</span>`).join('');
         return `<div class="vn-turno">
           <div class="vn-cab"><span class="vn-pt" style="background:${esc(cor)}"></span>
             ${esc(t ? t.nome : cod)}
@@ -450,7 +470,8 @@ function vistaNomes(d) {
         <span class="vn-tam">${gente.length ? gente.length + ' na equipe'
           : 'ninguem cadastrado neste cargo'}</span>
         ${diariasDaSemana ? `<span class="vn-dtag">${diariasDaSemana} diaria${
-          diariasDaSemana > 1 ? 's' : ''} nesta semana</span>` : ''}</h4>
+          diariasDaSemana > 1 ? 's' : ''} nesta semana${valorDiariaDe(c) !== null
+            ? ' &middot; ' + esc(reais(diariasDaSemana * valorDiariaDe(c))) : ''}</span>` : ''}</h4>
       <div class="vn-grade">${colunas}</div>
     </div>`;
   };
@@ -459,8 +480,10 @@ function vistaNomes(d) {
     // o setor pode nao ter ninguem cadastrado e mesmo assim precisar de
     // gente todo dia: o Despacho era assim, e sumia da tela inteira
     const gente = gentedoSetor(st, dias);
+    // na ordem da tela de cargos, igual a vista Semana e a folha impressa
     const cargos = cargosDaUnidade().filter(c => c.setor_id === st.id)
-      .sort((a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
+      .sort((a, b) => ((a.ordem ?? 99) - (b.ordem ?? 99))
+        || (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
     const faixas = cargos.map(c => {
       const minha = gente.filter(p => p.cargo_id === c.id);
       // cargo sem ninguem cadastrado tambem aparece, se tiver cobertura
@@ -482,7 +505,7 @@ function vistaNomes(d) {
           <button class="btn-mini" onclick="andarVistaSemana(1)" ${i >= doms.length - 1 ? 'disabled' : ''}
             title="proxima semana">&rsaquo;</button>
         </span>
-        <button class="btn-sec" onclick="abrirMural('semana','${semanaVista}')">Baixar / Imprimir</button>
+        <button class="btn-sec" onclick="abrirMural('quem','${semanaVista}')">Baixar / Imprimir</button>
       </div>
       ${ehAdmin ? `<div class="sub">Clique num nome para trocar o turno dele.
         Arraste para outro dia e ele passa a trabalhar la - o dia de origem vira folga.

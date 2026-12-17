@@ -187,6 +187,7 @@ function pintarMural() {
           <option value="semana" ${MURAL.tipo === 'semana' ? 'selected' : ''}>Semana (mural)</option>
           <option value="mes" ${MURAL.tipo === 'mes' ? 'selected' : ''}>Periodo inteiro</option>
           <option value="pessoa" ${MURAL.tipo === 'pessoa' ? 'selected' : ''}>Por pessoa (WhatsApp)</option>
+          <option value="quem" ${MURAL.tipo === 'quem' ? 'selected' : ''}>Quem trabalha (com diarias)</option>
           <option value="diarias" ${MURAL.tipo === 'diarias' ? 'selected' : ''}>Diarias a chamar</option>
         </select>
         ${MURAL.tipo !== 'mes' ? `
@@ -215,6 +216,7 @@ function pintarMural() {
       MURAL.tipo === 'mes' ? folhasMes(uni)
         : MURAL.tipo === 'pessoa' ? folhasPessoa()
         : MURAL.tipo === 'diarias' ? folhasDiarias(uni)
+        : MURAL.tipo === 'quem' ? folhasQuem(uni)
         : folhasSemana(uni)
     }</div>`;
   if (MURAL.tipo === 'semana') arrumarPaginas(el);
@@ -310,7 +312,7 @@ function diariasDoSetor(setorId, dias) {
     const k = x.cargo_id + '|' + x.rotulo;
     if (!linhas[k]) {
       const t = turnoDaExigencia(x.turnos);
-      linhas[k] = { cargo: x.cargo, rotulo: x.rotulo, sigla: t.sigla,
+      linhas[k] = { cargo: x.cargo, cargo_id: x.cargo_id, rotulo: x.rotulo, sigla: t.sigla,
                     faixa: t.faixa, porDia: {}, total: 0 };
     }
     linhas[k].porDia[x.data] = (linhas[k].porDia[x.data] || 0) + x.faltam;
@@ -594,8 +596,11 @@ function tabelaDeDiarias(dias, titulo) {
     .filter(b => b.linhas.length);
 
   const totalDia = {};
-  let total = 0;
+  let total = 0, totalR = 0, semValor = 0;
+  const valorDe = (x) => valorDiariaDe(cargoDe(x.cargo_id));
   setores.forEach(b => b.linhas.forEach(x => {
+    const v = valorDe(x);
+    if (v === null) semValor += x.total; else totalR += v * x.total;
     dias.forEach(iso => {
       const n = x.porDia[iso] || 0;
       if (n) { totalDia[iso] = (totalDia[iso] || 0) + n; total += n; }
@@ -613,7 +618,7 @@ function tabelaDeDiarias(dias, titulo) {
 
   const corpo = setores.map(({ st, linhas }) => {
     const soma = linhas.reduce((a, x) => a + x.total, 0);
-    return `<tr class="lc"><td colspan="${dias.length + 2}">${esc(st.nome)} &middot; ${soma}</td></tr>`
+    return `<tr class="lc"><td colspan="${dias.length + 3}">${esc(st.nome)} &middot; ${soma}</td></tr>`
       + linhas.map(x => `<tr>
         <th class="n">${esc(x.cargo)}<span class="sub2">${esc(x.rotulo)} &middot;
           ${esc(x.sigla)} ${esc(x.faixa)}</span></th>
@@ -622,16 +627,20 @@ function tabelaDeDiarias(dias, titulo) {
           return `<td class="c ${n ? 'diaria' : 'vazio'}">${n || '&middot;'}</td>`;
         }).join('')}
         <td class="c tot">${x.total}</td>
+        <td class="c tot">${valorDe(x) === null ? '<span class="sub2">sem valor</span>' : esc(reais(valorDe(x) * x.total))}</td>
       </tr>`).join('');
   }).join('');
 
   return `<h3 class="res-tit">${esc(titulo)} &middot; ${total} diaria${total > 1 ? 's' : ''}</h3>
-    <table class="tres"><thead><tr><th class="n">Cargo / exigencia</th>${cab}<th class="d">Total</th></tr></thead>
+    <table class="tres"><thead><tr><th class="n">Cargo / exigencia</th>${cab}<th class="d">Total</th><th class="d">Valor</th></tr></thead>
       <tbody>${corpo}
         <tr class="lt"><th class="n">Total do dia</th>
           ${dias.map(iso => `<td class="c">${totalDia[iso] || '&middot;'}</td>`).join('')}
-          <td class="c tot">${total}</td></tr>
-      </tbody></table>`;
+          <td class="c tot">${total}</td>
+          <td class="c tot">${esc(reais(totalR))}</td></tr>
+      </tbody></table>
+    ${semValor ? `<p class="res-nota">${semValor} diaria${semValor > 1 ? 's' : ''} de cargo sem valor cadastrado
+      ficaram fora do valor. Cadastre em Cargos &rsaquo; Valor da diaria.</p>` : ''}`;
 }
 
 function folhasDiarias(uni) {
@@ -651,6 +660,109 @@ function folhasDiarias(uni) {
   <section class="folha">
     ${cabecalhoFolha(uni, 'Diarias a chamar', rotuloPeriodoCurto())}
     ${tabelaDeDiarias(mes, 'Periodo inteiro')}
+  </section>`;
+}
+
+// ===================================================================
+// QUEM TRABALHA - a tela "Quem trabalha" no papel, com as diarias e o
+// valor de cada uma (17/12/2026, a partir do modelo do Francisco).
+// Uma coluna por dia; em cada cargo, os nomes por turno com a hora de
+// entrada e de saida, e a diaria no turno em que ela falta. No fim, as
+// diarias e o valor de cada dia e o total da semana.
+// ===================================================================
+function folhasQuem(uni) {
+  const d = gradeDiag;
+  if (!d) return '<div class="folha"><p>A escala ainda esta carregando.</p></div>';
+  const dias = [];
+  for (let k = 0; k < 7; k++) dias.push(Regras.maisDias(MURAL.domingo, k));
+  const fora = (iso) => iso < primeiroDia() || iso > ultimoDia();
+  const fer = {};
+  FERIADOS.filter(f => f.unidade_id === unidadeAtual).forEach(f => { fer[f.data] = f; });
+
+  const nDia = {}, rDia = {};
+  dias.forEach(iso => { nDia[iso] = 0; rDia[iso] = 0; });
+  const semValor = new Set();
+
+  const ordemCargo = (a, b) => ((a.ordem ?? 99) - (b.ordem ?? 99))
+    || (a.nome || '').localeCompare(b.nome || '', 'pt-BR');
+
+  const setores = setoresDaUnidade()
+    .filter(st => !MURAL.setorId || st.id === MURAL.setorId)
+    .map(st => {
+      const gente = gentedoSetor(st, dias);
+      const cargos = cargosDaUnidade().filter(c => c.setor_id === st.id).sort(ordemCargo);
+      const blocos = cargos.map(c => {
+        const minha = gente.filter(p => p.cargo_id === c.id);
+        const pedido = (COBERTURA || []).some(x => x.cargo_id === c.id && x.minimo > 0);
+        if (!minha.length && !pedido) return '';
+        const valor = valorDiariaDe(c);
+        let nCargo = 0, alguem = false;
+        const cels = dias.map(iso => {
+          if (fora(iso)) return '<td class="qd fora"></td>';
+          const r = turnosDoCargoNoDia(d, c, iso);
+          const corpo = r.codigos.map(cod => {
+            const t = turnoDe(cod);
+            const gs = r.grupos[cod] || [];
+            const nd = r.faltaDoCod[cod] || 0;
+            if (gs.length) alguem = true;
+            const nomes = gs.map(({ p, tag }) => `<div class="qn">${esc(nomeExibido(p.nome))}${
+              tag ? ` <small>${esc(tag)}</small>` : ''}</div>`).join('');
+            const vagas = Array.from({ length: nd }, () =>
+              `<div class="qdi">Diaria${valor !== null ? ` <b>${esc(reais(valor))}</b>` : ''}</div>`).join('');
+            return `<div class="qt"><div class="qh">${esc(t ? t.nome : cod)}${
+              t ? ` <span>${esc(entradaNoDia(t, iso))}-${esc(saidaNoDia(t, iso))}</span>` : ''}</div>${nomes}${vagas}</div>`;
+          }).join('');
+          const soltas = r.faltaSolta.map(x => Array.from({ length: x.n }, () =>
+            `<div class="qdi">Diaria &middot; ${esc(x.rotulo)}${valor !== null ? ` <b>${esc(reais(valor))}</b>` : ''}</div>`).join('')).join('');
+          const n = Object.keys(r.faltaDoCod).reduce((a, k) => a + r.faltaDoCod[k], 0)
+            + r.faltaSolta.reduce((a, x) => a + x.n, 0);
+          nCargo += n; nDia[iso] += n;
+          if (n) { if (valor === null) semValor.add(c.nome); else rDia[iso] += n * valor; }
+          return `<td class="qd">${corpo + soltas || '<div class="qvz">&ndash;</div>'}</td>`;
+        }).join('');
+        if (!alguem && !nCargo) return '';
+        const tag = nCargo
+          ? `<span class="qct">${nCargo} diaria${nCargo > 1 ? 's' : ''}${
+              valor !== null ? ' &middot; ' + esc(reais(nCargo * valor)) : ' &middot; sem valor'}</span>` : '';
+        return `<tbody class="qcargo">
+          <tr class="qc"><td colspan="7">${esc(c.nome)}${tag}</td></tr>
+          <tr>${cels}</tr></tbody>`;
+      }).filter(Boolean);
+      if (!blocos.length) return '';
+      // o nome do setor vai junto do primeiro cargo, para nao ficar sozinho no pe da folha
+      blocos[0] = blocos[0].replace('<tbody class="qcargo">',
+        `<tbody class="qcargo"><tr class="qs"><td colspan="7">${esc(st.nome)}</td></tr>`);
+      return blocos.join('');
+    }).join('');
+
+  const totN = dias.reduce((a, iso) => a + nDia[iso], 0);
+  const totR = dias.reduce((a, iso) => a + rDia[iso], 0);
+  const cab = dias.map(iso => {
+    const f = fer[iso];
+    return `<th class="${Regras.diaSemana(iso) === 0 ? 'dom' : ''} ${f ? 'fer' : ''} ${fora(iso) ? 'fora' : ''}">
+      <span class="nd">${iso.slice(8)}/${iso.slice(5, 7)}</span> <span class="ds">${DIAS[Regras.diaSemana(iso)]}</span>
+      ${f ? `<div class="fn">${esc(f.nome || 'feriado')}</div>` : ''}</th>`;
+  }).join('');
+  const alvo = MURAL.setorId
+    ? (setoresDaUnidade().find(x => x.id === MURAL.setorId) || {}).nome || '' : 'Quem trabalha';
+
+  return `<section class="folha fquem">
+    <table class="tquem"><thead>
+      ${topoNaTabela(uni, alvo, `Semana de ${dataBR(dias[0])} a ${dataBR(dias[6])}`, 7)}
+      <tr class="qdias">${cab}</tr></thead>
+      ${setores || '<tbody><tr><td colspan="7">Ninguem escalado nesta semana.</td></tr></tbody>'}
+      <tbody class="qfim">
+        <tr class="qtot"><td colspan="7">Diarias da semana</td></tr>
+        <tr class="qnum">${dias.map(iso => `<td>${fora(iso) ? '' : `<b>${nDia[iso]}</b> diaria${nDia[iso] === 1 ? '' : 's'}`}</td>`).join('')}</tr>
+        <tr class="qval">${dias.map(iso => `<td>${fora(iso) || !nDia[iso] ? '' : esc(reais(rDia[iso]))}</td>`).join('')}</tr>
+      </tbody>
+    </table>
+    <div class="qresumo">
+      <span>Total da semana: <b>${totN} diaria${totN === 1 ? '' : 's'}</b></span>
+      <span class="qgrande">${esc(reais(totR))}</span>
+    </div>
+    ${semValor.size ? `<p class="qobs">Sem valor cadastrado (fora do total): ${esc([...semValor].join(', '))}.
+      Cadastre em Cargos &rsaquo; Valor da diaria.</p>` : ''}
   </section>`;
 }
 

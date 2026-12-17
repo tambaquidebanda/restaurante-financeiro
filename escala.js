@@ -1409,6 +1409,12 @@ function abrirCargo(id) {
           ai ele decide pelo que der menos trabalho - foi assim que a supervisao ficava sem
           ninguem enquanto a recepcao ficava cheia. Suba so nos postos que de fato respondem
           pela casa: se tudo for critico, nada e.</span></div>
+      ${temValorDiaria() ? `<div class="campo"><label>Valor da diaria (R$)</label>
+        <input type="number" min="0" step="0.01" id="s-valor" inputmode="decimal"
+          value="${c?.valor_diaria ?? ''}" placeholder="ex.: 100">
+        <span class="sub2">Quanto se paga ao diarista que cobre este cargo por um dia.
+          Entra na impressao "Quem trabalha" e em "Diarias a chamar". Em branco: a
+          diaria aparece sem valor.</span></div>` : ''}
       <div class="campo largo"><label class="check">
         <input type="checkbox" id="s-ativo" ${c?.ativo !== false ? 'checked' : ''}><span>Cargo ativo</span></label></div>
       <div class="campo largo"><label class="check">
@@ -1424,6 +1430,17 @@ function abrirCargo(id) {
       <button class="btn-pri" onclick="salvarCargo(${c ? `'${c.id}'` : 'null'})">Salvar</button>
     </div>
   `);
+}
+
+// O campo "Valor da diaria" so aparece depois que o SQL criou a coluna:
+// antes disso salvar com ele daria erro.
+function temValorDiaria() {
+  return (CARGOS || []).some(c => c && Object.prototype.hasOwnProperty.call(c, 'valor_diaria'));
+}
+
+// R$ 1.234,50
+function reais(v) {
+  return 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 async function excluirCargo(id) {
@@ -1460,6 +1477,13 @@ async function salvarCargo(id) {
     ativo: document.getElementById('s-ativo').checked,
     pode_cobrir: document.getElementById('s-cobre').checked,
   };
+  // so manda o valor se o campo ja existe no banco (SQL_ESCALA_VALOR_DIARIA)
+  const vEl = document.getElementById('s-valor');
+  if (vEl) {
+    const v = String(vEl.value || '').replace(',', '.').trim();
+    if (v !== '' && !(Number(v) >= 0)) { toast('Valor da diaria invalido.', 'erro'); return; }
+    dados.valor_diaria = v === '' ? null : Math.round(Number(v) * 100) / 100;
+  }
   const r = id
     ? await sb.from('escala_cargos').update(dados).eq('id', id).select().single()
     : await sb.from('escala_cargos').insert(dados).select().single();
