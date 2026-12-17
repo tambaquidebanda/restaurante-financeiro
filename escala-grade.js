@@ -150,12 +150,13 @@ async function carregarGrade(alvo) {
       });
     }
 
-    // O que veio antes da janela: 7 dias para as regras 4, 6 e 7 valerem
-    // na virada, e o mes civil inteiro para o teto de domingos de folga
-    // (regra 5b) - um domingo folgado dia 06 gasta o teto de dezembro
-    // mesmo que a escala nova comece no dia 13.
+    // O que veio antes da janela: 3 semanas, para o ciclo de domingos
+    // (3 trabalhados e 1 de folga) continuar na virada - a regra olha ate
+    // 3 domingos para tras. Com 7 dias so, a escala de 03/01 so enxergava
+    // o domingo 27/12 e o ciclo recomecava do zero (17/12/2026). Tambem
+    // cobre as regras 4, 6 e 7 e o mes civil inteiro (regra 5b).
     PREFIXO = {};
-    const seteDias = Regras.maisDias(primeiroDia(), -7);
+    const seteDias = Regras.maisDias(primeiroDia(), -21);
     const doMes = primeiroDia().slice(0, 8) + '01';
     const antes = seteDias < doMes ? seteDias : doMes;
     const { data: vsA } = await sb.from('escala_versoes').select('id')
