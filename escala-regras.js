@@ -845,12 +845,16 @@ const Regras = (function () {
         }
       }
       // (Salao: a regra antiga, pelo menos 1 em mes civil inteiro)
-      if (!domExato && folgaDoRodizio(p, ctx.inicio) === null) mesesInteiros(ctx.inicio, ctx.fim).forEach(({ rotulo, domingos }) => {
+      // O mes e cobrado na escala que tem o ULTIMO domingo dele, somando
+      // os domingos que ficaram na escala anterior. Com escala de 4
+      // semanas quase nenhum mes cabe inteiro numa janela so, e a regra
+      // nunca era conferida (17/12/2026).
+      if (!domExato && folgaDoRodizio(p, ctx.inicio) === null) mesesQueFecham(ctx.inicio, ctx.fim).forEach(({ rotulo, domingos }) => {
         if (!podeFolgarDomingo(p)) return;                         // folga presa fora do domingo
-        if (!domingos.every(iso => codigoEm(p.id, iso))) return;   // mes incompleto
+        if (!domingos.every(iso => codigoEm(p.id, iso))) return;   // mes com buraco (entrou no meio)
         const folgou = domingos.some(iso => !trabalhaEm(p.id, iso));
         if (!folgou) {
-          avisar(5, 'erro', p, domingos[0],
+          avisar(5, 'erro', p, domingos[domingos.length - 1],
             `trabalhou os ${domingos.length} domingos de ${rotulo}. O acordo pede pelo menos 1 de folga por mes.`);
         }
       });
@@ -1457,6 +1461,23 @@ const Regras = (function () {
     }).filter(x => x.completo);
   }
 
+  // Os meses civis cujo ULTIMO domingo cai entre ini e fim, cada um com
+  // TODOS os domingos dele (os de antes de ini vem da escala anterior).
+  function mesesQueFecham(ini, fim) {
+    const out = [];
+    listaDeDatas(ini, fim).forEach(iso => {
+      if (diaSemana(iso) !== 0) return;
+      const prox = maisDias(iso, 7);
+      if (prox.slice(0, 7) === iso.slice(0, 7)) return;      // nao e o ultimo do mes
+      const ym = iso.slice(0, 7);
+      const doms = [];
+      for (let d = iso; d.slice(0, 7) === ym; d = maisDias(d, -7)) doms.unshift(d);
+      const [a, m] = ym.split('-');
+      out.push({ rotulo: `${m}/${a}`, domingos: doms });
+    });
+    return out;
+  }
+
   // --- ferias e afastamento -------------------------------------------
   // Ferias quase nunca pegam a escala inteira. Com `ferias_inicio` e
   // `ferias_fim` preenchidos a pessoa continua na escala e so sai nos dias
@@ -1530,7 +1551,7 @@ const Regras = (function () {
   }
 
   return {
-    validar, semanasInteiras, mesesInteiros,
+    validar, semanasInteiras, mesesInteiros, mesesQueFecham,
     emDias, deDias, maisDias, diaSemana, listaDeDatas, dataBR,
     hhmmEmMin, inicioMin, fimMin, jornadaMin,
     minutosNoturnos, jornadaComNoturnaMin, tetoSemanalMin, emHoras,

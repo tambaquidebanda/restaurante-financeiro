@@ -1061,8 +1061,6 @@ const Gerador = (function () {
     // regra 5: pelo menos 1 domingo de folga no mes
     // =============================================================
     const domingos = datas.filter(iso => R.diaSemana(iso) === 0);
-    const mesInteiro = typeof R.mesesInteiros === 'function'
-      && R.mesesInteiros(ctx.inicio, ctx.fim).length > 0;
     if (domingos.length) { ger.add('mdom'); obj.add(PESO.domingo, 'mdom'); }
 
     // Fora do Salao (decisao de 10/12/2026): ciclo de 3 domingos
@@ -1117,16 +1115,30 @@ const Gerador = (function () {
         }
         return;
       }
-      const L = Linha(); let c = 0;
-      domingos.forEach(iso => { c += poe(L, 1, trab(a, diaIdx[iso])); });
-      if (L.vazia()) return;
       // folga presa em dias que nao incluem domingo: a regra 5 nao cabe
       const podeDom = typeof R.podeFolgarDomingo === 'function'
         ? R.podeFolgarDomingo(a.p) : true;
-      if (mesInteiro && podeDom) por(L, '<= ' + (domingos.length - 1 - c), 'domingo#' + a.idx);
+      // Pelo menos 1 domingo de folga no MES CIVIL, cobrado na escala que
+      // tem o ultimo domingo do mes; os domingos de antes da janela vem da
+      // escala anterior (17/12/2026 - com escala de 4 semanas o mes
+      // inteiro quase nunca cabia na janela e a regra nao valia).
+      if (podeDom && typeof R.mesesQueFecham === 'function') {
+        R.mesesQueFecham(ctx.inicio, ctx.fim).forEach(({ domingos: doMes }) => {
+          const L = Linha(); let c = 0, buraco = false;
+          doMes.forEach(iso => {
+            if (iso >= ctx.inicio) { c += poe(L, 1, trab(a, diaIdx[iso])); return; }
+            const cod = fixo(a.p.id, iso);
+            if (!cod) { buraco = true; return; }
+            if (trabalhaFixo(a.p.id, iso)) c++;
+          });
+          if (buraco || L.vazia()) return;             // entrou no meio do mes / ja decidido
+          por(L, '<= ' + (doMes.length - 1 - c), 'domingo#' + a.idx);
+        });
+      }
       // justica: ninguem trabalha mais domingos que o teto comum
       const Lj = Linha(); let cj = 0;
       domingos.forEach(iso => { cj += poe(Lj, 1, trab(a, diaIdx[iso])); });
+      if (Lj.vazia()) return;                         // domingos ja decididos
       Lj.add(-1, 'mdom');
       por(Lj, '<= ' + (-cj), 'domingo-justo');
     });
