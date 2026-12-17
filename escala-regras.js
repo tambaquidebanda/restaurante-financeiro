@@ -549,7 +549,10 @@ const Regras = (function () {
         // que sobrou e lixo da geracao anterior, que some ao gerar de novo.
         if (afastadoEm(p, iso)) {
           const velho = turnoPor[codigoCru(p.id, iso)];
-          if (velho && velho.trabalha) {
+          // afastamento sem data de volta (INSS, Outros): o AF ja manda em
+          // tudo e ninguem vai gerar a escala de novo so por isso - o
+          // aviso repetia em cada dia ate o fim do periodo (Leticia, 17/12)
+          if (velho && velho.trabalha && !ehAfastINSS(p)) {
             avisar(9, 'aviso', p, iso,
               `${dataBR(iso)}: esta de ${p.status} neste dia, mas a escala salva ainda da ${codigoCru(p.id, iso)}. Gere de novo para limpar.`);
           }
@@ -895,6 +898,9 @@ const Regras = (function () {
         const t = turnoPor[cod];
         if (!t || !t.trabalha) return;
         if (cod === baseFechaCedo[iso]) return;
+        // turno de cobertura nomeada (C, CB...): diz QUEM cobre, e nesse
+        // dia segue o horario do dia - a Jessica com C no 31/12
+        if (t.especial) return;
         avisar(15, 'erro', p, iso,
           `${dataBR(iso)} a casa fecha ${fechaCedoDe[iso]} e todo mundo entra`
           + ` no turno ${baseFechaCedo[iso]}, e ela esta em ${cod}.`);
@@ -1135,7 +1141,16 @@ const Regras = (function () {
         return baseFechaCedo[iso];       // o Salao tambem (15/12/2026)
       };
       const aceitaHoje = (c) => { const u = umSoDe(c); return u !== undefined ? ((cod) => cod === u) : aceitaDe(c); };
-      const aceitaSubHoje = (c) => { const u = umSoDe(c); return u !== undefined ? ((cod) => cod === u) : aceitaSubDe(c); };
+      // O turno de cobertura nomeada (C, CB) diz QUEM cobre, nao a hora:
+      // no dia de horario especial ele tambem vale, no horario do dia.
+      // 17/12/2026: a Jessica com C no 31/12 (fecha cedo, todos no M)
+      // nao era vista como substituta da chefe e a tela abria diaria.
+      const aceitaSubHoje = (c) => {
+        const u = umSoDe(c);
+        if (u === undefined) return aceitaSubDe(c);
+        const porta = portaDoSubstituto(c);
+        return (cod) => cod === u || !!(porta && porta.has(cod));
+      };
 
       // ---- pre-passo: quem do "quem mais pode cobrir" sai do posto hoje
       // O gerador desconta a pessoa do cargo dela (emprestado). Aqui tem
