@@ -1529,8 +1529,12 @@ const Regras = (function () {
   }
 
   // true so quando a pessoa esta fora do comeco ao fim da escala.
+  // Afastamento sem data de volta: INSS ou "Outros" (17/12/2026 - quem
+  // saiu e entrou na justica, por exemplo). Os dois seguem o mesmo rito:
+  // AF na escala, fora da equipe, sem data final.
   function ehAfastINSS(p) {
-    return !!(p && p.status === 'afastado' && p.afastamento_tipo === 'inss');
+    return !!(p && p.status === 'afastado'
+      && (p.afastamento_tipo === 'inss' || p.afastamento_tipo === 'outros'));
   }
 
   function foraDoPeriodoTodo(p, ini, fim) {

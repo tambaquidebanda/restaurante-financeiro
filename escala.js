@@ -674,8 +674,9 @@ async function abrirPessoa(id) {
         <select id="p-afast-tipo">
           <option value="" ${!f?.afastamento_tipo ? 'selected' : ''}>Comum (atestado) &mdash; aparece como AT</option>
           <option value="inss" ${f?.afastamento_tipo === 'inss' ? 'selected' : ''}>Afastamento INSS, sem previsao de volta &mdash; aparece como AF</option>
+          <option value="outros" ${f?.afastamento_tipo === 'outros' ? 'selected' : ''}>Outros, sem previsao de volta &mdash; aparece como AF</option>
         </select>
-        <small class="dica">No afastamento pelo INSS basta a data de inicio (ou nenhuma).
+        <small class="dica">No afastamento pelo INSS ou em Outros basta a data de inicio (ou nenhuma).
           A pessoa aparece na escala como AF, nao conta na equipe e nao gera aviso.
           Vale para a situacao <strong>Afastado</strong>.</small>
       </div>
@@ -898,12 +899,15 @@ async function salvarPessoa(id) {
   const diar = contrato === 'diarista';
   const aIni = v('p-afast-ini'), aFim = v('p-afast-fim');
   const afTipo = v('p-afast-tipo');
-  const inss = afTipo === 'inss' && v('p-status') === 'afastado';
-  if (afTipo === 'inss' && v('p-status') !== 'afastado') {
-    toast('Afastamento INSS: marque a situacao como Afastado.', 'erro'); return;
+  // INSS e Outros: afastamento sem data de volta, o mesmo rito
+  const semVolta = afTipo === 'inss' || afTipo === 'outros';
+  const nomeAf = afTipo === 'inss' ? 'Afastamento INSS' : 'Afastamento Outros';
+  const inss = semVolta && v('p-status') === 'afastado';
+  if (semVolta && v('p-status') !== 'afastado') {
+    toast(nomeAf + ': marque a situacao como Afastado.', 'erro'); return;
   }
   if (inss && aFim) {
-    toast('Afastamento INSS nao tem data de volta: deixe a data final em branco.', 'erro'); return;
+    toast(nomeAf + ' nao tem data de volta: deixe a data final em branco.', 'erro'); return;
   }
   // rodizio de folgas
   const rod = [0, 1].map(k => [...document.querySelectorAll('.p-rod' + k)]
