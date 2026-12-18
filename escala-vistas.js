@@ -382,7 +382,9 @@ function turnosDoCargoNoDia(d, c, iso) {
   const faltaDoCod = {};        // codigo do turno -> quantas diarias
   const faltaSolta = [];        // exigencia sem turno definido
   Object.keys(conta).filter(r => conta[r].falta > 0).forEach(r => {
-    const ts = (conta[r].turnos || []).filter(x => turnoDe(x));
+    // dia de horario especial: a diaria entra no turno do dia
+    const ts = (conta[r].turnoDoDia !== undefined ? [conta[r].turnoDoDia] : (conta[r].turnos || []))
+      .filter(x => turnoDe(x));
     if (!ts.length) { faltaSolta.push({ rotulo: r, n: conta[r].falta }); return; }
     // se a exigencia aceita mais de um turno, a diaria vai para o
     // que ja tem gente - e o turno que de fato esta funcionando

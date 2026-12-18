@@ -1290,6 +1290,10 @@ const Regras = (function () {
         porDia[iso][c.cargo_id][c.rotulo] = {
           minimo: c.minimo, tem, falta, turnos: c.turnos, maximo: teto, sobra,
           ideal, abaixoDoIdeal,
+          // dia de horario especial: a exigencia se cumpre no turno do dia
+          // e e nele que a diaria entra (o I da chefia de bar vira N no 25/12).
+          // So para mostrar: a conta continua usando `turnos`.
+          turnoDoDia: umSoDe(c),
         };
         if (abaixoDoIdeal) {
           avisar(8, 'aviso', null, iso,
@@ -1341,7 +1345,8 @@ const Regras = (function () {
           diarias.push({
             data: iso, cargo_id: cid,
             cargo: (cargoPor[cid] || {}).nome || '?',
-            rotulo: nome, turnos: r.turnos, faltam: r.falta,
+            rotulo: nome, turnos: r.turnoDoDia !== undefined ? [r.turnoDoDia] : r.turnos,
+            faltam: r.falta,
           });
         });
       });
