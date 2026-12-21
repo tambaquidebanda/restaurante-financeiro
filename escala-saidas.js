@@ -50,13 +50,18 @@ function coberturaDoDia(pid, iso) {
     // dizer a mesma coisa que a tela
     const po = (gradeDiag && gradeDiag.posto || {})[pid + '|' + iso];
     const eu = EQUIPE.find(p => p.id === pid);
-    if (!po || !eu || po.cargo_id === eu.cargo_id) return null;
+    if (!po || po.hist || !eu || po.cargo_id === eu.cargo_id) return null;
     const g = CARGOS.find(x => x.id === po.cargo_id);
     const nome = g ? g.nome : 'outro cargo';
     return (po.sai ? 'cobre ' : 'responde tambem por ') + nome;
   }
   if (c.turno && c.turno !== codigoDoDia(pid, iso)) return null;
   const coberto = c.coberto_id && EQUIPE.find(p => p.id === c.coberto_id);
+  // "nas folgas" na mesma unidade: so e cobertura no dia em que a outra folga
+  if (c.nas_folgas && coberto) {
+    const tc = turnoDe(codigoDoDia(coberto.id, iso));
+    if ((tc && tc.trabalha) || Regras.afastadoEm(coberto, iso)) return null;
+  }
   if (coberto) return 'cobre ' + nomeExibido(coberto.nome);
   const cargo = CARGOS.find(x => x.id === c.cargo_id);
   return 'cobre ' + (cargo ? cargo.nome : 'outro cargo');
@@ -352,7 +357,8 @@ function vagasDoCargo(cargoId, dias) {
 
 // --- quem entra na folha, agrupado por setor e cargo --------------
 function blocosDoMural(dias) {
-  const pessoas = equipeDaUnidade()
+  const ult = dias && dias.length ? dias[dias.length - 1] : null;
+  const pessoas = equipeDaJanela().map(p => pessoaNosDias(p, ult))
     .filter(naEscala);
   return setoresDaUnidade()
     .filter(st => !MURAL.setorId || st.id === MURAL.setorId)
@@ -794,7 +800,7 @@ function textoDaSemana(p, dom) {
 }
 
 function abrirZap(pid) {
-  const p = equipeDaUnidade().find(x => x.id === pid);
+  const p = equipeDaJanela().find(x => x.id === pid);
   if (!p) return;
   const num = zapDe(p);
   const url = 'https://wa.me/' + num + '?text=' + encodeURIComponent(textoDaSemana(p, MURAL.domingo));

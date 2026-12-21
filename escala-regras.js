@@ -195,6 +195,24 @@ const Regras = (function () {
   }
 
   // ---------------------------------------------------------------
+  // MUDANCA DE CARGO COM DATA (21/12/2026)
+  // A Elinara foi cumim ate 27/12 e caixa a partir de 28/12. O RH
+  // consulta a escala para as horas e para fiscalizacao, entao os dias
+  // de antes tem de continuar sendo de cumim. A ficha guarda o cargo
+  // anterior e o ultimo dia nele; o cargo da ficha vale depois disso.
+  // ---------------------------------------------------------------
+  function cargoEm(p, iso) {
+    if (p && p.cargo_anterior_id && p.cargo_anterior_ate && iso <= p.cargo_anterior_ate) {
+      return p.cargo_anterior_id;
+    }
+    return p ? p.cargo_id : null;
+  }
+  // o dia e do cargo anterior?
+  function noCargoAnterior(p, iso) {
+    return !!(p && p.cargo_anterior_id && p.cargo_anterior_ate && iso <= p.cargo_anterior_ate);
+  }
+
+  // ---------------------------------------------------------------
   // ESCALA "ate4" - ate 4 dias por semana, com folga extra
   // Para cargo em que sobra gente: o dia da casa manda, nao o relogio
   // da pessoa. Pede NO MAXIMO 4 dias de trabalho e NO MINIMO 3 folgas,
@@ -514,6 +532,7 @@ const Regras = (function () {
 
     pessoas.forEach(p => {
       const escala = tipoEscalaDe(p, cargoPorId[p.cargo_id]);
+      const escalaDaFicha = escala;
       const reveza = revezamentoDaPessoa(p);
 
       // 12x36 sem o cadastro completo: o sistema nao tem como saber em
@@ -604,7 +623,9 @@ const Regras = (function () {
         // regra 10 - turno permitido para esta pessoa. O codigo de
         // "trabalho em outra unidade" nao entra: ele vem da cobertura
         // entre unidades, nao da lista de turnos da ficha.
-        if (!ehOTurnoDoDia && !t.outra_unidade_id) {
+        // Nos dias do cargo anterior a ficha de hoje (turno, lista) nao
+        // vale: a Elinara cumim fazia A/B, a Elinara caixa faz M/I/N.
+        if (!ehOTurnoDoDia && !t.outra_unidade_id && !noCargoAnterior(p, iso)) {
           if (p.turno_fixo && cod !== p.turno_fixo) {
             avisar(10, 'erro', p, iso,
               `${dataBR(iso)}: tem turno fixo ${p.turno_fixo} e recebeu ${cod}.`);
@@ -773,6 +794,10 @@ const Regras = (function () {
         });
         if (branco) return;                       // semana incompleta: nao cobra
 
+        // semana inteira no cargo anterior: o ritmo e o daquele cargo
+        // (a Elinara cumim era "ate 4"; caixa e 5x2)
+        const escala = noCargoAnterior(p, semana[6])
+          ? tipoEscalaDe(p, cargoPorId[p.cargo_anterior_id]) : escalaDaFicha;
         const r = ritmoDe(escala);
         const devidos = r.trabalho, folgasDevidas = r.folgas;
         const regra = escala === '5x2' ? 2 : 3;
@@ -1096,7 +1121,10 @@ const Regras = (function () {
           if (p.cargo_id === cb.cargo_id) return;
         }
         cobrePara[p.id + '|' + iso] = { cargo_id: cb.cargo_id, turno: cb.turno || null };
-        posto[p.id + '|' + iso] = { cargo_id: cb.cargo_id, rotulo: null, sai: true };
+        // hist: o dia e do cargo anterior dela (mudanca de cargo com
+        // data) - nao e cobertura, a tela mostra sem "de Caixa"
+        posto[p.id + '|' + iso] = { cargo_id: cb.cargo_id, rotulo: null, sai: true,
+                                    hist: !!cb.historico };
         (quemCobre[cb.cargo_id + '|' + iso] = quemCobre[cb.cargo_id + '|' + iso] || [])
           .push({ pessoa: p, turno: cb.turno || null });
       });
@@ -1643,6 +1671,7 @@ const Regras = (function () {
     EH_ATE4, ritmoDe, nomeEscala,
     folgaFixaVale, podeFolgarDomingo,
     revezamentoDe, revezamentoPorPessoa, revezaTrabalha, EH_12X36, tipoEscalaDe,
+    cargoEm, noCargoAnterior,
     afastadoEm, emAtestado, coberturaVale, foraDoPeriodoTodo, ehAfastINSS, grupoFestaEm, folgaDoRodizio,
   };
 })();

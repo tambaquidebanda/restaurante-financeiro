@@ -214,7 +214,26 @@ function coberturasDoPeriodo() {
   return (QUEM_COBRE || []).filter(c => c.ativo !== false
     && c.unidade_id === unidadeAtual
     && (EQUIPE.find(p => p.id === c.funcionario_id) || {}).unidade_id === unidadeAtual
-    && c.data_inicio <= ultimoDia() && c.data_fim >= primeiroDia());
+    && c.data_inicio <= ultimoDia() && c.data_fim >= primeiroDia())
+    .concat(historicoDeCargo());
+}
+
+// Mudanca de cargo no MEIO da escala aberta (a Elinara, cumim ate 27/12
+// e caixa desde 28/12, na escala de 06/12 a 02/01): ela entra na escala
+// no cargo novo e os dias de antes voltam para o cargo anterior por uma
+// cobertura que nao existe no banco - so para a conta, a tela e o papel
+// dizerem o que foi trabalhado. Escala que acaba antes da mudanca nem
+// precisa disto: la ela ja entra no cargo anterior (equipeDaJanela).
+function historicoDeCargo() {
+  const ini = primeiroDia(), fim = ultimoDia();
+  if (!ini || !fim) return [];
+  return equipeDaUnidade()
+    .filter(p => p.cargo_anterior_id && p.cargo_anterior_ate
+      && p.cargo_anterior_ate >= ini && p.cargo_anterior_ate < fim)
+    .map(p => ({ id: 'hist_' + p.id, unidade_id: unidadeAtual, funcionario_id: p.id,
+      cargo_id: p.cargo_anterior_id, coberto_id: null, nas_folgas: false,
+      data_inicio: ini, data_fim: p.cargo_anterior_ate, dias_semana: null,
+      turno: null, ativo: true, historico: true }));
 }
 
 // ===================================================================
@@ -360,7 +379,7 @@ function ctxDeFora(dias, coberturas) {
 function revalidar() {
   if (!gradeIni) return;
   gradeDiag = Regras.validar({
-    pessoas: equipeDaUnidade(),
+    pessoas: equipeDaJanela(),
     turnos: TURNOS.filter(t => t.unidade_id === unidadeAtual),
     cargos: cargosDaUnidade(),
     setores: SETORES.filter(x => x.unidade_id === unidadeAtual),
@@ -622,7 +641,7 @@ function clicarCelula(pid, iso) {
 }
 
 function abrirDia(pid, iso) {
-  const p = equipeDaUnidade().find(x => x.id === pid);
+  const p = equipeDaJanela().find(x => x.id === pid);
   if (!p) return;
   if (Regras.afastadoEm(p, iso)) {
     toast(p.status === 'afastado'
@@ -712,7 +731,7 @@ function telaGrade() {
   }
 
   const datas = diasDoMes();
-  const pessoas = equipeDaUnidade()
+  const pessoas = equipeDaJanela()
     .filter(naEscala);
   if (!pessoas.length) return cabecalho + '<div class="vazio">Nenhuma pessoa nesta unidade.</div>';
 
@@ -756,7 +775,7 @@ function telaGrade() {
       const travado = fixo || !!afast;
       // marca de cobertura: ela nao esta no cargo dela hoje
       const po = (d.posto || {})[p.id + '|' + iso];
-      const cobre = (t && t.trabalha && po && po.cargo_id !== p.cargo_id)
+      const cobre = (t && t.trabalha && po && !po.hist && po.cargo_id !== p.cargo_id)
         ? (po.sai ? 'hoje ela esta em ' : 'responde tambem por ')
           + nomeDoCargo(po.cargo_id, (cargoDe(p.cargo_id) || {}).setor_id)
         : '';
@@ -980,7 +999,7 @@ function semAcento(t) {
 }
 
 function lerColagem(texto, domingo) {
-  const pessoas = equipeDaUnidade()
+  const pessoas = equipeDaJanela()
     .filter(naEscala);
   const porNome = {};
   pessoas.forEach(p => { porNome[semAcento(p.nome)] = p; });
@@ -1201,7 +1220,7 @@ function aprovacaoDe(setorId) {
 function abrirAprovados() {
   if (!ehAdmin || !gradeVersao) return;
   const cargosU = cargosDaUnidade();
-  const equipe = (equipeDaUnidade() || []).filter(naEscala);
+  const equipe = (equipeDaJanela() || []).filter(naEscala);
   const linhas = setoresDaUnidade().map(st => {
     const ids = cargosU.filter(c => c.setor_id === st.id).map(c => c.id);
     const n = equipe.filter(p => ids.includes(p.cargo_id)).length;
@@ -1320,7 +1339,7 @@ function abrirAprovarSetor(setorId) {
     return;
   }
 
-  const n = (equipeDaUnidade() || []).filter(naEscala).filter(p => {
+  const n = (equipeDaJanela() || []).filter(naEscala).filter(p => {
     const c = cargosDaUnidade().find(g => g.id === p.cargo_id);
     return c && c.setor_id === setorId;
   }).length;
@@ -1503,7 +1522,7 @@ function abrirGerador() {
   if (ini > fim) { toast('Este mes ja esta todo fechado pela escala anterior.', 'erro'); return; }
 
   const setores = setoresDaUnidade();
-  const pessoas = equipeDaUnidade()
+  const pessoas = equipeDaJanela()
     .filter(naEscala);
   const cargosU = cargosDaUnidade();
   const porSetor = setores.map(st => {
@@ -1639,7 +1658,7 @@ function contextoGerador(manuais, marcados, de, poupa, travados) {
   const aPartirDe = (de && de >= ini && de <= fim) ? de : ini;
   const cargosU = cargosDaUnidade();
   const setorDaPessoa = {};
-  equipeDaUnidade().forEach(p => {
+  equipeDaJanela().forEach(p => {
     const c = cargosU.find(g => g.id === p.cargo_id);
     setorDaPessoa[p.id] = c ? c.setor_id : null;
   });
@@ -1661,14 +1680,14 @@ function contextoGerador(manuais, marcados, de, poupa, travados) {
   });
   // Ferias e afastamento vencem tudo: o dia do periodo ja chega decidido,
   // e nem o "refazer" nem o que estava na grade mudam isso.
-  equipeDaUnidade().forEach(p => {
+  equipeDaJanela().forEach(p => {
     Regras.listaDeDatas(ini, fim).forEach(iso => {
       const cod = Regras.afastadoEm(p, iso);
       if (cod) fixos[p.id + '|' + iso] = cod;
     });
   });
   return {
-    pessoas: equipeDaUnidade(),
+    pessoas: equipeDaJanela(),
     turnos: TURNOS.filter(t => t.unidade_id === unidadeAtual),
     cargos: cargosU,
     setores: SETORES.filter(x => x.unidade_id === unidadeAtual),
@@ -1707,6 +1726,7 @@ function agruparSetores(setores, ctx) {
   };
 
   (ctx.coberturas || []).forEach(cb => {
+    if (cb.historico) return;        // dias ja trabalhados: nao junta setores
     const p = (ctx.pessoas || []).find(x => x.id === cb.funcionario_id);
     if (!p) return;
     juntar(idDoSetor[p.cargo_id], idDoSetor[cb.cargo_id]);
@@ -2160,7 +2180,7 @@ async function gravarGerado() {
       return c ? c.setor_id : null;
     };
     const datas = Regras.listaDeDatas(inicioDaEscala(), ultimoDia());
-    (equipeDaUnidade() || []).forEach(p => {
+    (equipeDaJanela() || []).forEach(p => {
       if (marcados && !marcados.has(setorDe(p))) return;
       datas.forEach(iso => {
         const cod = Regras.afastadoEm(p, iso);

@@ -351,6 +351,25 @@ function equipeDaUnidade() {
   return EQUIPE.filter(f => f.unidade_id === unidadeAtual);
 }
 
+// A pessoa como ela era nesses dias (mudanca de cargo com data,
+// 21/12/2026): se o ultimo dia ainda e do cargo anterior, ela volta com
+// ele - a escala de antes da mudanca fica como foi trabalhada. A ficha
+// de hoje (turno de sempre, lista de turnos) e do cargo novo, por isso
+// nao vai junto.
+function pessoaNosDias(p, ultimo) {
+  if (!p || !ultimo || !Regras.noCargoAnterior(p, ultimo)) return p;
+  return Object.assign({}, p, { cargo_id: p.cargo_anterior_id,
+    turno_padrao: null, turnos_permitidos: null, turno_fixo: null });
+}
+// A equipe da escala aberta. Escala que acaba antes da mudanca: ela no
+// cargo anterior. Escala que pega a mudanca no meio: ela no cargo novo,
+// e os dias de antes vao para o cargo anterior pela "cobertura de
+// historico" (coberturasDoPeriodo).
+function equipeDaJanela() {
+  const fim = typeof ultimoDia === 'function' ? ultimoDia() : null;
+  return equipeDaUnidade().map(p => pessoaNosDias(p, fim));
+}
+
 // Quem entra na escala. Fora os desligados e os diaristas, fica de fora
 // tambem quem esta AFASTADO do primeiro ao ultimo dia da janela - o
 // afastamento do INSS, sem data de volta, que so enchia a tela de AT.
@@ -675,6 +694,19 @@ async function abrirPessoa(id) {
         <label>Cargo</label>
         <select id="p-cargo" onchange="mudouEscala()">${cargosParaPessoa(uniDela, f?.cargo_id)}</select>
       </div>
+      ${temCargoAnterior() ? `<div class="campo largo" id="box-cargo-ant">
+        <label>Mudou de cargo? Cargo anterior e o ultimo dia nele</label>
+        <div class="par-data">
+          <select id="p-cargo-ant">${cargosParaPessoa(uniDela, f?.cargo_anterior_id || null)
+            .replace('&mdash; sem cargo &mdash;', 'nao mudou de cargo')}</select>
+          <span>ate</span>
+          <input type="date" id="p-cargo-ate" value="${esc(f?.cargo_anterior_ate || '')}">
+          <button type="button" class="btn-lixo" onclick="limparCargoAnterior()"
+                  title="Apagar">&times;</button>
+        </div>
+        <small class="dica">Ate esse dia ela aparece, conta e sai impressa no cargo anterior
+          (o registro que o RH consulta); do dia seguinte em diante, no cargo de cima.</small>
+      </div>` : ''}
       <div class="campo largo" id="p-aviso-uni"
            style="display:${uniDela === unidadeAtual ? 'none' : 'block'}">
         <div class="vazio aviso" style="text-align:left">Esta pessoa fica em
@@ -933,6 +965,17 @@ function mudouStatus() {
   if (!vale) limparAfastamento();
 }
 
+function limparCargoAnterior() {
+  const a = document.getElementById('p-cargo-ant'), b = document.getElementById('p-cargo-ate');
+  if (a) a.value = ''; if (b) b.value = '';
+}
+
+// As colunas cargo_anterior_id/cargo_anterior_ate chegaram em 21/12/2026
+// (SQL_ESCALA_CARGO_ANTERIOR.sql). Antes do SQL o campo nem aparece.
+function temCargoAnterior() {
+  return (EQUIPE || []).some(x => x && Object.prototype.hasOwnProperty.call(x, 'cargo_anterior_id'));
+}
+
 function limparAtestado() {
   const a = document.getElementById('p-atest-ini'), b = document.getElementById('p-atest-fim');
   if (a) a.value = ''; if (b) b.value = '';
@@ -998,6 +1041,14 @@ async function salvarPessoa(id) {
   if (atIni && atFim && atFim < atIni) {
     toast('A data final do atestado e anterior a inicial.', 'erro'); return;
   }
+  const comCargoAnt = temCargoAnterior() && !!document.getElementById('p-cargo-ant');
+  const cAnt = comCargoAnt ? v('p-cargo-ant') : '', cAte = comCargoAnt ? v('p-cargo-ate') : '';
+  if ((cAnt && !cAte) || (!cAnt && cAte)) {
+    toast('Mudanca de cargo: escolha o cargo anterior e o ultimo dia nele.', 'erro'); return;
+  }
+  if (cAnt && cAnt === v('p-cargo')) {
+    toast('O cargo anterior e igual ao cargo atual.', 'erro'); return;
+  }
   let _avisoTurno = null;
   const dados = {
     nome,
@@ -1036,6 +1087,10 @@ async function salvarPessoa(id) {
   if (comAtestado) {
     dados.atestado_inicio = atIni || null;
     dados.atestado_fim = atFim || null;
+  }
+  if (comCargoAnt) {
+    dados.cargo_anterior_id = cAnt || null;
+    dados.cargo_anterior_ate = cAte || null;
   }
 
   const r = id

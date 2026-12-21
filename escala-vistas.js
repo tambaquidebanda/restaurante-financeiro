@@ -80,7 +80,7 @@ function iniciais(nome) {
 // numa terca, entao a "semana" de 29/11 a 05/12 nao tem nada: nao
 // adianta mostrar uma folha inteira em branco.
 function semanasDoMes() {
-  const pessoas = equipeDaUnidade()
+  const pessoas = equipeDaJanela()
     .filter(naEscala);
   const todas = domingosDoMes();
   const cheias = todas.filter(dom => {
@@ -144,7 +144,8 @@ function corDoCargo(cargoId) {
 function gentedoSetor(st, dias) {
   const cargos = cargosDaUnidade().filter(c => c.setor_id === st.id);
   const semTurno = !!st.rodizio_turno;
-  return equipeDaUnidade()
+  const ult = dias && dias.length ? dias[dias.length - 1] : null;
+  return equipeDaJanela().map(p => pessoaNosDias(p, ult))
     .filter(naEscala)
     .filter(p => cargos.some(c => c.id === p.cargo_id))
     .map(p => ({ p, h: semTurno ? '' : horaDoCadastro(p),
@@ -175,7 +176,8 @@ function blocoSemana(d, dom, comSetas) {
   const dias = [];
   for (let k = 0; k < 7; k++) dias.push(Regras.maisDias(dom, k));
 
-  const pessoas = equipeDaUnidade()
+  // a semana inteira antes da mudanca de cargo: ela no cargo anterior
+  const pessoas = equipeDaJanela().map(p => pessoaNosDias(p, dias[6]))
     .filter(naEscala);
 
   const foraDoMes = (iso) => iso < primeiroDia() || iso > ultimoDia();
@@ -200,7 +202,7 @@ function blocoSemana(d, dom, comSetas) {
       // onde ela esta de verdade hoje: cobertura a mao, troca ou acumulo
       const po = (d.posto || {})[p.id + '|' + iso];
       const meuSetor = (cargoDe(p.cargo_id) || {}).setor_id;
-      const onde = (trabalha && po && po.cargo_id !== p.cargo_id)
+      const onde = (trabalha && po && !po.hist && po.cargo_id !== p.cargo_id)
         ? (po.sai ? '' : '+ ') + nomeDoCargo(po.cargo_id, meuSetor) : '';
       const dentro = cod
         ? `<span class="vs-cod">${esc(cod)}</span>
@@ -322,7 +324,7 @@ function nomeDoCargo(id, setorDeOrigem) {
 function genteNoCargo(d, cargo, iso) {
   const posto = (d && d.posto) || {};
   const fora = [];
-  (equipeDaUnidade() || []).forEach(p => {
+  (equipeDaJanela() || []).forEach(p => {
     const po = posto[p.id + '|' + iso];
     if (p.cargo_id === cargo.id) {
       // saiu daqui para cobrir outro posto hoje
@@ -335,7 +337,8 @@ function genteNoCargo(d, cargo, iso) {
     }
     // veio de outro cargo cobrir aqui
     if (po && po.cargo_id === cargo.id) {
-      fora.push({ p, tag: 'de ' + nomeDoCargo(p.cargo_id, cargo.setor_id) });
+      // dia do cargo anterior (mudanca de cargo): esta no cargo dela, sem marca
+      fora.push({ p, tag: po.hist ? '' : 'de ' + nomeDoCargo(p.cargo_id, cargo.setor_id) });
     }
   });
   return fora;
@@ -540,7 +543,7 @@ function tirarDoDia(pid, iso) {
 
 function abrirIncluir(cargoId, iso) {
   const c = cargoDe(cargoId);
-  const fora = equipeDaUnidade()
+  const fora = equipeDaJanela()
     .filter(p => p.cargo_id === cargoId && naEscala(p) && !trabalhaNoDia(p.id, iso))
     .sort((a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
   if (!fora.length) { toast('Todo mundo deste cargo ja esta no dia.', 'erro'); return; }

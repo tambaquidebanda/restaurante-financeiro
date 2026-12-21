@@ -842,6 +842,9 @@ const Gerador = (function () {
       chavesSemana.forEach((dom, k) => {
         const dias = semanas[dom];
         const inteira = dias.length === 7;
+        // semana inteira antes da mudanca de cargo: e historico, ja
+        // trabalhado no ritmo do cargo anterior - nao se cobra o de hoje
+        if (R.noCargoAnterior && R.noCargoAnterior(a.p, datas[dias[dias.length - 1]])) return;
 
         // regra 11: FG - folga concedida. Se o supervisor ja marcou uma
         // FG nessa semana, o dia esta cumprido: a semana passa a pedir
