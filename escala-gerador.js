@@ -51,14 +51,18 @@ const Gerador = (function () {
     repeteFolga: 6,   // caiu no mesmo dia de folga que na semana passada.
                       // Menor que folga separada (12) e que o grupo (25):
                       // so desempata, nao vira o jogo.
-    fimDeSemana: 40,  // GARCOM ou CUMIM folgou dois sabados seguidos, ou dois
+    fimDeSemana: 2000, // GARCOM ou CUMIM folgou dois sabados seguidos, ou dois
                       // domingos seguidos, na EMENDA com a semana que ja
                       // estava gravada. Dentro da escala que se gera a
                       // regra e restricao ('fim-de-semana', no CEDE) -
                       // veja o bloco "revezar o dia da folga".
-                      // NAO SUBIR: com 90 ou 200 como peso o resolvedor
-                      // se perde no Salao (35 diarias, nenhuma melhora
-                      // em 180s - testado em 21/12/2026).
+                      // Era 40 e o Breno folgou 20 e 27/12. Acima da diaria
+                      // (1000): vale como obrigatoria. Na emenda um dos dias
+                      // e constante, entao o termo e linear e o resolvedor
+                      // nao se perde (Salao jan/2027: 29 diarias, 0 repete).
+                      // NAO virar restricao (com ela: 2584 diarias, perdido)
+                      // e NAO pesar o par DENTRO da janela (90 ou 200 ali:
+                      // 35 diarias, sem melhora em 180s - 21/12/2026).
 
     // ---- regra 13: feriados ----
     feriado: 2500,    // buraco em dia de feriado. Em feriado a casa
@@ -1269,7 +1273,7 @@ const Gerador = (function () {
       //    Se um dia nao couber, o CEDE solta ela antes de qualquer
       //    outra (10000) e a tela diz com quem.
       //  - um dos dias ja gravado (a emenda com a semana anterior): peso
-      //    PESO.fimDeSemana. Ali a folga pode ter vindo da escala
+      //    PESO.fimDeSemana (2000, acima da diaria). Ali a folga pode ter vindo da escala
       //    importada, e a restricao deixava o modelo impossivel (quem
       //    folgou em 06/12 nao podia trabalhar em 13/12 pelo limite de
       //    dias seguidos).
