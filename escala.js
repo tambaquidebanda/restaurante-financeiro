@@ -539,6 +539,20 @@ function abrirTodosSetores() {
 // com o periodo; antes do inicio (ou depois do fim) ela esta trabalhando.
 //   -> { sit: 'ativo'|'ferias'|'afastado'|'desligado', nota: texto curto }
 function situacaoHoje(f) {
+  const base = situacaoDoCadastro(f);
+  // atestado de hoje: so quando o cadastro diz ativo (ferias e INSS mandam mais)
+  const hoje = new Date().toLocaleDateString('en-CA');
+  if (base.sit === 'ativo' && Regras.emAtestado && Regras.emAtestado(f, hoje)) {
+    return { sit: 'afastado', nota: `atestado ate ${dataBR(f.atestado_fim)}` };
+  }
+  if (base.sit === 'ativo' && f.atestado_inicio && f.atestado_fim && hoje < f.atestado_inicio) {
+    const n = `atestado de ${dataBR(f.atestado_inicio)} a ${dataBR(f.atestado_fim)}`;
+    return { sit: 'ativo', nota: base.nota ? base.nota + '; ' + n : n };
+  }
+  return base;
+}
+
+function situacaoDoCadastro(f) {
   const st = f.status || 'ativo';
   if (st !== 'ferias' && st !== 'afastado') return { sit: st, nota: '' };
   const hoje = new Date().toLocaleDateString('en-CA');      // AAAA-MM-DD, hora local
@@ -702,6 +716,19 @@ async function abrirPessoa(id) {
           A pessoa aparece na escala como AF, nao conta na equipe e nao gera aviso.
           Vale para a situacao <strong>Afastado</strong>.</small>
       </div>
+      ${temAtestado() ? `<div class="campo largo" id="box-atestado">
+        <label>Atestado</label>
+        <div class="par-data">
+          <input type="date" id="p-atest-ini" value="${esc(f?.atestado_inicio || '')}">
+          <span>ate</span>
+          <input type="date" id="p-atest-fim" value="${esc(f?.atestado_fim || '')}">
+          <button type="button" class="btn-lixo" onclick="limparAtestado()"
+                  title="Apagar as datas">&times;</button>
+        </div>
+        <small class="dica">Nesses dias ela aparece como AT e o gerador nao escala. Nao precisa
+          mudar a situacao: vale mesmo para quem esta Ativo ou tem ferias marcadas.
+          Se cair dentro das ferias, nesses dias fica FE.</small>
+      </div>` : ''}
       <div class="campo" id="box-escala">
         <label>Escala</label>
         <select id="p-escala" onchange="mudouEscala()"
@@ -906,6 +933,17 @@ function mudouStatus() {
   if (!vale) limparAfastamento();
 }
 
+function limparAtestado() {
+  const a = document.getElementById('p-atest-ini'), b = document.getElementById('p-atest-fim');
+  if (a) a.value = ''; if (b) b.value = '';
+}
+
+// As colunas atestado_inicio/atestado_fim chegaram em 21/12/2026
+// (SQL_ESCALA_ATESTADO.sql). Antes do SQL rodar o campo nem aparece.
+function temAtestado() {
+  return (EQUIPE || []).some(x => x && Object.prototype.hasOwnProperty.call(x, 'atestado_inicio'));
+}
+
 function limparAfastamento() {
   const a = document.getElementById('p-afast-ini'), b = document.getElementById('p-afast-fim');
   if (a) a.value = ''; if (b) b.value = '';
@@ -952,6 +990,14 @@ async function salvarPessoa(id) {
   if (aIni && !['ferias', 'afastado'].includes(v('p-status'))) {
     toast('Marque a situacao como De ferias ou Afastado para usar o periodo.', 'erro'); return;
   }
+  const comAtestado = temAtestado() && !!document.getElementById('p-atest-ini');
+  const atIni = comAtestado ? v('p-atest-ini') : '', atFim = comAtestado ? v('p-atest-fim') : '';
+  if ((atIni && !atFim) || (!atIni && atFim)) {
+    toast('O atestado precisa das duas datas: a do primeiro e a do ultimo dia.', 'erro'); return;
+  }
+  if (atIni && atFim && atFim < atIni) {
+    toast('A data final do atestado e anterior a inicial.', 'erro'); return;
+  }
   let _avisoTurno = null;
   const dados = {
     nome,
@@ -987,6 +1033,10 @@ async function salvarPessoa(id) {
     cadastro_conferido: document.getElementById('p-conferido').checked,
     atualizado_em: new Date().toISOString(),
   };
+  if (comAtestado) {
+    dados.atestado_inicio = atIni || null;
+    dados.atestado_fim = atFim || null;
+  }
 
   const r = id
     ? await sb.from('rh_funcionarios').update(dados).eq('id', id).select().single()

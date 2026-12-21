@@ -1505,6 +1505,19 @@ const Regras = (function () {
   // status vale do primeiro ao ultimo dia, que era o jeito antigo.
   function afastadoEm(p, iso) {
     if (!p) return null;
+    const cod = periodoEm(p, iso);
+    // Atestado (21/12/2026): periodo proprio, separado das ferias - a
+    // Marcia tinha ferias marcadas para janeiro e pegou 15 dias de
+    // atestado antes, e a ficha so guardava um periodo. Vale com
+    // qualquer situacao; AF (INSS/Outros) e FE (ferias) mandam mais.
+    if (cod) return cod;
+    return emAtestado(p, iso) ? 'AT' : null;
+  }
+  function emAtestado(p, iso) {
+    const ai = p && p.atestado_inicio, af = p && p.atestado_fim;
+    return !!(ai && af && iso >= ai && iso <= af);
+  }
+  function periodoEm(p, iso) {
     if (p.status !== 'ferias' && p.status !== 'afastado') return null;
     // Afastamento pelo INSS: codigo proprio (AF - o AT e atestado) e
     // sem data de volta. Vale da data de inicio (se houver) em diante.
@@ -1585,7 +1598,7 @@ const Regras = (function () {
     EH_ATE4, ritmoDe, nomeEscala,
     folgaFixaVale, podeFolgarDomingo,
     revezamentoDe, revezamentoPorPessoa, revezaTrabalha, EH_12X36, tipoEscalaDe,
-    afastadoEm, foraDoPeriodoTodo, ehAfastINSS, grupoFestaEm, folgaDoRodizio,
+    afastadoEm, emAtestado, foraDoPeriodoTodo, ehAfastINSS, grupoFestaEm, folgaDoRodizio,
   };
 })();
 
