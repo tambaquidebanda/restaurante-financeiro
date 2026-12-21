@@ -425,7 +425,7 @@ function nomeExibido(n) {
 
 function telaEquipe() {
   const cargos = cargosDaUnidade();
-  const todos = equipeDaUnidade();
+  const todos = equipeDaUnidade().map(comCargoDeHoje);
 
   // placar: quadro previsto x contratados x postos cobertos por diaria
   // afastado pelo INSS nao conta na equipe: o posto dele fica para diaria
@@ -609,7 +609,8 @@ function linhaPessoa(f, opc = {}) {
   return `<tr class="clicavel" onclick="abrirPessoa('${f.id}')">
     <td class="${comSetor ? '' : 'recuo'} nome">${falta}${esc(nomeExibido(f.nome_completo || f.nome))}${dia}${exp}${fixo}${lim}</td>
     ${comSetor ? `<td>${esc(st?.nome || '—')}</td>` : ''}
-    <td>${esc(c?.nome || f.cargo || '—')}</td>
+    <td>${esc(c?.nome || f.cargo || '—')}${f._cargoNovo ? ` <span class="sub">vai para
+      ${esc(cargoDe(f._cargoNovo)?.nome || '?')} em ${dataBR(Regras.maisDias(f.cargo_anterior_ate, 1))}</span>` : ''}</td>
     <td>${esc(rotuloEscala(f))}</td>
     <td>${cod ? `<span class="cod" title="${esc(nomeTurno(cod.codigo, true))}"
       style="background:${esc(cod.cor)}">${esc(cod.codigo)}</span>` : '—'}</td>
@@ -663,6 +664,9 @@ async function abrirPessoa(id) {
   const f = id ? EQUIPE.find(x => x.id === id) : null;
   const uniDela = f?.unidade_id || unidadeAtual;
   const turnosTrab = TURNOS.filter(t => t.unidade_id === unidadeAtual && t.trabalha);
+  // mudanca de cargo: marcada (ainda nao chegou) ou ja passada (historico)
+  const mud = mudancaDeCargo(f);
+  apagarHistCargo = false;
 
   modal(f ? esc(nomeExibido(f.nome_completo || f.nome)) : 'Nova pessoa', `
     <div class="campos">
@@ -692,20 +696,26 @@ async function abrirPessoa(id) {
       </div>
       <div class="campo">
         <label>Cargo</label>
-        <select id="p-cargo" onchange="mudouEscala()">${cargosParaPessoa(uniDela, f?.cargo_id)}</select>
+        <select id="p-cargo" onchange="mudouEscala()">${cargosParaPessoa(uniDela, mud.marcada ? mud.de : f?.cargo_id)}</select>
       </div>
-      ${temCargoAnterior() ? `<div class="campo largo" id="box-cargo-ant">
-        <label>Mudou de cargo? Cargo anterior e o ultimo dia nele</label>
+      ${temCargoAnterior() ? `<div class="campo largo" id="box-cargo-novo">
+        <label>Mudanca de cargo marcada</label>
         <div class="par-data">
-          <select id="p-cargo-ant">${cargosParaPessoa(uniDela, f?.cargo_anterior_id || null)
-            .replace('&mdash; sem cargo &mdash;', 'nao mudou de cargo')}</select>
-          <span>ate</span>
-          <input type="date" id="p-cargo-ate" value="${esc(f?.cargo_anterior_ate || '')}">
-          <button type="button" class="btn-lixo" onclick="limparCargoAnterior()"
-                  title="Apagar">&times;</button>
+          <select id="p-cargo-novo" onchange="mudouEscala()">${cargosParaPessoa(uniDela, mud.marcada ? mud.para : null)
+            .replace('&mdash; sem cargo &mdash;', 'nenhuma mudanca marcada')}</select>
+          <span>a partir de</span>
+          <input type="date" id="p-cargo-desde" value="${mud.marcada ? mud.desde : ''}">
+          <button type="button" class="btn-lixo" onclick="limparMudancaCargo()"
+                  title="Desmarcar a mudanca">&times;</button>
         </div>
-        <small class="dica">Ate esse dia ela aparece, conta e sai impressa no cargo anterior
-          (o registro que o RH consulta); do dia seguinte em diante, no cargo de cima.</small>
+        <small class="dica">Marque antes de a mudanca acontecer. Ate a vespera ela fica no
+          Cargo de cima; dessa data em diante aparece, conta e sai impressa no cargo novo.
+          A escala de antes continua no cargo antigo (o registro que o RH consulta).
+          Escala e turnos mais abaixo ja sao os do cargo novo.</small>
+        ${mud.passada ? `<small class="dica" id="dica-hist-cargo">Mudou de cargo em ${dataBR(mud.desde)}:
+          ate ${dataBR(f.cargo_anterior_ate)} era ${esc(cargoDe(mud.de)?.nome || '?')} - a escala
+          desses dias continua nesse cargo.
+          <a href="#" onclick="apagarHistoricoCargo();return false">apagar</a></small>` : ''}
       </div>` : ''}
       <div class="campo largo" id="p-aviso-uni"
            style="display:${uniDela === unidadeAtual ? 'none' : 'block'}">
@@ -931,7 +941,8 @@ function mudouContrato() {
 function mudouEscala() {
   const sel = document.getElementById('p-escala');
   const dica = document.getElementById('dica-escala');
-  const c = cargoDe(document.getElementById('p-cargo')?.value);
+  const c = cargoDe(document.getElementById('p-cargo-novo')?.value
+                    || document.getElementById('p-cargo')?.value);
 
   if (sel) {
     sel.disabled = !!(c && c.tipo_escala);
@@ -965,9 +976,32 @@ function mudouStatus() {
   if (!vale) limparAfastamento();
 }
 
-function limparCargoAnterior() {
-  const a = document.getElementById('p-cargo-ant'), b = document.getElementById('p-cargo-ate');
+// O banco guarda a mudanca assim: cargo_id = o cargo NOVO, e
+// cargo_anterior_id ate cargo_anterior_ate (a vespera). A tela mostra do
+// jeito que se pensa: Cargo = o de hoje, e a mudanca marcada para a data.
+function mudancaDeCargo(f) {
+  if (!f || !f.cargo_anterior_id || !f.cargo_anterior_ate) return {};
+  const hoje = new Date().toLocaleDateString('en-CA');
+  const desde = Regras.maisDias(f.cargo_anterior_ate, 1);
+  const r = { de: f.cargo_anterior_id, para: f.cargo_id, desde };
+  if (hoje <= f.cargo_anterior_ate) r.marcada = true; else r.passada = true;
+  return r;
+}
+let apagarHistCargo = false;
+function limparMudancaCargo() {
+  const a = document.getElementById('p-cargo-novo'), b = document.getElementById('p-cargo-desde');
   if (a) a.value = ''; if (b) b.value = '';
+  mudouEscala();
+}
+function apagarHistoricoCargo() {
+  apagarHistCargo = true;
+  const d = document.getElementById('dica-hist-cargo');
+  if (d) d.textContent = 'O historico da mudanca sera apagado ao salvar.';
+}
+// O cargo que hoje vale para a pessoa (a lista da Equipe).
+function comCargoDeHoje(f) {
+  const hoje = new Date().toLocaleDateString('en-CA');
+  return Regras.noCargoAnterior(f, hoje) ? Object.assign({}, f, { cargo_id: f.cargo_anterior_id, _cargoNovo: f.cargo_id }) : f;
 }
 
 // As colunas cargo_anterior_id/cargo_anterior_ate chegaram em 21/12/2026
@@ -1041,13 +1075,16 @@ async function salvarPessoa(id) {
   if (atIni && atFim && atFim < atIni) {
     toast('A data final do atestado e anterior a inicial.', 'erro'); return;
   }
-  const comCargoAnt = temCargoAnterior() && !!document.getElementById('p-cargo-ant');
-  const cAnt = comCargoAnt ? v('p-cargo-ant') : '', cAte = comCargoAnt ? v('p-cargo-ate') : '';
-  if ((cAnt && !cAte) || (!cAnt && cAte)) {
-    toast('Mudanca de cargo: escolha o cargo anterior e o ultimo dia nele.', 'erro'); return;
+  const comMud = temCargoAnterior() && !!document.getElementById('p-cargo-novo');
+  const cNovo = comMud ? v('p-cargo-novo') : '', cDesde = comMud ? v('p-cargo-desde') : '';
+  if ((cNovo && !cDesde) || (!cNovo && cDesde)) {
+    toast('Mudanca de cargo: escolha o cargo novo e a data em que comeca.', 'erro'); return;
   }
-  if (cAnt && cAnt === v('p-cargo')) {
-    toast('O cargo anterior e igual ao cargo atual.', 'erro'); return;
+  if (cNovo && cNovo === v('p-cargo')) {
+    toast('O cargo novo e igual ao cargo de hoje.', 'erro'); return;
+  }
+  if (cNovo && !v('p-cargo')) {
+    toast('Mudanca de cargo: escolha tambem o cargo de hoje (o de cima).', 'erro'); return;
   }
   let _avisoTurno = null;
   const dados = {
@@ -1055,7 +1092,7 @@ async function salvarPessoa(id) {
     nome_completo: v('p-nome-completo') || null,
     funcao: v('p-funcao') || null,
     unidade_id: v('p-unidade') || unidadeAtual,
-    cargo_id: v('p-cargo') || null,
+    cargo_id: cNovo || v('p-cargo') || null,
     tipo_contrato: contrato,
     status: v('p-status'),
     tipo_escala: diar ? '5x2' : v('p-escala'),
@@ -1088,9 +1125,16 @@ async function salvarPessoa(id) {
     dados.atestado_inicio = atIni || null;
     dados.atestado_fim = atFim || null;
   }
-  if (comCargoAnt) {
-    dados.cargo_anterior_id = cAnt || null;
-    dados.cargo_anterior_ate = cAte || null;
+  if (comMud) {
+    const antes = id ? EQUIPE.find(x => x.id === id) : null;
+    if (cNovo) {
+      dados.cargo_anterior_id = v('p-cargo');
+      dados.cargo_anterior_ate = Regras.maisDias(cDesde, -1);
+    } else if (!(mudancaDeCargo(antes).passada && !apagarHistCargo)) {
+      // sem mudanca marcada; historico de mudanca ja passada fica, salvo se apagado
+      dados.cargo_anterior_id = null;
+      dados.cargo_anterior_ate = null;
+    }
   }
 
   const r = id
