@@ -416,10 +416,12 @@ function telaEquipe() {
   const emDiaria = Math.max(0, previsto - efetivos.length);
   const aConferir = efetivos.filter(f => !f.cadastro_conferido).length;
 
+  // O filtro olha a situacao de HOJE: ferias marcadas para janeiro ainda
+  // sao "ativo", e afastado nao entra em "Ativos e de ferias" (21/12/2026).
   let lista = todos;
-  if (filtro.status === 'ativos') lista = lista.filter(f => f.status !== 'desligado');
+  if (filtro.status === 'ativos') lista = lista.filter(f => ['ativo', 'ferias'].includes(situacaoHoje(f).sit));
   else if (filtro.status === 'conferir') lista = lista.filter(f => f.status !== 'desligado' && !f.cadastro_conferido);
-  else if (filtro.status !== 'todos') lista = lista.filter(f => f.status === filtro.status);
+  else if (filtro.status !== 'todos') lista = lista.filter(f => situacaoHoje(f).sit === filtro.status);
   if (filtro.setor) {
     const ids = cargos.filter(c => c.setor_id === filtro.setor).map(c => c.id);
     lista = lista.filter(f => ids.includes(f.cargo_id));
@@ -533,17 +535,37 @@ function abrirTodosSetores() {
   pintar();
 }
 
+// Situacao da pessoa HOJE. A ficha guarda "ferias" ou "afastado" junto
+// com o periodo; antes do inicio (ou depois do fim) ela esta trabalhando.
+//   -> { sit: 'ativo'|'ferias'|'afastado'|'desligado', nota: texto curto }
+function situacaoHoje(f) {
+  const st = f.status || 'ativo';
+  if (st !== 'ferias' && st !== 'afastado') return { sit: st, nota: '' };
+  const hoje = new Date().toLocaleDateString('en-CA');      // AAAA-MM-DD, hora local
+  const ini = f.ferias_inicio, fim = f.ferias_fim;
+  const nome = st === 'ferias' ? 'ferias' : 'afastado';
+  if (Regras.ehAfastINSS(f)) {
+    if (ini && hoje < ini) return { sit: 'ativo', nota: `afastado a partir de ${dataBR(ini)}` };
+    return { sit: 'afastado', nota: ini ? `desde ${dataBR(ini)}` : '' };
+  }
+  if (!ini || !fim) return { sit: st, nota: '' };
+  if (hoje < ini) return { sit: 'ativo', nota: `${nome} de ${dataBR(ini)} a ${dataBR(fim)}` };
+  if (hoje > fim) return { sit: 'ativo', nota: '' };
+  return { sit: st, nota: `ate ${dataBR(fim)}` };
+}
+
 function linhaPessoa(f, opc = {}) {
   const { temTel = true, temAdm = true, comSetor = true } = opc;
   const c = cargoDe(f.cargo_id);
   const st = c ? setorDe(c.setor_id) : null;
   const cod = turnoDe(f.turno_fixo || f.turno_padrao, f.unidade_id);
-  const sit = {
+  const sh = situacaoHoje(f);
+  const sit = ({
     ativo: '<span class="tag t-ok">ativo</span>',
     ferias: '<span class="tag t-av">ferias</span>',
     afastado: '<span class="tag t-av">afastado</span>',
     desligado: '<span class="tag t-off">desligado</span>',
-  }[f.status] || '';
+  }[sh.sit] || '') + (sh.nota ? ` <span class="sub">${esc(sh.nota)}</span>` : '');
   const dia = f.tipo_contrato === 'diarista' ? ' <span class="tag t-dia">diarista</span>' : '';
   const exp = f.tipo_contrato === 'experiencia' ? ' <span class="tag t-av">experiencia</span>' : '';
   // "a conferir" esta em quase todo mundo: vira um pingo, nao uma etiqueta.
