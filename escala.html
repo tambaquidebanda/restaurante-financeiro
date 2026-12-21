@@ -609,6 +609,9 @@
     .par-data { display: flex; align-items: center; gap: 8px; }
     .par-data input { flex: 1 1 0; min-width: 0; }
     .par-data span { font-size: 14px; color: var(--tinta2); flex: 0 0 auto; }
+    /* mudanca de cargo: a lista de cargos nao pode espremer a data */
+    .par-data select { flex: 2 1 0; min-width: 0; width: auto; }
+    #box-cargo-novo .par-data input[type=date] { flex: 0 0 160px; }
     .btn-lixo { flex: 0 0 auto; width: 40px; min-height: 44px; border-radius: 10px;
       border: 1px solid var(--borda2); background: var(--card); color: var(--tinta2);
       font-size: 20px; line-height: 1; }
