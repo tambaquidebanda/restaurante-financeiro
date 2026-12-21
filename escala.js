@@ -2981,14 +2981,17 @@ async function salvarQuemCobre(id) {
   if (cargoDe(p?.cargo_id)?.pode_cobrir === false) {
     toast(`${cargoDe(p.cargo_id).nome} nao pode cobrir outro cargo.`, 'erro'); return;
   }
-  if (p?.cargo_id === cargoId) {
-    toast('Essa pessoa ja e desse cargo - nao precisa de cobertura.', 'erro'); return;
-  }
-
   const dias = [...document.querySelectorAll('.qc-dia')].filter(i => i.checked).map(i => Number(i.value));
   const destino = document.getElementById('qc-uni').value;
   const nasFolgas = document.getElementById('qc-quando').value === 'folgas';
   const cobertoId = document.getElementById('qc-coberto').value || null;
+  // Mesmo cargo so faz sentido "nas folgas" de uma pessoa: o dia dela fica
+  // amarrado a folga da outra (a Elinara nas folgas da Maria de Fatima,
+  // 21/12/2026). Fora disso ela ja conta no cargo e a cobertura nao muda nada.
+  if (p?.cargo_id === cargoId && !(nasFolgas && cobertoId)) {
+    toast('Essa pessoa ja e desse cargo. Para ela cobrir as folgas de alguem do mesmo cargo,'
+      + ' escolha "Nas folgas de quem e coberto" e a pessoa em "No lugar de quem".', 'erro'); return;
+  }
   const turnoCob = document.getElementById('qc-turno').value || null;
   if (cobertoId && cobertoId === quem) {
     toast('"Quem cobre" e "No lugar de quem" estao com a mesma pessoa.', 'erro'); return;
@@ -2997,9 +3000,6 @@ async function salvarQuemCobre(id) {
     toast('Para cobrir "nas folgas", escolha a pessoa em "No lugar de quem".', 'erro'); return;
   }
   const deFora = p && p.unidade_id !== destino;
-  if (nasFolgas && !deFora) {
-    toast('"Nas folgas" vale por enquanto so para cobertura entre unidades. Aqui, marque os dias da semana.', 'erro'); return;
-  }
   if (deFora && !turnoCob) {
     toast('Cobertura em outra unidade precisa do turno em que ela trabalha la.', 'erro'); return;
   }
