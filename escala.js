@@ -1774,12 +1774,107 @@ async function salvarTurno(id) {
 // ════════════════════════════════════════════════════════════════
 // COBERTURA MINIMA
 // ════════════════════════════════════════════════════════════════
+// ---- data de inicio da cobertura (21/12/2026) ----
+// Cada linha tem `valido_de`; as do mesmo cargo com a mesma data formam
+// um jogo. No dia vale o jogo de data mais recente que ja comecou (ver
+// Regras.coberturaVale). '2000-01-01' = desde o inicio.
+const VIG_BASE = '2000-01-01';
+let vigCob = {};                          // cargo_id -> jogo que a tela mostra
+function temVigencia() {
+  return (COBERTURA || []).some(c => c && Object.prototype.hasOwnProperty.call(c, 'valido_de'));
+}
+function jogosDoCargo(cid) {
+  return [...new Set(COBERTURA.filter(c => c.cargo_id === cid).map(c => c.valido_de || VIG_BASE))].sort();
+}
+function jogoEmVigor(cid, iso) {
+  const js = jogosDoCargo(cid);
+  let ef = js[0];
+  js.forEach(v => { if (v <= iso) ef = v; });
+  return ef;
+}
+function jogoVisto(cid) {
+  if (!temVigencia()) return null;
+  const js = jogosDoCargo(cid);
+  if (vigCob[cid] && js.includes(vigCob[cid])) return vigCob[cid];
+  return jogoEmVigor(cid, new Date().toLocaleDateString('en-CA'));
+}
+function nomeJogo(v) { return !v || v <= VIG_BASE ? 'desde o inicio' : 'a partir de ' + dataBR(v); }
+function doJogo(c, v) { return v === null || (c.valido_de || VIG_BASE) === v; }
+
+function barraVigencia(cid) {
+  if (!temVigencia()) return '';
+  const js = jogosDoCargo(cid);
+  if (js.length < 2 && !ehAdmin) return '';
+  const visto = jogoVisto(cid);
+  const hoje = jogoEmVigor(cid, new Date().toLocaleDateString('en-CA'));
+  return `<div class="sub" style="margin:4px 0 8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+    ${js.length > 1 ? 'Vale:' : ''}
+    ${js.length > 1 ? js.map(v => `<button class="btn-mini${v === visto ? ' btn-pri' : ''}"
+        onclick="vigCob['${cid}']='${v}'; pintar()">${esc(nomeJogo(v))}${v === hoje ? ' (hoje)' : ''}</button>`).join('') : ''}
+    ${ehAdmin ? `<button class="btn-mini" onclick="novaVigencia('${cid}')">+ Mudar a partir de uma data</button>` : ''}
+    ${ehAdmin && js.length > 1 && visto !== js[0]
+      ? `<button class="btn-mini btn-perigo" onclick="excluirVigencia('${cid}')">Apagar esta data</button>` : ''}
+  </div>`;
+}
+
+function novaVigencia(cid) {
+  if (!ehAdmin) return;
+  const c = cargoDe(cid);
+  modal(`Mudar a cobertura de ${esc(c?.nome || '')} a partir de uma data`, `
+    <div class="campo">
+      <label>A partir de</label>
+      <input type="date" id="vig-data">
+      <small class="dica">O sistema copia os numeros que valiam nessa data, e voce
+        edita a copia. Antes dela continua valendo o que esta gravado: as escalas que ja
+        passaram nao mudam. Vale para o gerador, para as diarias e para a impressao.</small>
+    </div>`, `<span></span>
+    <div style="display:flex;gap:10px">
+      <button class="btn-sec" onclick="fecharModal()">Cancelar</button>
+      <button class="btn-pri" onclick="salvarNovaVigencia('${cid}')">Criar</button>
+    </div>`);
+}
+
+async function salvarNovaVigencia(cid) {
+  if (!(await garantirSessao())) return;
+  const d = (document.getElementById('vig-data') || {}).value;
+  if (!d) { toast('Escolha a data.', 'erro'); return; }
+  if (d <= VIG_BASE) { toast('Escolha uma data mais recente.', 'erro'); return; }
+  if (jogosDoCargo(cid).includes(d)) { toast('Ja existe essa data: e so clicar nela.', 'erro'); return; }
+  const base = jogoEmVigor(cid, d);
+  const copia = COBERTURA.filter(c => c.cargo_id === cid && doJogo(c, base)).map(c => {
+    const x = Object.assign({}, c);
+    delete x.id; delete x.created_at; delete x.criado_em; delete x.atualizado_em;
+    x.valido_de = d;
+    return x;
+  });
+  if (!copia.length) { toast('Este cargo nao tem cobertura para copiar.', 'erro'); return; }
+  const { data, error } = await sb.from('escala_cobertura').insert(copia).select();
+  if (error) { toast('Nao salvou: ' + error.message, 'erro'); return; }
+  COBERTURA = COBERTURA.concat(data);
+  vigCob[cid] = d;
+  fecharModal(); pintar(); toast('Criado. Agora edite os numeros desta data.', 'ok');
+}
+
+async function excluirVigencia(cid) {
+  const v = jogoVisto(cid);
+  if (!v || v === jogosDoCargo(cid)[0]) return;
+  if (!confirm(`Apagar a cobertura de ${cargoDe(cid)?.nome || ''} ${nomeJogo(v)}? `
+    + 'Nesses dias volta a valer a data anterior.')) return;
+  if (!(await garantirSessao())) return;
+  const { error } = await sb.from('escala_cobertura').delete().eq('cargo_id', cid).eq('valido_de', v);
+  if (error) { toast('Nao apagou: ' + error.message, 'erro'); return; }
+  COBERTURA = COBERTURA.filter(c => !(c.cargo_id === cid && doJogo(c, v)));
+  delete vigCob[cid];
+  pintar(); toast('Apagado.', 'ok');
+}
+
 function telaCobertura() {
   const cargos = cargosDaUnidade();
   if (!cargos.length) return '<div class="vazio">Esta unidade nao tem cargos.</div>';
 
   const blocos = cargos.map(s => {
-    const linhas = COBERTURA.filter(c => c.cargo_id === s.id);
+    const jv = jogoVisto(s.id);
+    const linhas = COBERTURA.filter(c => c.cargo_id === s.id && doJogo(c, jv));
     const rotulos = [...new Set(linhas.map(c => c.rotulo))]
       .sort((a, b) => (a === 'Total do dia') - (b === 'Total do dia') || a.localeCompare(b, 'pt-BR'));
     const pega = (rot, d) => linhas.find(c => c.rotulo === rot && c.dia_semana === d);
@@ -1790,6 +1885,7 @@ function telaCobertura() {
         <span class="sub">quadro ${s.pessoas_previstas ?? '—'}
           ${ehAdmin ? `&nbsp; <button class="btn-mini" onclick="abrirExigencia('${s.id}', null)">+ Nova exigencia</button>` : ''}</span>
       </div>
+      ${barraVigencia(s.id)}
       ${rotulos.length ? `
       <div class="tbox">
         <table class="t-fixa">
@@ -1947,7 +2043,8 @@ function repintarPessoasExtra() {
 // Cria ou edita uma exigencia inteira (as 7 linhas de uma vez).
 function abrirExigencia(cargoId, rotulo) {
   if (!ehAdmin) return;
-  const linhas = COBERTURA.filter(c => c.cargo_id === cargoId && c.rotulo === rotulo);
+  const jv = jogoVisto(cargoId);
+  const linhas = COBERTURA.filter(c => c.cargo_id === cargoId && c.rotulo === rotulo && doJogo(c, jv));
   const base = linhas[0];
   const trab = TURNOS.filter(t => t.unidade_id === unidadeAtual && t.trabalha);
   // Os turnos sempre foram por dia da semana no banco. Aqui a janela
@@ -2138,6 +2235,7 @@ async function salvarExigencia(cargoId, rotuloAntigo) {
   const diasEx = new Set([...document.querySelectorAll('.x-dia-x')]
     .filter(i => i.checked).map(i => Number(i.value)));
   const extras = [...document.querySelectorAll('.x-cobre')].filter(i => i.checked).map(i => i.value);
+  const jv = jogoVisto(cargoId);           // o jogo (data de inicio) que esta na tela
   // so vale nomear gente dos cargos que ficaram marcados
   const nomeadas = [...document.querySelectorAll('.x-pessoa')]
     .filter(i => i.checked && extras.indexOf(i.dataset.cargo) >= 0).map(i => i.value);
@@ -2158,6 +2256,7 @@ async function salvarExigencia(cargoId, rotuloAntigo) {
       const cx = document.querySelector(`.x-acum[data-dia="${i.dataset.dia}"]`);
       return cx ? cx.checked : false;
     })(),
+    ...(jv !== null ? { valido_de: jv } : {}),
     minimo: Math.max(0, Number(i.value) || 0),
     maximo: (() => {
       const campo = document.querySelector(`.x-max[data-dia="${i.dataset.dia}"]`);
@@ -2172,23 +2271,28 @@ async function salvarExigencia(cargoId, rotuloAntigo) {
   }));
 
   if (rotuloAntigo && rotuloAntigo !== rotulo) {
-    const { error } = await sb.from('escala_cobertura').delete().eq('cargo_id', cargoId).eq('rotulo', rotuloAntigo);
+    let q = sb.from('escala_cobertura').delete().eq('cargo_id', cargoId).eq('rotulo', rotuloAntigo);
+    if (jv !== null) q = q.eq('valido_de', jv);
+    const { error } = await q;
     if (error) { toast('Nao salvou: ' + error.message, 'erro'); return; }
-    COBERTURA = COBERTURA.filter(c => !(c.cargo_id === cargoId && c.rotulo === rotuloAntigo));
+    COBERTURA = COBERTURA.filter(c => !(c.cargo_id === cargoId && c.rotulo === rotuloAntigo && doJogo(c, jv)));
   }
   const { data, error } = await sb.from('escala_cobertura')
-    .upsert(linhas, { onConflict: 'cargo_id,dia_semana,rotulo' }).select();
+    .upsert(linhas, { onConflict: jv !== null ? 'cargo_id,dia_semana,rotulo,valido_de' : 'cargo_id,dia_semana,rotulo' }).select();
   if (error) { toast('Nao salvou: ' + error.message, 'erro'); return; }
-  COBERTURA = COBERTURA.filter(c => !(c.cargo_id === cargoId && c.rotulo === rotulo)).concat(data);
+  COBERTURA = COBERTURA.filter(c => !(c.cargo_id === cargoId && c.rotulo === rotulo && doJogo(c, jv))).concat(data);
   fecharModal(); pintar(); toast('Salvo.', 'ok');
 }
 
 async function excluirExigencia(cargoId, rotulo) {
   if (!confirm(`Excluir a exigencia "${rotulo}" deste cargo?`)) return;
   if (!(await garantirSessao())) return;
-  const { error } = await sb.from('escala_cobertura').delete().eq('cargo_id', cargoId).eq('rotulo', rotulo);
+  const jv = jogoVisto(cargoId);
+  let q = sb.from('escala_cobertura').delete().eq('cargo_id', cargoId).eq('rotulo', rotulo);
+  if (jv !== null) q = q.eq('valido_de', jv);
+  const { error } = await q;
   if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
-  COBERTURA = COBERTURA.filter(c => !(c.cargo_id === cargoId && c.rotulo === rotulo));
+  COBERTURA = COBERTURA.filter(c => !(c.cargo_id === cargoId && c.rotulo === rotulo && doJogo(c, jv)));
   fecharModal(); pintar(); toast('Excluida.', 'ok');
 }
 

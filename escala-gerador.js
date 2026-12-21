@@ -803,7 +803,10 @@ const Gerador = (function () {
       const porCargoDia = {};
       // a cobertura crua: `exigencias` so e montada mais abaixo, e para
       // esta conta o numero do cadastro basta
+      // com data de inicio na cobertura, o jogo que vale no fim da janela
+      const valeFim = R.coberturaVale ? R.coberturaVale(ctx.cobertura) : () => true;
       (ctx.cobertura || []).forEach(c => {
+        if (!valeFim(c, ctx.fim)) return;
         const k = c.cargo_id + '|' + c.dia_semana;
         const e = porCargoDia[k] = porCargoDia[k] || { geral: 0, porTurno: 0 };
         // o alvo e o IDEAL quando ele existe, nao o minimo: nos cumins
@@ -1791,6 +1794,8 @@ const Gerador = (function () {
     // regra 8: cobertura minima, com substituto entre cargos
     // =============================================================
     const exigencias = (ctx.cobertura || []).filter(c => idsCargo.has(c.cargo_id));
+    // data de inicio da cobertura: no dia so vale o jogo em vigor
+    const valeCob = R.coberturaVale ? R.coberturaVale(ctx.cobertura) : () => true;
 
     // -------------------------------------------------------------
     // COBERTURA NO DIA COM HORARIO ESPECIAL - a regra de tres passos
@@ -1831,6 +1836,7 @@ const Gerador = (function () {
       const porCargo = {};
       exigencias.forEach((c, ci) => {
         if (c.dia_semana !== ds) return;
+        if (!valeCob(c, iso)) return;
         (porCargo[c.cargo_id] = porCargo[c.cargo_id] || []).push(ci);
       });
       Object.keys(porCargo).forEach(cid => {
@@ -1847,9 +1853,9 @@ const Gerador = (function () {
       });
       valeNoEspecial[iso] = ok;
     });
-    const exigeNoDia = (ci, iso) =>
+    const exigeNoDia = (ci, iso) => valeCob(exigencias[ci], iso) && (
       umTurnoSoEm[iso] === undefined
-      || (valeNoEspecial[iso] && valeNoEspecial[iso].has(ci));
+      || (valeNoEspecial[iso] && valeNoEspecial[iso].has(ci)));
     const pessoasDoCargo = {};
     pessoas.forEach(p => { (pessoasDoCargo[p.cargo_id] = pessoasDoCargo[p.cargo_id] || []).push(p); });
 

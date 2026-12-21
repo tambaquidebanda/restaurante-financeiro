@@ -1006,10 +1006,12 @@ const Regras = (function () {
       return fora;
     }
 
+    const valeCob = coberturaVale(ctx.cobertura);
     function coberturaDoDia(iso, ds) {
       const fechados = foraNoDiaSetor[iso];
       const todas = (ctx.cobertura || []).filter(c => {
         if (c.dia_semana !== ds) return false;
+        if (!valeCob(c, iso)) return false;       // outra data de inicio
         // setor fechado neste dia nao e cobrado e nao vira diaria
         if (fechados) {
           const cgc = cargoPor[c.cargo_id];
@@ -1513,6 +1515,29 @@ const Regras = (function () {
     if (cod) return cod;
     return emAtestado(p, iso) ? 'AT' : null;
   }
+  // --- cobertura com data de inicio (21/12/2026) ----------------------
+  // Cada linha de escala_cobertura tem `valido_de`. Num cargo, as linhas
+  // com a mesma data formam um jogo; num dia vale o jogo de data mais
+  // recente que ja comecou, e so ele (o jogo velho para de valer
+  // inteiro, nao linha a linha). Sem a coluna, tudo vale sempre.
+  // Devolve vale(c, iso).
+  function coberturaVale(lista) {
+    const porCargo = {};
+    (lista || []).forEach(c => {
+      (porCargo[c.cargo_id] = porCargo[c.cargo_id] || new Set()).add(c.valido_de || '');
+    });
+    const ord = {};
+    Object.keys(porCargo).forEach(k => { ord[k] = [...porCargo[k]].sort(); });
+    return (c, iso) => {
+      const vs = ord[c.cargo_id];
+      if (!vs || vs.length < 2) return true;    // um jogo so: vale sempre
+      let ef = null;
+      for (const v of vs) { if (v <= iso) ef = v; else break; }
+      if (ef === null) ef = vs[0];              // antes de todas: o mais antigo
+      return (c.valido_de || '') === ef;
+    };
+  }
+
   function emAtestado(p, iso) {
     const ai = p && p.atestado_inicio, af = p && p.atestado_fim;
     return !!(ai && af && iso >= ai && iso <= af);
@@ -1598,7 +1623,7 @@ const Regras = (function () {
     EH_ATE4, ritmoDe, nomeEscala,
     folgaFixaVale, podeFolgarDomingo,
     revezamentoDe, revezamentoPorPessoa, revezaTrabalha, EH_12X36, tipoEscalaDe,
-    afastadoEm, emAtestado, foraDoPeriodoTodo, ehAfastINSS, grupoFestaEm, folgaDoRodizio,
+    afastadoEm, emAtestado, coberturaVale, foraDoPeriodoTodo, ehAfastINSS, grupoFestaEm, folgaDoRodizio,
   };
 })();
 
