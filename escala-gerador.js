@@ -51,6 +51,17 @@ const Gerador = (function () {
     repeteFolga: 6,   // caiu no mesmo dia de folga que na semana passada.
                       // Menor que folga separada (12) e que o grupo (25):
                       // so desempata, nao vira o jogo.
+    fimDeSemana: 40,  // GARCOM folgou dois sabados seguidos, ou dois
+                      // domingos seguidos (decisao de 21/12/2026: quem
+                      // folga num sabado trabalha no proximo; o mesmo
+                      // para o domingo). E "se possivel": cede para o
+                      // maximo do dia (restricao), o piso de dias na
+                      // semana (250 - no maximo 4 folgas), as 11h, a
+                      // diaria e os equilibrios de dias e de A/B.
+                      // NAO SUBIR: com 90 ou 200 o resolvedor se perde
+                      // no Salao (testado em 21/12/2026 - 35 diarias
+                      // e nenhuma melhora em 180s); com 40 sai com 0
+                      // repeticao e as mesmas diarias de antes.
 
     // ---- regra 13: feriados ----
     feriado: 2500,    // buraco em dia de feriado. Em feriado a casa
@@ -1247,8 +1258,15 @@ const Gerador = (function () {
           ? { k: R.ehFolga(fixo(a.p.id, iso)) ? 1 : 0 }
           : { v: t.nome };
       };
+      // Garcom: sabado e domingo pesam muito mais (PESO.fimDeSemana)
+      const ehGarcom = (p) => {
+        const c = cargoPor[p.cargo_id];
+        return /^garc/.test(String((c && c.nome) || '').normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '').toLowerCase());
+      };
       ativos.forEach(a => {
         if (revDe(a.p)) return;            // 12x36: o dia da folga ja esta decidido
+        const garcom = ehGarcom(a.p);
         for (let s = 0; s + 1 < inicios.length; s++) {
           for (let dia = 0; dia < 7; dia++) {
             const f1 = folga(a, R.maisDias(inicios[s], dia));
@@ -1256,7 +1274,8 @@ const Gerador = (function () {
             if ('k' in f1 && 'k' in f2) continue;              // nada a escolher
             if (('k' in f1 && !f1.k) || ('k' in f2 && !f2.k)) continue;  // nao repete
             const r = `rep${a.idx}_${s}_${dia}`;
-            cont.add(r); obj.add(PESO.repeteFolga, r);
+            cont.add(r);
+            obj.add(garcom && (dia === 0 || dia === 6) ? PESO.fimDeSemana : PESO.repeteFolga, r);
             // r >= folga1 + folga2 - 1
             const L = Linha(); let k = 0;
             [f1, f2].forEach(f => {
