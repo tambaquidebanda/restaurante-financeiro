@@ -12,6 +12,7 @@
 
 let gradeIni = null, gradeFim = null;     // janela aberta (AAAA-MM-DD)
 let gradeVersao = null;                   // linha de escala_versoes
+let listaVersoes = [];                    // todas as escalas da unidade, para a lista de cima
 let GRADE = {};                           // 'pessoaId|AAAA-MM-DD' -> codigo
 let PREFIXO = {};                         // dias do mes anterior, so leitura
 let gradeDiag = null;                     // resultado do validador
@@ -130,6 +131,13 @@ async function carregarGrade(alvo) {
       else { const j = janelaPadrao(); gradeIni = j.ini; gradeFim = j.fim; }
     }
     gradeVersao = v;
+
+    // as escalas da unidade, para a lista "qual escala" do cabecalho
+    const { data: lv } = await sb.from('escala_versoes')
+      .select('id,data_inicio,data_fim,status')
+      .eq('unidade_id', unidadeAtual).neq('status', 'arquivada')
+      .order('data_inicio', { ascending: true });
+    listaVersoes = lv || [];
 
     GRADE = {}; IMPORTADOS = {}; MANUAIS = new Set(); DISPENSAS = []; APROVADOS = [];
     if (gradeVersao) {
@@ -391,6 +399,50 @@ async function irPeriodo(n) {
 }
 
 // -------------------------------------------------------------------
+// a lista "qual escala" do cabecalho (no lugar das setas, 21/12/2026)
+// -------------------------------------------------------------------
+// Cada escala leva o nome do mes em que cai a maior parte dela: a de
+// 06/12 a 02/01 e a de dezembro, a de 03/01 a 30/01 e a de janeiro.
+// Ao abrir a pagina continua valendo a escala que contem HOJE.
+function nomeDaEscala(ini, fim) {
+  const n = Regras.listaDeDatas(ini, fim).length;
+  const meio = Regras.maisDias(ini, Math.floor(n / 2));
+  const mes = MES_NOME[Number(meio.slice(5, 7))];
+  return mes.charAt(0).toUpperCase() + mes.slice(1) + '/' + meio.slice(0, 4);
+}
+
+function opcoesDeEscala() {
+  const hoje = hojeISO();
+  const curto = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
+  const ops = (listaVersoes || []).map(v => {
+    const atual = v.data_inicio <= hoje && hoje <= v.data_fim;
+    const sel = gradeVersao && gradeVersao.id === v.id;
+    return `<option value="${v.data_inicio}" ${sel ? 'selected' : ''}>`
+      + `${nomeDaEscala(v.data_inicio, v.data_fim)} &middot; ${curto(v.data_inicio)} a ${curto(v.data_fim)}`
+      + `${atual ? ' (atual)' : ''}</option>`;
+  });
+  // janela aberta sem escala criada (a proxima, antes de criar)
+  if (!gradeVersao && gradeIni) {
+    ops.push(`<option value="${gradeIni}" selected>${nomeDaEscala(gradeIni, gradeFim)}`
+      + ` &middot; ${curto(gradeIni)} a ${curto(gradeFim)} (sem escala)</option>`);
+  } else if (ehAdmin) {
+    ops.push('<option value="proxima">+ Proxima escala...</option>');
+  }
+  return ops.join('');
+}
+
+async function escolherEscala(valor) {
+  if (valor === 'proxima') {
+    // logo depois da ULTIMA escala que existe, do tamanho padrao
+    const ult = (listaVersoes || []).slice(-1)[0];
+    const ini = ult ? Regras.maisDias(ult.data_fim, 1) : janelaPadrao().ini;
+    await carregarGrade({ ini, fim: Regras.maisDias(ini, semanasPadrao() * 7 - 1) });
+    return;
+  }
+  await carregarGrade(valor);
+}
+
+// -------------------------------------------------------------------
 // criar o rascunho
 // -------------------------------------------------------------------
 function abrirCriarVersao() {
@@ -624,10 +676,8 @@ function telaGrade() {
     <div class="linha-tit">
       <h2 class="disp">Escala de ${rotuloPeriodo()}</h2>
       <div class="barra-grade">
-        <button class="btn-mini seta" onclick="irPeriodo(-1)"
-          title="Periodo anterior" aria-label="Periodo anterior">&lsaquo;</button>
-        <button class="btn-mini seta" onclick="irPeriodo(1)"
-          title="Proximo periodo" aria-label="Proximo periodo">&rsaquo;</button>
+        <select class="qual-escala" onchange="escolherEscala(this.value)"
+          title="Qual escala abrir" aria-label="Qual escala abrir">${opcoesDeEscala()}</select>
         <span class="chaveiro vistas">
           <button class="${vistaGrade === 'semana' ? 'on' : ''}" onclick="trocarVista('semana')">Semana</button>
           <button class="${vistaGrade === 'nomes' ? 'on' : ''}" onclick="trocarVista('nomes')">Quem trabalha</button>
