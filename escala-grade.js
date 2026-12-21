@@ -1975,6 +1975,8 @@ const FAMILIA_TRAVA = {
     'quem pode cobrir o posto so poderia fazer isso na propria folga, e folga nao sobra'],
   'turno-fixo': ['o turno fixo',
     'o turno fixo dessas pessoas nao e aceito por nenhum posto do cargo delas'],
+  'fim-de-semana': ['o sabado e o domingo alternados de garcom e cumim',
+    'nao deu para quem folgou num sabado (ou domingo) trabalhar no seguinte'],
   'seguidos': ['o limite de dias seguidos de trabalho',
     'essas pessoas teriam que emendar mais dias do que a regra deixa'],
   '12x36': ['o rodizio da 12x36',

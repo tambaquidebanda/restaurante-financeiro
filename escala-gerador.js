@@ -51,17 +51,14 @@ const Gerador = (function () {
     repeteFolga: 6,   // caiu no mesmo dia de folga que na semana passada.
                       // Menor que folga separada (12) e que o grupo (25):
                       // so desempata, nao vira o jogo.
-    fimDeSemana: 40,  // GARCOM folgou dois sabados seguidos, ou dois
-                      // domingos seguidos (decisao de 21/12/2026: quem
-                      // folga num sabado trabalha no proximo; o mesmo
-                      // para o domingo). E "se possivel": cede para o
-                      // maximo do dia (restricao), o piso de dias na
-                      // semana (250 - no maximo 4 folgas), as 11h, a
-                      // diaria e os equilibrios de dias e de A/B.
-                      // NAO SUBIR: com 90 ou 200 o resolvedor se perde
-                      // no Salao (testado em 21/12/2026 - 35 diarias
-                      // e nenhuma melhora em 180s); com 40 sai com 0
-                      // repeticao e as mesmas diarias de antes.
+    fimDeSemana: 40,  // GARCOM ou CUMIM folgou dois sabados seguidos, ou dois
+                      // domingos seguidos, na EMENDA com a semana que ja
+                      // estava gravada. Dentro da escala que se gera a
+                      // regra e restricao ('fim-de-semana', no CEDE) -
+                      // veja o bloco "revezar o dia da folga".
+                      // NAO SUBIR: com 90 ou 200 como peso o resolvedor
+                      // se perde no Salao (35 diarias, nenhuma melhora
+                      // em 180s - testado em 21/12/2026).
 
     // ---- regra 13: feriados ----
     feriado: 2500,    // buraco em dia de feriado. Em feriado a casa
@@ -1258,24 +1255,43 @@ const Gerador = (function () {
           ? { k: R.ehFolga(fixo(a.p.id, iso)) ? 1 : 0 }
           : { v: t.nome };
       };
-      // Garcom: sabado e domingo pesam muito mais (PESO.fimDeSemana)
-      const ehGarcom = (p) => {
+      // Garcom e cumim (decisao de 21/12/2026): quem folga num sabado
+      // trabalha no proximo; o mesmo para o domingo.
+      //  - os dois dias dentro da janela: RESTRICAO 'fim-de-semana'.
+      //    Como peso, a regra fazia o resolvedor se perder no Salao (27
+      //    a 35 diarias); como restricao ele acha a escala em segundos.
+      //    Se um dia nao couber, o CEDE solta ela antes de qualquer
+      //    outra (10000) e a tela diz com quem.
+      //  - um dos dias ja gravado (a emenda com a semana anterior): peso
+      //    PESO.fimDeSemana. Ali a folga pode ter vindo da escala
+      //    importada, e a restricao deixava o modelo impossivel (quem
+      //    folgou em 06/12 nao podia trabalhar em 13/12 pelo limite de
+      //    dias seguidos).
+      // Cede para o maximo do dia e para a semana de no maximo 4 folgas.
+      const alternaFimDeSemana = (p) => {
         const c = cargoPor[p.cargo_id];
-        return /^garc/.test(String((c && c.nome) || '').normalize('NFD')
+        return /^(garc|cumim)/.test(String((c && c.nome) || '').normalize('NFD')
           .replace(/[\u0300-\u036f]/g, '').toLowerCase());
       };
       ativos.forEach(a => {
         if (revDe(a.p)) return;            // 12x36: o dia da folga ja esta decidido
-        const garcom = ehGarcom(a.p);
+        const alterna = alternaFimDeSemana(a.p);
         for (let s = 0; s + 1 < inicios.length; s++) {
           for (let dia = 0; dia < 7; dia++) {
             const f1 = folga(a, R.maisDias(inicios[s], dia));
             const f2 = folga(a, R.maisDias(inicios[s + 1], dia));
             if ('k' in f1 && 'k' in f2) continue;              // nada a escolher
             if (('k' in f1 && !f1.k) || ('k' in f2 && !f2.k)) continue;  // nao repete
+            const fimDeSemana = alterna && (dia === 0 || dia === 6);
+            if (fimDeSemana && !('k' in f1) && !('k' in f2)) {
+              // folga1 + folga2 <= 1, com folga = 1 - trabalha
+              const Lf = Linha(); Lf.add(-1, f1.v); Lf.add(-1, f2.v);
+              por(Lf, '<= -1', 'fim-de-semana#' + a.idx);
+              continue;
+            }
             const r = `rep${a.idx}_${s}_${dia}`;
             cont.add(r);
-            obj.add(garcom && (dia === 0 || dia === 6) ? PESO.fimDeSemana : PESO.repeteFolga, r);
+            obj.add(fimDeSemana ? PESO.fimDeSemana : PESO.repeteFolga, r);
             // r >= folga1 + folga2 - 1
             const L = Linha(); let k = 0;
             [f1, f2].forEach(f => {
@@ -2415,6 +2431,9 @@ onmessage = function (ev) {
     // escala. So cedem se nao houver escala nenhuma com elas em pe.
     'rodizio': 40000,
     'domingo': 30000,
+    // garcom e cumim nao folgam dois sabados (ou dois domingos) seguidos:
+    // "se possivel" - e a primeira a ceder
+    'fim-de-semana': 10000,
     'folga-emendada': 15000,
     // cobertura "sempre" em outra unidade (a Jessica nas folgas do Victor)
     'outra-unidade': 40000,
@@ -2501,7 +2520,7 @@ onmessage = function (ev) {
   const fecha = (st) => !/infeasible/i.test(st || '');
 
   // familias que vale testar primeiro: as que costumam travar de verdade
-  const ORDEM = ['cobertura-nomeada', 'convocada', 'teto', 'feriado-par', '12x36', 'turma-fechada',
+  const ORDEM = ['fim-de-semana', 'cobertura-nomeada', 'convocada', 'teto', 'feriado-par', '12x36', 'turma-fechada',
                  'carrega-mesa', 'semana', 'folga-colada', 'folga-permitida', 'domingo-justo',
                  'cobertura-manual', 'z-so-na-folga', 'turno-fixo',
                  'seguidos', 'par', 'piso-semana', 'semana-parcial',
