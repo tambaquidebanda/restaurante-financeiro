@@ -1072,9 +1072,29 @@ const Regras = (function () {
       const de = cb.data_inicio > ctx.inicio ? cb.data_inicio : ctx.inicio;
       const ate = cb.data_fim < ctx.fim ? cb.data_fim : ctx.fim;
       if (de > ate) return;
+      // "Nas folgas de quem e coberto" (dentro da unidade): so vale no dia
+      // em que a outra nao trabalha. Ferias, afastamento e atestado nao
+      // sao folga - o gerador tambem nao amarra esses dias.
+      const coberto = (cb.nas_folgas && cb.coberto_id) ? pessoaPorId[cb.coberto_id] : null;
+      if (cb.nas_folgas && cb.coberto_id && !coberto) return;
       listaDeDatas(de, ate).forEach(iso => {
         if (cb.dias_semana && cb.dias_semana.length
             && cb.dias_semana.indexOf(diaSemana(iso)) < 0) return;
+        if (coberto) {
+          if (afastadoEm(coberto, iso) || trabalhaEm(coberto.id, iso)) return;
+          const cod = codigoEm(p.id, iso);
+          // no dia de horario especial vale o turno do dia, nao o da cobertura
+          const turnoOk = !cb.turno || cod === cb.turno
+            || especialDe[iso] !== undefined || cod === baseFechaCedo[iso];
+          const certo = trabalhaEm(p.id, iso) && turnoOk;
+          if (!certo) {
+            avisar(17, 'aviso', p, iso,
+              `${dataBR(iso)}: devia cobrir a folga de ${coberto.nome}`
+              + (cb.turno ? ` no turno ${cb.turno}` : '') + ` e esta com ${cod || 'nada'}.`);
+          }
+          // no MESMO cargo ela ja conta como dona: so o aviso acima
+          if (p.cargo_id === cb.cargo_id) return;
+        }
         cobrePara[p.id + '|' + iso] = { cargo_id: cb.cargo_id, turno: cb.turno || null };
         posto[p.id + '|' + iso] = { cargo_id: cb.cargo_id, rotulo: null, sai: true };
         (quemCobre[cb.cargo_id + '|' + iso] = quemCobre[cb.cargo_id + '|' + iso] || [])

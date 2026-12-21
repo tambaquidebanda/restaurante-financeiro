@@ -1947,6 +1947,8 @@ function explicaMarca(marca, modelo) {
     'domingo': `${q} nao consegue folgar nenhum domingo do mes`,
     'cobertura-manual': `a cobertura lancada em "Quem cobre quem" para ${q} nao cabe:`
             + ' o turno pedido nao e aceito pelo posto, ou o dia esta travado',
+    'cobre-folga': `${q} nao tem como cobrir a folga de quem esta no "Quem cobre quem"`
+            + ' nesse dia: o que ja esta gravado na grade trava os dois',
     'z-so-na-folga': 'a conta de quem cobre um posto ficou impossivel',
     'turno-fixo': `o turno fixo de ${q} nao e aceito por nenhum posto do cargo dela`,
   };
@@ -1983,6 +1985,8 @@ const FAMILIA_TRAVA = {
     'o dia que o rodizio manda trabalhar (ou folgar) bate de frente com algo ja gravado na grade'],
   'turma-fechada': ['a turma fechada do setor',
     'o grupo de dias tem de trabalhar e folgar junto, e isso nao cabe nos dias que sobraram'],
+  'cobre-folga': ['a cobertura "nas folgas" do Quem cobre quem',
+    'quem cobre nao tem como trabalhar em todas as folgas de quem e coberto (limite de dias, descanso ou ferias)'],
   'cobertura-nomeada': ['a cobertura de quem voce nomeou',
     'quem o cadastro nomeou para cobrir esse posto nao esta disponivel no dia em que o dono sai'],
   'cobertura': ['a exigencia minima de um posto',

@@ -1875,21 +1875,51 @@ const Gerador = (function () {
     // item 10: 'pessoaId|iso' -> turno pedido (ou null) para cada cargo
     // que ela cobre naquele dia. Uma cobertura e um emprestimo com nome
     // e data: entra na mesma maquinaria dos cargos_extra.
-    const cobreCargo = {};          // 'cargoId|iso' -> [{pessoa_id, turno}]
+    const cobreCargo = {};          // 'cargoId|iso' -> [{pessoa_id, turno, coberto}]
     const saiuParaCobrir = {};      // 'pessoaId|iso' -> true
+    const qFolgaDe = {};            // 'idx|dia' -> id de quem e coberto (cobertura "nas folgas")
+    const coberturaNaFolga = [];    // mesmo cargo: [{cb, iso}] (ver "nas folgas de quem e coberto")
+    const cargoDaPessoa = {};
+    (ctx.pessoas || []).forEach(p => { cargoDaPessoa[p.id] = p.cargo_id; });
     (ctx.coberturas || []).forEach(cb => {
       if (cb.ativo === false || !cb.cargo_id) return;
       const de = cb.data_inicio > ctx.inicio ? cb.data_inicio : ctx.inicio;
       const ate = cb.data_fim < ctx.fim ? cb.data_fim : ctx.fim;
       if (de > ate) return;
+      const naFolga = !!(cb.nas_folgas && cb.coberto_id);
       R.listaDeDatas(de, ate).forEach(iso => {
         if (cb.dias_semana && cb.dias_semana.length
             && cb.dias_semana.indexOf(R.diaSemana(iso)) < 0) return;
+        // "Nas folgas de quem e coberto", no MESMO cargo (a Elinara,
+        // caixa, nas folgas da Maria de Fatima e da Kamilla, 21/12/2026):
+        // ela ja conta no cargo; o que falta e amarrar o dia dela a
+        // folga da outra. Vai para a linha propria mais abaixo.
+        if (naFolga && cargoDaPessoa[cb.funcionario_id] === cb.cargo_id) {
+          coberturaNaFolga.push({ cb, iso });
+          return;
+        }
         saiuParaCobrir[cb.funcionario_id + '|' + iso] = true;
         (cobreCargo[cb.cargo_id + '|' + iso] = cobreCargo[cb.cargo_id + '|' + iso] || [])
-          .push({ pessoa_id: cb.funcionario_id, turno: cb.turno || null });
+          .push({ pessoa_id: cb.funcionario_id, turno: cb.turno || null,
+                  coberto: naFolga ? cb.coberto_id : null });
       });
     });
+
+    // Quem e coberto trabalha no dia d? Devolve o termo (var ou constante)
+    // ou null quando o dia nao e folga de verdade: ferias, afastamento e
+    // atestado nao sao "folga" - nesses dias quem cobre fica livre, e o
+    // gerador acha gente pelo caminho de sempre.
+    const pessoaPorIdG = {};
+    (ctx.pessoas || []).forEach(p => { pessoaPorIdG[p.id] = p; });
+    const cobertoTrabalha = (cobertoId, d) => {
+      const iso = datas[d];
+      const pb = pessoaPorIdG[cobertoId];
+      if (!pb || R.afastadoEm(pb, iso)) return null;
+      const b = porIdPessoa[cobertoId];
+      if (b) return trab(b, d);
+      if (fixo(cobertoId, iso) === null) return null;   // nao se sabe: nao amarra
+      return { tipo: 'const', valor: trabalhaFixo(cobertoId, iso) ? 1 : 0 };
+    };
 
     exigencias.forEach((c, ci) => {
       const aceitaBase = aceitaDe(c);
@@ -1934,6 +1964,7 @@ const Gerador = (function () {
             (zDaExigencia[ci + '|' + d] = zDaExigencia[ci + '|' + d] || []).push(z);
             (porPessoaDia[a.idx + '|' + d] = porPessoaDia[a.idx + '|' + d] || []).push(z);
             (qObriga[a.idx + '|' + d] = qObriga[a.idx + '|' + d] || []).push(z);
+            if (x.coberto) qFolgaDe[a.idx + '|' + d] = x.coberto;
             const ke = a.p.cargo_id + '|' + d;
             (emprestado[ke] = emprestado[ke] || []).push({ z, cod });
           });
@@ -2000,8 +2031,47 @@ const Gerador = (function () {
       if (t.tipo !== 'var') return;             // dia fixo: nada a decidir
       const L = Linha();
       qObriga[k].forEach(z => L.add(1, z));
+      // "Nas folgas de quem e coberto", em OUTRO cargo: cobre o posto
+      // exatamente nos dias em que a outra folga, e no resto fica no
+      // dela.  soma(q) = 1 - (coberto trabalha)
+      if (k in qFolgaDe) {
+        const wb = cobertoTrabalha(qFolgaDe[k], d);
+        if (!wb) { por(L, '= 0', 'cobertura-manual#' + idx); return; }
+        const c0 = poe(L, 1, wb);
+        por(L, '= ' + (1 - c0), 'cobre-folga#' + idx);
+        return;
+      }
       L.add(-1, t.nome);
       por(L, '= 0', 'cobertura-manual#' + idx);
+    });
+
+    // "Nas folgas de quem e coberto", no MESMO cargo: no dia em que a
+    // outra folga, quem cobre trabalha - no turno escolhido na cobertura
+    // (ou em qualquer um dela, se ficou "qualquer turno"). Nos outros
+    // dias ela fica livre para o gerador usar onde faltar.
+    //   soma(x no turno) + (coberto trabalha) >= 1
+    // Cede (CEDE) quando nao da: ferias de quem cobre, limite de dias.
+    coberturaNaFolga.forEach(({ cb, iso }) => {
+      const a = porIdPessoa[cb.funcionario_id];
+      if (!a) return;                             // fora deste bloco ou parada
+      const d = datas.indexOf(iso);
+      if (d < 0) return;
+      const wb = cobertoTrabalha(cb.coberto_id, d);
+      if (!wb) return;
+      let cods = cb.turno ? [cb.turno]
+        : a.turnos.filter(t => t.trabalha).map(t => t.codigo);
+      // no dia de horario especial o turno da cobertura pode nem existir
+      if (ehEspecial(iso)) cods = [especialDe[iso]];
+      else if (baseFechaCedo[iso] && cods.indexOf(baseFechaCedo[iso]) < 0)
+        cods = cods.concat([baseFechaCedo[iso]]);
+      const L = Linha(); let c0 = 0;
+      [...new Set(cods)].forEach(cod => { c0 += poe(L, 1, trabT(a, d, cod)); });
+      const temVar = L.corpo().length > 0;
+      // ela nao tem como entrar neste dia (ja decidido, setor fechado):
+      // nao obriga a OUTRA a trabalhar por causa disso
+      if (!temVar && c0 === 0) return;
+      c0 += poe(L, 1, wb);
+      por(L, '>= ' + (1 - c0), 'cobre-folga#' + a.idx);
     });
 
     // ninguem cobre dois postos no mesmo dia
@@ -2410,6 +2480,9 @@ onmessage = function (ev) {
   // ---------------------------------------------------------------
   const CEDE = {
     'cobertura-nomeada': 60000,
+    // "Quem cobre quem" nas folgas de alguem da mesma unidade: so cede
+    // quando nao cabe (quem cobre ja esta no limite de dias)
+    'cobre-folga': 55000,
     // A turma fechada e ordem de quem monta a escala, nao preferencia:
     // so cede se nao existir escala nenhuma com ela em pe, e aí a tela
     // diz quantas vezes e com quem. Fica abaixo da cobertura nomeada e
@@ -2526,7 +2599,7 @@ onmessage = function (ev) {
   const fecha = (st) => !/infeasible/i.test(st || '');
 
   // familias que vale testar primeiro: as que costumam travar de verdade
-  const ORDEM = ['fim-de-semana', 'cobertura-nomeada', 'convocada', 'teto', 'feriado-par', '12x36', 'turma-fechada',
+  const ORDEM = ['fim-de-semana', 'cobertura-nomeada', 'cobre-folga', 'convocada', 'teto', 'feriado-par', '12x36', 'turma-fechada',
                  'carrega-mesa', 'semana', 'folga-colada', 'folga-permitida', 'domingo-justo',
                  'cobertura-manual', 'z-so-na-folga', 'turno-fixo',
                  'seguidos', 'par', 'piso-semana', 'semana-parcial',
