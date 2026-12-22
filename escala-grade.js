@@ -23,6 +23,14 @@ let IMPORTADOS = {};                      // dias fixos da escala anterior, so l
 // o "Refazer" poder respeitar a semana montada a mao sem travar o
 // periodo inteiro por data.
 let MANUAIS = new Set();                  // 'pessoaId|AAAA-MM-DD'
+// Dias com cadeado (escala_dias.travado): o gerador e as sugestoes nunca
+// mudam. A mao ainda se muda, depois de confirmar. Diferente do MANUAIS:
+// o cadeado vale mesmo num dia que o gerador fez, e mesmo quando o
+// "Nao mexer no que eu marquei a mao" esta desligado.
+let TRAVADOS = new Set();                 // 'pessoaId|AAAA-MM-DD'
+// false enquanto a coluna escala_dias.travado nao existir no banco
+// (SQL_ESCALA_CADEADO.sql ainda nao rodado): a tela funciona sem cadeado.
+let TEM_CADEADO = true;
 let APROVADOS = [];                       // setores que o gestor deu por fechados
 // Diarias dispensadas a mao nesta escala. Uma linha por data + cargo +
 // rotulo: e decisao pontual daquele dia, nunca regra do dia da semana.
@@ -139,7 +147,8 @@ async function carregarGrade(alvo) {
       .order('data_inicio', { ascending: true });
     listaVersoes = lv || [];
 
-    GRADE = {}; IMPORTADOS = {}; MANUAIS = new Set(); DISPENSAS = []; APROVADOS = [];
+    GRADE = {}; IMPORTADOS = {}; MANUAIS = new Set(); TRAVADOS = new Set();
+    DISPENSAS = []; APROVADOS = [];
     if (gradeVersao) {
       // setores que o gestor conferiu e deu por fechados
       APROVADOS = await sel('escala_setores_aprovados', '*',
@@ -148,13 +157,24 @@ async function carregarGrade(alvo) {
       DISPENSAS = await sel('escala_diarias_dispensadas', '*',
         q => q.eq('versao_id', gradeVersao.id)).catch(() => []);
       // sel() le em paginas de 1000: o mes inteiro passa disso com folga
-      const ds = await sel('escala_dias', 'funcionario_id,data,codigo,origem',
+      const lerDias = (cols) => sel('escala_dias', cols,
         q => q.eq('versao_id', gradeVersao.id).order('funcionario_id').order('data'));
+      let ds;
+      try {
+        ds = await lerDias('funcionario_id,data,codigo,origem,travado');
+        TEM_CADEADO = true;
+      } catch (e) {
+        // coluna do cadeado ainda nao criada: segue sem ele
+        if (!/travado/i.test(e.message || '')) throw e;
+        TEM_CADEADO = false;
+        ds = await lerDias('funcionario_id,data,codigo,origem');
+      }
       (ds || []).forEach(d => {
         const k = d.funcionario_id + '|' + d.data;
         if (d.origem === 'importado') { IMPORTADOS[k] = d.codigo; return; }
         GRADE[k] = d.codigo;
         if (d.origem === 'manual') MANUAIS.add(k);
+        if (d.travado) TRAVADOS.add(k);
       });
     }
 
@@ -378,7 +398,14 @@ function ctxDeFora(dias, coberturas) {
 
 function revalidar() {
   if (!gradeIni) return;
-  gradeDiag = Regras.validar({
+  gradeDiag = diagnosticar(GRADE);
+}
+
+// O validador sobre uma grade qualquer: a de verdade (revalidar) ou uma
+// previa - a sugestao de solucao confere cada opcao assim antes de
+// mostrar, sem tocar na grade.
+function diagnosticar(grade) {
+  return Regras.validar({
     pessoas: equipeDaJanela(),
     turnos: TURNOS.filter(t => t.unidade_id === unidadeAtual),
     cargos: cargosDaUnidade(),
@@ -387,7 +414,7 @@ function revalidar() {
     feriados: FERIADOS.filter(f => f.unidade_id === unidadeAtual),
     especiais: ESPECIAIS.filter(e => e.unidade_id === unidadeAtual),
     dispensas: dispensasDaEscala(),
-    ...ctxDeFora(GRADE, coberturasDoPeriodo()),
+    ...ctxDeFora(grade, coberturasDoPeriodo()),
     prefixo: PREFIXO,
     inicio: inicioDaEscala(), fim: ultimoDia(),
   });
@@ -609,9 +636,15 @@ async function porCodigo(pid, iso, cod) {
   const k = pid + '|' + iso;
   const antes = GRADE[k];
   if (antes === cod) return;
+  // dia com cadeado: a mao pode, mas pergunta antes
+  const tinhaCadeado = TRAVADOS.has(k);
+  if (tinhaCadeado && !confirm(cod
+      ? 'Este dia esta com cadeado. Mudar mesmo assim?\n\nO cadeado continua no dia, com o codigo novo.'
+      : 'Este dia esta com cadeado. Deixar em branco tira o cadeado junto.\n\nContinuar?')) return;
 
   const eraManual = MANUAIS.has(k);
-  if (cod) { GRADE[k] = cod; MANUAIS.add(k); } else { delete GRADE[k]; MANUAIS.delete(k); }
+  if (cod) { GRADE[k] = cod; MANUAIS.add(k); }
+  else { delete GRADE[k]; MANUAIS.delete(k); TRAVADOS.delete(k); }
   revalidar(); pintar();                               // responde na hora
 
   if (!(await garantirSessao())) return;
@@ -628,13 +661,40 @@ async function porCodigo(pid, iso, cod) {
   if (error) {
     if (antes) GRADE[k] = antes; else delete GRADE[k];  // desfaz
     if (eraManual) MANUAIS.add(k); else MANUAIS.delete(k);
+    if (tinhaCadeado) TRAVADOS.add(k);
     revalidar(); pintar();
     toast('Nao salvou: ' + error.message, 'erro');
   }
 }
 
+// Poe ou tira o cadeado do dia. So o cadeado muda: o codigo fica.
+async function alternarCadeado(pid, iso) {
+  if (!ehAdmin || !gradeVersao) return;
+  if (!TEM_CADEADO) {
+    toast('O cadeado ainda nao foi ligado no banco: rode o SQL_ESCALA_CADEADO.sql.', 'aviso');
+    return;
+  }
+  const k = pid + '|' + iso;
+  if (GRADE[k] === undefined) {
+    toast('Dia em branco nao leva cadeado. Marque o turno ou a folga primeiro.', 'aviso');
+    return;
+  }
+  const poe = !TRAVADOS.has(k);
+  if (poe) TRAVADOS.add(k); else TRAVADOS.delete(k);
+  pintar();
+  if (!(await garantirSessao())) return;
+  const { error } = await sb.from('escala_dias').update({ travado: poe })
+    .eq('versao_id', gradeVersao.id).eq('funcionario_id', pid).eq('data', iso);
+  if (error) {
+    if (poe) TRAVADOS.delete(k); else TRAVADOS.add(k);   // desfaz
+    pintar();
+    toast('Nao salvou o cadeado: ' + error.message, 'erro');
+  }
+}
+
 function clicarCelula(pid, iso) {
   if (!ehAdmin) return;
+  if (pincel === 'cadeado') return alternarCadeado(pid, iso);
   if (pincel === 'apagar') return porCodigo(pid, iso, null);
   if (pincel) return porCodigo(pid, iso, pincel);
   abrirDia(pid, iso);
@@ -680,6 +740,9 @@ function abrirDia(pid, iso) {
       <div class="cods">${ausencias.map(botao).join('')}</div></div>
   `, `
     <button class="btn-mini btn-perigo" onclick="porCodigo('${pid}','${iso}',null); fecharModal();">Deixar em branco</button>
+    ${TEM_CADEADO && atual ? `<button class="btn-mini" onclick="alternarCadeado('${pid}','${iso}'); fecharModal();"
+        title="Com cadeado, o gerador e as sugestoes nao mudam este dia">${
+        TRAVADOS.has(pid + '|' + iso) ? '&#128275; Tirar o cadeado' : '&#128274; Por cadeado'}</button>` : ''}
     <button class="btn-sec" onclick="fecharModal()">Fechar</button>
   `);
 }
@@ -773,19 +836,22 @@ function telaGrade() {
       const cor = t ? (t.cor || CORES_AUSENCIA[cod] || '#78857f') : null;
       const ds = Regras.diaSemana(iso);
       const travado = fixo || !!afast;
+      const cadeado = !travado && TRAVADOS.has(p.id + '|' + iso);
       // marca de cobertura: ela nao esta no cargo dela hoje
       const po = (d.posto || {})[p.id + '|' + iso];
       const cobre = (t && t.trabalha && po && !po.hist && po.cargo_id !== p.cargo_id)
         ? (po.sai ? 'hoje ela esta em ' : 'responde tambem por ')
           + nomeDoCargo(po.cargo_id, (cargoDe(p.cargo_id) || {}).setor_id)
         : '';
-      return `<td class="cel ${ds === 0 ? 'domingo' : ''} ${diasRuins.has(iso) ? 'ruim' : ''} ${feriado(iso) ? 'feriado' : ''} ${travado ? 'fixo' : ''} ${cobre ? 'cobre' : ''}"
+      return `<td class="cel ${ds === 0 ? 'domingo' : ''} ${diasRuins.has(iso) ? 'ruim' : ''} ${feriado(iso) ? 'feriado' : ''} ${travado ? 'fixo' : ''} ${cobre ? 'cobre' : ''} ${cadeado ? 'trancado' : ''}"
                   title="${esc(cobre)}${cobre && (afast || fixo) ? ' - ' : ''}${afast ? (p.status === 'afastado' ? 'afastada, pelo cadastro' : 'de ferias, pelo cadastro')
-                                 : (fixo ? 'semana anterior, nao se edita aqui' : '')}"
+                                 : (fixo ? 'semana anterior, nao se edita aqui' : '')}${
+                    cadeado ? (cobre ? ' - ' : '') + 'com cadeado: o gerador e as sugestoes nao mudam este dia' : ''}"
                   ${ehAdmin && !travado ? `onclick="clicarCelula('${p.id}','${iso}')"` : ''}>
         ${cod ? `<span class="cod" title="${esc(nomeTurno(cod, true))}"
                       style="background:${esc(cor)}">${esc(cod)}</span>`
-              : '<span class="vazia">&middot;</span>'}</td>`;
+              : '<span class="vazia">&middot;</span>'}${
+          cadeado ? '<span class="cadeado" aria-label="com cadeado">&#128274;</span>' : ''}</td>`;
     }).join('');
     const nErros = probs.filter(x => x.nivel === 'erro').length;
     return `<tr>
@@ -870,8 +936,11 @@ function telaGrade() {
       <button class="btn-pinc ${pincel === null ? 'on' : ''}" onclick="trocarPincel(null)">abrir a janela</button>
       ${pinceis}
       <button class="btn-pinc ${pincel === 'apagar' ? 'on' : ''}" onclick="trocarPincel('apagar')">deixar em branco</button>
+      ${TEM_CADEADO ? `<button class="btn-pinc ${pincel === 'cadeado' ? 'on' : ''}" onclick="trocarPincel('cadeado')"
+          title="Clicar num dia poe ou tira o cadeado">&#128274; cadeado</button>` : ''}
       <span class="sub">${pincel === null ? 'nenhum turno escolhido: o clique abre a janela'
         : pincel === 'apagar' ? 'clicar num dia deixa ele em branco'
+        : pincel === 'cadeado' ? 'clicar num dia poe ou tira o cadeado; o codigo do dia nao muda'
         : `clicar num dia ja marca <strong>${esc(pincel)}</strong>`}</span>
     </div>` : ''}` : ''}
 
@@ -942,8 +1011,12 @@ function painelProblemas(d) {
         ${esc(TITULO[r] || 'Regra ' + r)} &middot; ${lista.length}</div>
       <table><tbody>${lista.slice(0, 60).map(x => `<tr>
         <td style="width:200px"><strong>${esc(x.pessoa || '')}</strong></td>
-        <td>${esc(x.texto)}</td></tr>`).join('')}
-        ${lista.length > 60 ? `<tr><td colspan="2" class="sub">e mais ${lista.length - 60}...</td></tr>` : ''}
+        <td>${esc(x.texto)}</td>
+        <td style="width:1%;white-space:nowrap">${podeSugerir() && x.nivel === 'erro' && x.pessoa_id
+          ? `<button class="btn-mini" onclick="sugerirParaErro(${d.problemas.indexOf(x)})"
+               title="Procurar trocas que resolvem este erro, sem gravar nada">sugerir solucao</button>`
+          : ''}</td></tr>`).join('')}
+        ${lista.length > 60 ? `<tr><td colspan="3" class="sub">e mais ${lista.length - 60}...</td></tr>` : ''}
       </tbody></table></div>`;
   }).join('') + painelAcordos(d);
 }
@@ -966,7 +1039,30 @@ function painelDiarias(d) {
       }).join('')}
       <tr><td colspan="2"><strong>Total</strong></td>
           <td class="num falta"><strong>${d.diarias.reduce((a, x) => a + x.faltam, 0)}</strong></td></tr>
-      </tbody></table></div>`;
+      </tbody></table></div>
+    ${podeSugerir() ? `<details class="dia-a-dia" style="margin-top:10px" ${diaADiaAberto ? 'open' : ''}
+      ontoggle="diaADiaAberto = this.open">
+      <summary>Dia a dia, com sugestao de quem pode cobrir</summary>
+      <div class="tbox" style="margin-top:8px"><table>
+        <thead><tr><th>Dia</th><th>Cargo</th><th>Exigencia</th><th class="num">Diarias</th><th></th></tr></thead>
+        <tbody>${d.diarias.map((x, i) => ({ x, i }))
+          .sort((a, b) => a.x.data.localeCompare(b.x.data) || a.x.cargo.localeCompare(b.x.cargo, 'pt-BR'))
+          .map(({ x, i }) => `<tr>
+            <td>${DIAS[Regras.diaSemana(x.data)]} ${dataBR(x.data).slice(0, 5)}</td>
+            <td><strong>${esc(x.cargo)}</strong></td><td>${esc(x.rotulo || '')}</td>
+            <td class="num falta">${x.faltam}</td>
+            <td style="width:1%;white-space:nowrap"><button class="btn-mini" onclick="sugerirParaDiaria(${i})"
+              title="Procurar trocas que cobrem esta diaria com a equipe, sem gravar nada">sugerir solucao</button></td>
+          </tr>`).join('')}</tbody></table></div>
+    </details>` : ''}`;
+}
+
+// a lista dia a dia fica aberta entre um desenho e outro da tela
+let diaADiaAberto = false;
+
+// a sugestao mexe na grade (com o botao Aplicar): so para quem edita
+function podeSugerir() {
+  return ehAdmin && !!gradeVersao && typeof sugerirParaErro === 'function';
 }
 
 function trocarPincel(c) { pincel = c; pintar(); }
@@ -1587,7 +1683,8 @@ function abrirGerador() {
             MANUAIS.size ? ` (${MANUAIS.size} quadradinho${MANUAIS.size > 1 ? 's' : ''})` : ''}</span>
         </label>
         <div class="sub">Vale em <em>Refazer</em>, em qualquer data. O que voce clicou na
-          grade fica; o resto o gerador refaz em volta.</div>
+          grade fica; o resto o gerador refaz em volta.${TRAVADOS.size
+            ? ` Os ${TRAVADOS.size} dia(s) com cadeado ficam sempre, com ou sem esta marca.` : ''}</div>
       </div>
 
       ${especiaisJanela.length ? `<div class="campo largo">
@@ -1666,6 +1763,8 @@ function contextoGerador(manuais, marcados, de, poupa, travados) {
     && iso >= aPartirDe
     // o que o usuario marcou a mao fica, se ele pediu
     && !(poupa && MANUAIS.has(pid + '|' + iso))
+    // dia com cadeado fica sempre, pedindo ou nao
+    && !TRAVADOS.has(pid + '|' + iso)
     // dia travado na janela do gerador: fica como esta
     && !(travados && travados.has(iso))
     && (!marcados || marcados.has(setorDaPessoa[pid]));
