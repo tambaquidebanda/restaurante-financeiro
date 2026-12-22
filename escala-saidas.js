@@ -191,11 +191,12 @@ function pintarMural() {
         <select id="m-tipo" onchange="mudouMural()">
           <option value="semana" ${MURAL.tipo === 'semana' ? 'selected' : ''}>Semana (mural)</option>
           <option value="mes" ${MURAL.tipo === 'mes' ? 'selected' : ''}>Periodo inteiro</option>
+          <option value="conferencia" ${MURAL.tipo === 'conferencia' ? 'selected' : ''}>Conferencia do periodo (folgas e domingos)</option>
           <option value="pessoa" ${MURAL.tipo === 'pessoa' ? 'selected' : ''}>Por pessoa (WhatsApp)</option>
           <option value="quem" ${MURAL.tipo === 'quem' ? 'selected' : ''}>Quem trabalha (com diarias)</option>
           <option value="diarias" ${MURAL.tipo === 'diarias' ? 'selected' : ''}>Diarias a chamar</option>
         </select>
-        ${MURAL.tipo !== 'mes' ? `
+        ${MURAL.tipo !== 'mes' && MURAL.tipo !== 'conferencia' ? `
           <button class="btn-mini" onclick="andarSemana(-1)" ${i <= 0 ? 'disabled' : ''}>&lsaquo;</button>
           <select id="m-semana" onchange="mudouMural()">
             ${doms.map(d => `<option value="${d}" ${d === MURAL.domingo ? 'selected' : ''}>
@@ -219,6 +220,7 @@ function pintarMural() {
     </div>
     <div class="mural-papel">${
       MURAL.tipo === 'mes' ? folhasMes(uni)
+        : MURAL.tipo === 'conferencia' ? folhasConferencia(uni)
         : MURAL.tipo === 'pessoa' ? folhasPessoa()
         : MURAL.tipo === 'diarias' ? folhasDiarias(uni)
         : MURAL.tipo === 'quem' ? folhasQuem(uni)
@@ -587,6 +589,127 @@ function folhasMes(uni) {
     });
   });
   return folhas.join('');
+}
+
+// ===================================================================
+// CONFERENCIA DO PERIODO (22/12/2026)
+// -------------------------------------------------------------------
+// O periodo inteiro numa folha so, uma linha por pessoa, para conferir
+// folgas e domingos de olho. Cada semana tem uma cor (o fundo da
+// semana e a folga, mais forte, na mesma cor), o domingo abre a semana
+// com a coluna escura e o domingo de folga sai em preto. Feriado vem em
+// vermelho. No fim da linha: quantas folgas em cada semana e quantos
+// domingos de folga sobre os domingos em que ela estava na casa (o de
+// ferias ou afastamento nao conta). So o quadro da casa: diaria e quem vem
+// de outra unidade nao tem folga para conferir aqui.
+// ===================================================================
+// o que conta como folga na conferencia: dia sem trabalho que nao e
+// ferias, afastamento, atestado nem falta
+const NAO_E_FOLGA = new Set(['FE', 'AF', 'AT', 'FT']);
+const CORES_SEMANA = 4;       // s1..s4 no CSS, e repete
+
+function folhasConferencia(uni) {
+  const todos = diasDoMes();
+  if (!todos.length) return '<div class="folha"><p>Nenhum periodo aberto.</p></div>';
+  const fer = {};
+  FERIADOS.filter(f => f.unidade_id === unidadeAtual).forEach(f => { fer[f.data] = f; });
+
+  // as semanas do periodo, cada uma com seu numero de cor
+  const semanas = [];
+  todos.forEach(iso => {
+    const dom = domingoDe(iso);
+    if (!semanas.length || semanas[semanas.length - 1].dom !== dom) {
+      semanas.push({ dom, dias: [], cor: (semanas.length % CORES_SEMANA) + 1 });
+    }
+    semanas[semanas.length - 1].dias.push(iso);
+  });
+  const corDoDia = {};
+  semanas.forEach(s => s.dias.forEach(iso => { corDoDia[iso] = s.cor; }));
+  const ncols = todos.length + 3;
+
+  const ehFolga = (cod) => {
+    const t = cod ? turnoDe(cod) : null;
+    return !!t && !t.trabalha && !NAO_E_FOLGA.has(cod);
+  };
+  const classeDia = (iso, k) => [
+    'c', 's' + corDoDia[iso],
+    Regras.diaSemana(iso) === 0 ? 'dom' : '',
+    k === 0 || Regras.diaSemana(iso) === 0 ? 'abre' : '',
+    fer[iso] ? 'fer' : ''].filter(Boolean).join(' ');
+
+  const cabSemanas = semanas.map(s => `<th class="sem s${s.cor}" colspan="${s.dias.length}">
+      Semana ${semanas.indexOf(s) + 1} &middot; ${s.dias[0].slice(8)} a ${dataBR(s.dias[s.dias.length - 1]).slice(0, 5)}</th>`).join('');
+  const cabDias = todos.map((iso, k) => {
+    const f = fer[iso];
+    return `<th class="d ${classeDia(iso, k)}" ${f ? `title="${esc(f.nome || 'feriado')}"` : ''}>
+      <div class="ds">${DIAS[Regras.diaSemana(iso)]}</div>
+      <div class="nd">${iso.slice(8)}</div></th>`;
+  }).join('');
+
+  const blocos = blocosDoMural(todos);
+  const folhas = blocos.map(({ st, linhas }) => {
+    const usados = [];
+    const html = [];
+    let cab = null;
+    linhas.forEach(l => {
+      if (l.cargo) { cab = l.cargo; return; }
+      if (!l.pessoa) return;               // diaria e visita ficam de fora
+      if (cab !== null) {
+        html.push({ cargo: true, html: `<tr class="lc"><td colspan="${ncols}">${esc(cab)}</td></tr>` });
+        cab = null;
+      }
+      const p = l.pessoa;
+      // conta so o que a pessoa podia folgar: semana toda de ferias ou
+      // afastamento sai "-", e o domingo de ferias nao entra no "de N"
+      const folgasSem = semanas.map(() => 0);
+      const contaSem = semanas.map(() => 0);
+      let domFolga = 0, domConta = 0;
+      const cels = todos.map((iso, k) => {
+        const cod = codigoDoDia(p.id, iso);
+        if (cod) usados.push(cod);
+        const t = cod ? turnoDe(cod) : null;
+        const folga = ehFolga(cod);
+        const sem = semanas.findIndex(s => s.dias.includes(iso));
+        const conta = !!cod && !NAO_E_FOLGA.has(cod);
+        if (conta) contaSem[sem]++;
+        if (conta && Regras.diaSemana(iso) === 0) domConta++;
+        if (folga) {
+          folgasSem[sem]++;
+          if (Regras.diaSemana(iso) === 0) domFolga++;
+        }
+        const tipo = !cod ? 'vazio' : folga ? 'folga' : (t && t.trabalha ? 'trab' : 'fora');
+        return `<td class="${classeDia(iso, k)} ${tipo}">${cod ? esc(cod) : '&middot;'}</td>`;
+      }).join('');
+      const resumo = semanas.map((s, i) =>
+        `<span class="fs s${s.cor}">${contaSem[i] ? folgasSem[i] : '-'}</span>`).join('');
+      html.push({ cargo: false, html: `<tr><th class="n">${esc(nomeExibido(p.nome))}</th>${cels}
+        <td class="rs">${resumo}</td>
+        <td class="rd ${domFolga || !domConta ? '' : 'zero'}">${
+          domConta ? domFolga + ' de ' + domConta : '-'}</td></tr>` });
+    });
+    if (!html.length) return '';
+    return `<section class="folha fconf">
+      <table class="tconf">
+        <colgroup><col class="cn">${todos.map(() => '<col>').join('')}<col class="crs"><col class="crd"></colgroup>
+        <thead>
+        ${topoNaTabela(uni, st.nome, 'Conferencia de ' + rotuloPeriodoCurto(), ncols)}
+        <tr class="lsem"><th class="n" rowspan="2">Nome</th>${cabSemanas}
+          <th class="rs" rowspan="2">Folgas por semana</th>
+          <th class="rd" rowspan="2">Domingos de folga</th></tr>
+        <tr>${cabDias}</tr></thead>
+        ${corpoPorCargo(html)}</table>
+      <div class="folha-legenda conf-legenda">
+        <span><i class="amostra s1"></i><i class="amostra s2"></i><i class="amostra s3"></i><i class="amostra s4"></i> cada semana tem uma cor</span>
+        <span><i class="amostra s1 forte"></i> folga (mais forte, na cor da semana)</span>
+        <span><i class="amostra preto"></i> domingo de folga</span>
+        <span><i class="amostra feriado"></i> feriado</span>
+        <span>Ferias, afastamento, atestado e falta nao contam como folga.</span>
+      </div>
+      ${legendaFolha(usados)}
+    </section>`;
+  }).filter(Boolean);
+  return folhas.length ? folhas.join('')
+    : '<div class="folha"><p>Nenhum setor com gente cadastrada.</p></div>';
 }
 
 // ===================================================================

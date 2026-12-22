@@ -555,6 +555,73 @@
       .fquem .qresumo { break-inside: avoid; }
     }
 
+    /* conferencia do periodo (folhasConferencia): uma cor por semana,
+       folga na mesma cor mais forte, domingo escuro, feriado vermelho.
+       E papel: as cores sao fixas, nao seguem o tema da tela. */
+    .fconf { --s1: #e8f0fb; --s1f: #9fc0ec; --s1c: #c9dcf5;
+             --s2: #fdf3dc; --s2f: #f0cd7a; --s2c: #f7e2ad;
+             --s3: #e6f4ea; --s3f: #95d1a6; --s3c: #c5e6ce;
+             --s4: #f1e9f8; --s4f: #c9aee6; --s4c: #e0d0f0;
+             --escuro: #11201a; --feriado: #b3261e; }
+    .tconf { table-layout: fixed; width: 100%; border-collapse: collapse; }
+    .folha.fconf th, .folha.fconf td { padding: 1px 0; line-height: 1.15; }
+    /* tabela fixa: quem manda na largura sao as <col>, porque a 1a linha
+       do thead e o titulo do setor, uma celula so */
+    .tconf col.cn { width: 40mm; }
+    .tconf col.crs { width: 26mm; }
+    .tconf col.crd { width: 15mm; }
+    .folha.fconf th.n { width: auto; font-size: 11px; padding: 1px 4px; white-space: nowrap;
+      overflow: hidden; text-overflow: ellipsis; }
+    .folha.fconf thead th.rs, .folha.fconf thead th.rd { font-size: 9.5px; line-height: 1.1; }
+    .folha.fconf thead th.sem { font-size: 10px; font-weight: 800; color: var(--escuro);
+      letter-spacing: .02em; padding: 2px 0; border-left: 2px solid var(--escuro); }
+    .folha.fconf thead th.sem.s1 { background: var(--s1c); }
+    .folha.fconf thead th.sem.s2 { background: var(--s2c); }
+    .folha.fconf thead th.sem.s3 { background: var(--s3c); }
+    .folha.fconf thead th.sem.s4 { background: var(--s4c); }
+    .folha.fconf thead th.d .ds { font-size: 7.5px; letter-spacing: 0; }
+    .folha.fconf thead th.d .nd { font-size: 12px; }
+    .folha.fconf th.c.s1, .folha.fconf td.c.s1 { background: var(--s1); }
+    .folha.fconf th.c.s2, .folha.fconf td.c.s2 { background: var(--s2); }
+    .folha.fconf th.c.s3, .folha.fconf td.c.s3 { background: var(--s3); }
+    .folha.fconf th.c.s4, .folha.fconf td.c.s4 { background: var(--s4); }
+    .folha.fconf td.c { font-size: 10px; text-align: center; color: #5c6a64; }
+    .folha.fconf td.c.vazio { color: #c3ccc8; }
+    .folha.fconf td.c.fora { color: #8a948f; font-style: italic; }
+    .folha.fconf td.c.folga { font-weight: 800; color: var(--escuro); }
+    .folha.fconf td.c.folga.s1 { background: var(--s1f); }
+    .folha.fconf td.c.folga.s2 { background: var(--s2f); }
+    .folha.fconf td.c.folga.s3 { background: var(--s3f); }
+    .folha.fconf td.c.folga.s4 { background: var(--s4f); }
+    /* o domingo abre a semana: risco grosso a esquerda, cabecalho escuro */
+    .folha.fconf .abre { border-left: 2px solid var(--escuro); }
+    .folha.fconf thead th.d.dom { background: var(--escuro); color: #fff; }
+    .folha.fconf thead th.d.dom .ds { color: #cfd8d4; }
+    .folha.fconf td.c.dom { font-weight: 700; color: var(--escuro); }
+    .folha.fconf td.c.dom.folga { background: var(--escuro); color: #fff; }
+    /* feriado: cabecalho vermelho e a coluna emoldurada */
+    .folha.fconf thead th.d.fer { background: var(--feriado); color: #fff; }
+    .folha.fconf thead th.d.fer .ds { color: #fbdad7; }
+    .folha.fconf td.c.fer { box-shadow: inset 2px 0 0 var(--feriado), inset -2px 0 0 var(--feriado); }
+    .folha.fconf td.rs { text-align: center; white-space: nowrap; padding: 1px 2px; }
+    .fconf .fs { display: inline-block; min-width: 4.2mm; margin: 0 .4mm; border-radius: 2px;
+      font-size: 10px; font-weight: 800; color: var(--escuro); font-variant-numeric: tabular-nums; }
+    .fconf .fs.s1 { background: var(--s1f); } .fconf .fs.s2 { background: var(--s2f); }
+    .fconf .fs.s3 { background: var(--s3f); } .fconf .fs.s4 { background: var(--s4f); }
+    .folha.fconf td.rd { text-align: center; font-size: 10px; font-weight: 800;
+      font-variant-numeric: tabular-nums; }
+    .folha.fconf td.rd.zero { color: var(--feriado); }
+    .folha.fconf tr.lc td { padding: 1px 6px; font-size: 9.5px; }
+    .conf-legenda { align-items: center; }
+    .conf-legenda span { display: inline-flex; align-items: center; gap: 3px; }
+    .conf-legenda .amostra { display: inline-block; width: 11px; height: 9px;
+      border: 1px solid #b9c4bf; }
+    .conf-legenda .amostra.s1 { background: var(--s1); } .conf-legenda .amostra.s2 { background: var(--s2); }
+    .conf-legenda .amostra.s3 { background: var(--s3); } .conf-legenda .amostra.s4 { background: var(--s4); }
+    .conf-legenda .amostra.s1.forte { background: var(--s1f); }
+    .conf-legenda .amostra.preto { background: var(--escuro); }
+    .conf-legenda .amostra.feriado { background: var(--feriado); }
+
     .res-tit { font: 800 15px Archivo, 'Source Sans 3', sans-serif; margin: 14px 0 6px; }
     .res-nota { font-size: 12px; color: #44524c; margin-bottom: 6px; }
     .res-nada { font-size: 13px; color: #44524c; background: #eef5f0;
