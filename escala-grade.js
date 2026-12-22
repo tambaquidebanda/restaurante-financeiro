@@ -199,6 +199,8 @@ async function carregarGrade(alvo) {
     }
     Object.assign(PREFIXO, IMPORTADOS);
     await carregarDeFora();
+    // o feriado e a folga compensatoria de outras escalas (escala-compensa.js)
+    if (typeof carregarCompensa === 'function') await carregarCompensa();
   } catch (e) {
     gradeErro = e.message || String(e);
   }
@@ -454,7 +456,7 @@ function revalidar() {
 // previa - a sugestao de solucao confere cada opcao assim antes de
 // mostrar, sem tocar na grade.
 function diagnosticar(grade) {
-  return Regras.validar({
+  const diag = Regras.validar({
     pessoas: equipeDaJanela(),
     turnos: TURNOS.filter(t => t.unidade_id === unidadeAtual),
     cargos: cargosDaUnidade(),
@@ -467,6 +469,8 @@ function diagnosticar(grade) {
     prefixo: PREFIXO,
     inicio: inicioDaEscala(), fim: ultimoDia(),
   });
+  // regra 18: folga compensatoria do feriado (escala-compensa.js)
+  return typeof juntarCompensa === 'function' ? juntarCompensa(diag, grade) : diag;
 }
 
 // -------------------------------------------------------------------
@@ -1011,8 +1015,12 @@ function telaGrade() {
     <div class="chaveiro" style="margin-top:4px">
       <button class="${painel === 'problemas' ? 'on' : ''}" onclick="painel='problemas';pintar()">Problemas (${d.erros.length})</button>
       <button class="${painel === 'diarias' ? 'on' : ''}" onclick="painel='diarias';pintar()">Diarias (${d.diarias.reduce((a, x) => a + x.faltam, 0)})</button>
+      ${typeof painelCompensa === 'function' && feriadosDaJanela().length
+        ? `<button class="${painel === 'compensa' ? 'on' : ''}" onclick="painel='compensa';pintar()">Folgas compensatorias (${contaFCPendentes()} a marcar)</button>` : ''}
     </div>
-    ${painel === 'problemas' ? painelProblemas(d) : painelDiarias(d)}
+    ${painel === 'problemas' ? painelProblemas(d)
+      : painel === 'compensa' && typeof painelCompensa === 'function' ? painelCompensa()
+      : painelDiarias(d)}
   `;
 }
 
@@ -1050,6 +1058,7 @@ function painelProblemas(d) {
     6: 'Regra 6 - 11h de descanso entre jornadas', 7: 'Regra 7 - 35h em volta de folga unica',
     9: 'Regra 9 - de ferias ou afastado nao entra', 10: 'Regra 10 - turno permitido para a pessoa',
     17: 'Regra 17 - cobertura em outra unidade',
+    18: 'Regra 18 - folga compensatoria de quem trabalhou no feriado',
   };
   return Object.keys(porRegra).sort((a, b) => a - b).map(r => {
     const lista = porRegra[r];
@@ -1061,7 +1070,10 @@ function painelProblemas(d) {
       <table><tbody>${lista.slice(0, 60).map(x => `<tr>
         <td style="width:200px"><strong>${esc(x.pessoa || '')}</strong></td>
         <td>${esc(x.texto)}</td>
-        <td style="width:1%;white-space:nowrap">${podeSugerir() && x.nivel === 'erro' && x.pessoa_id
+        <td style="width:1%;white-space:nowrap">${podeSugerir() && x.regra === 18 && x.pessoa_id
+          ? `<button class="btn-mini" onclick="abrirEncaixeFC('${esc(x.pessoa_id)}')"
+               title="Procurar o dia da folga compensatoria nesta escala, sem gravar nada">encaixar FC</button>`
+          : podeSugerir() && x.nivel === 'erro' && x.pessoa_id
           ? `<button class="btn-mini" onclick="sugerirParaErro(${d.problemas.indexOf(x)})"
                title="Procurar trocas que resolvem este erro, sem gravar nada">sugerir solucao</button>`
           : ''}</td></tr>`).join('')}
@@ -2077,6 +2089,21 @@ async function rodarGerador() {
   Gerador.fecharWorker();
   if (!GERANDO || GERANDO.parando) return;
 
+  // Folga compensatoria de feriado: encaixa nos dias que o gerador
+  // acabou de montar, trocando um dia de trabalho por FC onde nao cria
+  // erro (escala-compensa.js). Mesma conta do botao do painel.
+  let fcGerador = null;
+  if (typeof encaixarNoGerador === 'function') {
+    const aviso = document.createElement('div');
+    aviso.className = 'sub'; aviso.style.marginTop = '8px';
+    alvo.appendChild(aviso);
+    try {
+      fcGerador = await encaixarNoGerador(t => { aviso.textContent = 'Folgas compensatorias: ' + t; });
+    } catch (e) { fcGerador = null; }
+    aviso.remove();
+    if (!GERANDO || GERANDO.parando) return;
+  }
+
   // valida o resultado com o validador de verdade, antes de gravar
   const previa = Object.assign({}, GRADE, GERANDO.dias);
   const diag = Regras.validar({
@@ -2092,6 +2119,7 @@ async function rodarGerador() {
     prefixo: PREFIXO,
     inicio: ctx.inicio, fim: ctx.fim,
   });
+  if (typeof juntarCompensa === 'function') juntarCompensa(diag, previa);
   const erros = diag.problemas.filter(p => p.nivel === 'erro');
   const totDiarias = diag.diarias.reduce((a, x) => a + x.faltam, 0);
   const n = Object.keys(GERANDO.dias).length;
@@ -2104,6 +2132,8 @@ async function rodarGerador() {
       Conferi com o validador: <strong>${erros.length} erro(s)</strong>,
       ${diag.problemas.length - erros.length} aviso(s) e
       <strong>${totDiarias} diaria(s)</strong> no periodo.
+      ${fcGerador && fcGerador.feitos.length ? `<br>Encaixei <strong>${fcGerador.feitos.length}
+        folga(s) compensatoria(s) (FC)</strong> de quem trabalhou no feriado.` : ''}
       ${GERANDO.travadas.length ? `<br><br><strong>Em dias que o gerador nao mexeu</strong>
         &mdash; ja decididos pela semana anterior, por ferias ou por marcacao a mao &mdash;
         estas regras ja chegaram estouradas. <strong>Nao e resultado desta geracao</strong>;

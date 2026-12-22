@@ -228,6 +228,7 @@
     .t-p10 { background: var(--p10-bg); color: var(--p10); }
     .t-ok { background: var(--ok-bg); color: var(--ok-txt); }
     .t-av { background: var(--av-bg); color: var(--av-txt); }
+    .t-erro { background: var(--erro-bg); color: var(--erro); }
     .t-off { background: var(--sup2); color: var(--tinta3); }
     .t-dia { background: #ece4f5; color: #5b3a8e; }
     .cod { display: inline-block; min-width: 30px; text-align: center; font-weight: 700; font-size: 13px; padding: 3px 7px; border-radius: 6px; color: #fff; }
@@ -842,7 +843,7 @@
   (function () {
     var v = 'v=' + Date.now();
     ['escala-regras', 'escala-gerador', 'escala', 'escala-grade', 'escala-saidas',
-     'escala-vistas', 'escala-sugestao'].forEach(function (n) {
+     'escala-vistas', 'escala-sugestao', 'escala-compensa'].forEach(function (n) {
       document.write('<scr' + 'ipt src="' + n + '.js?' + v + '"><\/scr' + 'ipt>');
     });
   })();

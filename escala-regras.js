@@ -137,8 +137,13 @@ const Regras = (function () {
   // conta da semana. Mas tambem NAO entra nas folgas obrigatorias -
   // as 2 folgas (ou 3, no 4x3) continuam sendo F. Entao a semana de
   // quem recebeu uma FG fica 4 trabalhados + 1 FG + 2 F.
+  //
+  // FC - folga compensatoria do feriado (22/12/2026): mesma conta. Ela
+  // entra no lugar de um dia de TRABALHO (escala-compensa.js). Contada
+  // como ausencia, o gerador soltava a semana como se fosse de ferias
+  // e saia 5 dias + FC + 1 folga - 58 erros no teste de janeiro.
   // ---------------------------------------------------------------
-  const CONCEDIDAS = ['FG'];
+  const CONCEDIDAS = ['FG', 'FC'];
   const ehConcedida = (cod) => CONCEDIDAS.indexOf(cod) >= 0;
 
   // Folga de verdade. Ferias, atestado e falta tambem sao dia parado, mas
@@ -789,8 +794,8 @@ const Regras = (function () {
           if (!t) return;
           if (t.trabalha) trab++;
           else if (cod === 'F') folgasF.push(i);
-          else if (ehConcedida(cod)) concedidas++;  // FG: dia cumprido
-          else ausencias++;                       // FE, AT, FT, FC, BH
+          else if (ehConcedida(cod)) concedidas++;  // FG, FC: dia cumprido
+          else ausencias++;                       // FE, AT, FT, BH
         });
         if (branco) return;                       // semana incompleta: nao cobra
 
