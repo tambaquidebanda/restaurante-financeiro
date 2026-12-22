@@ -571,14 +571,17 @@ const Regras = (function () {
         // regra 9 - a pessoa esta de ferias ou afastada neste dia, mas a
         // escala salva ainda da trabalho a ela. A tela ja mostra FE/AT; o
         // que sobrou e lixo da geracao anterior, que some ao gerar de novo.
-        if (afastadoEm(p, iso)) {
+        const ausente = afastadoEm(p, iso);
+        if (ausente) {
           const velho = turnoPor[codigoCru(p.id, iso)];
+          const comoEsta = { FE: 'de ferias', AT: 'afastada (atestado)', AF: 'afastada',
+                             SC: 'sem contrato (fora do periodo do temporario)' }[ausente] || 'fora';
           // afastamento sem data de volta (INSS, Outros): o AF ja manda em
           // tudo e ninguem vai gerar a escala de novo so por isso - o
           // aviso repetia em cada dia ate o fim do periodo (Leticia, 17/12)
           if (velho && velho.trabalha && !ehAfastINSS(p)) {
             avisar(9, 'aviso', p, iso,
-              `${dataBR(iso)}: esta de ${p.status} neste dia, mas a escala salva ainda da ${codigoCru(p.id, iso)}. Gere de novo para limpar.`);
+              `${dataBR(iso)}: esta ${comoEsta} neste dia, mas a escala salva ainda da ${codigoCru(p.id, iso)}. Gere de novo para limpar.`);
           }
           return;
         }
