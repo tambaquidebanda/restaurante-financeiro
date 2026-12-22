@@ -380,6 +380,8 @@ function equipeDaJanela() {
 function naEscala(f) {
   if (!f) return false;
   if (f.status === 'desligado' || f.tipo_contrato === 'diarista') return false;
+  // temporario cujo contrato nao toca este periodo (acabou ou nem comecou)
+  if (f.tipo_contrato === 'temporario' && Regras.foraDoPeriodoTodo(f, primeiroDia(), ultimoDia())) return false;
   if (f.status !== 'afastado') return true;
   // Afastado pelo INSS (11/12/2026): some da grade e do papel como
   // qualquer afastado do periodo todo - nao se conta com ele, e quando
@@ -390,10 +392,18 @@ function naEscala(f) {
 // Gente escondida e gente perigosa: a tela diz quem ficou de fora e
 // por que, para ninguem achar que sumiu alguem por engano.
 function avisoAfastados() {
+  const temp = equipeDaUnidade().filter(f => f.tipo_contrato === 'temporario'
+    && f.status !== 'desligado' && !naEscala(f));
+  const txtTemp = temp.length ? `<div class="sub">Contrato temporario fora deste periodo
+    (${temp.length === 1 ? 'nao aparece' : 'nao aparecem'} na escala):
+    <strong>${temp.map(f => esc(nomeExibido(f.nome)) + ' ('
+      + (f.contrato_fim && f.contrato_fim < primeiroDia() ? 'acabou em ' + dataBR(f.contrato_fim)
+        : 'comeca em ' + dataBR(f.contrato_inicio)) + ')').join(', ')}</strong>.
+    Renovou? Mude a data final do contrato na aba Equipe.</div>` : '';
   const fora = equipeDaUnidade().filter(f => f.status === 'afastado'
     && f.tipo_contrato !== 'diarista' && !naEscala(f));
-  if (!fora.length) return '';
-  return `<div class="sub">${fora.length === 1 ? 'Esta pessoa esta' : 'Estas pessoas estao'}
+  if (!fora.length) return txtTemp;
+  return txtTemp + `<div class="sub">${fora.length === 1 ? 'Esta pessoa esta' : 'Estas pessoas estao'}
     afastada${fora.length === 1 ? '' : 's'} do comeco ao fim deste periodo e por isso
     ${fora.length === 1 ? 'nao aparece' : 'nao aparecem'} na escala:
     <strong>${fora.map(f => esc(nomeExibido(f.nome))).join(', ')}</strong>.
@@ -429,7 +439,7 @@ function telaEquipe() {
 
   // placar: quadro previsto x contratados x postos cobertos por diaria
   // afastado pelo INSS nao conta na equipe: o posto dele fica para diaria
-  const efetivos = todos.filter(f => f.tipo_contrato !== 'diarista' && f.status !== 'desligado' && !Regras.ehAfastINSS(f));
+  const efetivos = todos.filter(f => f.tipo_contrato !== 'diarista' && f.status !== 'desligado' && !Regras.ehAfastINSS(f) && !contratoAcabou(f));
   const diaristas = todos.filter(f => f.tipo_contrato === 'diarista' && f.status !== 'desligado');
   const previsto = cargos.reduce((s, x) => s + (x.pessoas_previstas || 0), 0);
   const emDiaria = Math.max(0, previsto - efetivos.length);
@@ -483,7 +493,7 @@ function telaEquipe() {
         const prev = st
           ? cargos.filter(c => c.setor_id === st.id).reduce((a, c) => a + (c.pessoas_previstas || 0), 0)
           : null;
-        const efet = gente.filter(f => f.tipo_contrato !== 'diarista' && f.status !== 'desligado' && !Regras.ehAfastINSS(f)).length;
+        const efet = gente.filter(f => f.tipo_contrato !== 'diarista' && f.status !== 'desligado' && !Regras.ehAfastINSS(f) && !contratoAcabou(f)).length;
         const falta = prev !== null ? Math.max(0, prev - efet) : 0;
         const cab = `<tr class="clicavel linha-setor" onclick="abrirFecharEquipe('${chave}')">
           <td><span class="seta ${aberto ? 'aberta' : ''}">&rsaquo;</span>
@@ -572,6 +582,20 @@ function situacaoHoje(f) {
 }
 
 function situacaoDoCadastro(f) {
+  const st0 = situacaoDaFicha(f);
+  // contrato temporario: depois do fim a pessoa ja nao e da casa
+  if (f.tipo_contrato !== 'temporario' || st0.sit === 'desligado') return st0;
+  const hoje = new Date().toLocaleDateString('en-CA');
+  if (f.contrato_fim && hoje > f.contrato_fim) {
+    return { sit: 'desligado', nota: `contrato acabou em ${dataBR(f.contrato_fim)}` };
+  }
+  const n = f.contrato_inicio && hoje < f.contrato_inicio
+    ? `contrato comeca em ${dataBR(f.contrato_inicio)}`
+    : f.contrato_fim ? `contrato ate ${dataBR(f.contrato_fim)}` : '';
+  return n ? { sit: st0.sit, nota: st0.nota ? st0.nota + '; ' + n : n } : st0;
+}
+
+function situacaoDaFicha(f) {
   const st = f.status || 'ativo';
   if (st !== 'ferias' && st !== 'afastado') return { sit: st, nota: '' };
   const hoje = new Date().toLocaleDateString('en-CA');      // AAAA-MM-DD, hora local
@@ -600,7 +624,8 @@ function linhaPessoa(f, opc = {}) {
     desligado: '<span class="tag t-off">desligado</span>',
   }[sh.sit] || '') + (sh.nota ? ` <span class="sub">${esc(sh.nota)}</span>` : '');
   const dia = f.tipo_contrato === 'diarista' ? ' <span class="tag t-dia">diarista</span>' : '';
-  const exp = f.tipo_contrato === 'experiencia' ? ' <span class="tag t-av">experiencia</span>' : '';
+  const exp = f.tipo_contrato === 'experiencia' ? ' <span class="tag t-av">experiencia</span>'
+    : f.tipo_contrato === 'temporario' ? ' <span class="tag t-av">temporario</span>' : '';
   // "a conferir" esta em quase todo mundo: vira um pingo, nao uma etiqueta.
   const falta = !f.cadastro_conferido
     ? '<span class="pingo" title="o RH ainda nao conferiu este cadastro"></span>' : '';
@@ -728,6 +753,7 @@ async function abrirPessoa(id) {
         <label>Tipo de contrato</label>
         <select id="p-contrato" onchange="mudouContrato()">
           ${[['efetivo', 'Efetivo'], ['experiencia', 'Experiencia'], ['diarista', 'Diarista']]
+            .concat(temContrato() || f?.tipo_contrato === 'temporario' ? [['temporario', 'Temporario']] : [])
             .map(([v, r]) => `<option value="${v}" ${(f?.tipo_contrato || 'efetivo') === v ? 'selected' : ''}>${r}</option>`).join('')}
         </select>
       </div>
@@ -738,6 +764,18 @@ async function abrirPessoa(id) {
             .map(([v, r]) => `<option value="${v}" ${(f?.status || 'ativo') === v ? 'selected' : ''}>${r}</option>`).join('')}
         </select>
       </div>
+      ${temContrato() ? `<div class="campo largo" id="box-contrato">
+        <label>Periodo do contrato temporario</label>
+        <div class="par-data">
+          <input type="date" id="p-contr-ini" value="${esc(f?.contrato_inicio || '')}">
+          <span>ate</span>
+          <input type="date" id="p-contr-fim" value="${esc(f?.contrato_fim || '')}">
+        </div>
+        <small class="dica">Antes do inicio e depois do fim ela aparece na escala como
+          <strong>SC (sem contrato)</strong> e o gerador nao escala; se o contrato nao pega
+          o periodo da escala, ela nem aparece. Renovou: mude a data final.
+          O inicio pode ficar em branco se ela ja esta trabalhando.</small>
+      </div>` : ''}
       <div class="campo largo" id="box-afast">
         <label>Periodo de afastamento</label>
         <div class="par-data">
@@ -928,6 +966,8 @@ async function abrirPessoa(id) {
 // Diarista nao tem escala fixa nem grupo de dias: e contratada por dia.
 function mudouContrato() {
   const diar = document.getElementById('p-contrato')?.value === 'diarista';
+  const bc = document.getElementById('box-contrato');
+  if (bc) bc.style.display = document.getElementById('p-contrato')?.value === 'temporario' ? '' : 'none';
   ['box-escala', 'box-grupo', 'box-fixo'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = diar ? 'none' : '';
@@ -1021,6 +1061,17 @@ function temAtestado() {
   return (EQUIPE || []).some(x => x && Object.prototype.hasOwnProperty.call(x, 'atestado_inicio'));
 }
 
+// As colunas contrato_inicio/contrato_fim e o tipo "temporario" chegaram
+// em 22/12/2026 (SQL_ESCALA_TEMPORARIO.sql). Antes do SQL nada aparece.
+function temContrato() {
+  return (EQUIPE || []).some(x => x && Object.prototype.hasOwnProperty.call(x, 'contrato_fim'));
+}
+// temporario cujo contrato ja acabou: nao conta mais na equipe
+function contratoAcabou(f) {
+  return !!(f && f.tipo_contrato === 'temporario' && f.contrato_fim
+    && f.contrato_fim < new Date().toLocaleDateString('en-CA'));
+}
+
 function limparAfastamento() {
   const a = document.getElementById('p-afast-ini'), b = document.getElementById('p-afast-fim');
   if (a) a.value = ''; if (b) b.value = '';
@@ -1034,6 +1085,18 @@ async function salvarPessoa(id) {
 
   const contrato = v('p-contrato');
   const diar = contrato === 'diarista';
+  const comContrato = temContrato() && !!document.getElementById('p-contr-fim');
+  const ctIni = comContrato && contrato === 'temporario' ? v('p-contr-ini') : '';
+  const ctFim = comContrato && contrato === 'temporario' ? v('p-contr-fim') : '';
+  if (contrato === 'temporario' && !comContrato) {
+    toast('Falta rodar o SQL do contrato temporario.', 'erro'); return;
+  }
+  if (contrato === 'temporario' && !ctFim) {
+    toast('Contrato temporario: informe a data em que o contrato acaba.', 'erro'); return;
+  }
+  if (ctIni && ctFim && ctFim < ctIni) {
+    toast('A data final do contrato e anterior a inicial.', 'erro'); return;
+  }
   const aIni = v('p-afast-ini'), aFim = v('p-afast-fim');
   const afTipo = v('p-afast-tipo');
   // INSS e Outros: afastamento sem data de volta, o mesmo rito
@@ -1121,6 +1184,11 @@ async function salvarPessoa(id) {
     cadastro_conferido: document.getElementById('p-conferido').checked,
     atualizado_em: new Date().toISOString(),
   };
+  if (comContrato) {
+    // deixou de ser temporario (foi efetivado): as datas saem
+    dados.contrato_inicio = ctIni || null;
+    dados.contrato_fim = ctFim || null;
+  }
   if (comAtestado) {
     dados.atestado_inicio = atIni || null;
     dados.atestado_fim = atFim || null;
@@ -1201,7 +1269,7 @@ function gruposDoSetor(setorId) {
 function telaSetores() {
   const setores = setoresDaUnidade();
   const cargos = cargosDaUnidade();
-  const equipe = equipeDaUnidade().filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista' && !Regras.ehAfastINSS(f));
+  const equipe = equipeDaUnidade().filter(f => f.status !== 'desligado' && f.tipo_contrato !== 'diarista' && !Regras.ehAfastINSS(f) && !contratoAcabou(f));
 
   const linha = (st) => {
     const cs = cargos.filter(c => c.setor_id === st.id);
@@ -1483,7 +1551,7 @@ function telaCargos() {
   const cargos = cargosDaUnidade();
   const setores = setoresDaUnidade();
   const conta = (cid) => equipeDaUnidade()
-    .filter(f => f.cargo_id === cid && f.status !== 'desligado' && f.tipo_contrato !== 'diarista' && !Regras.ehAfastINSS(f)).length;
+    .filter(f => f.cargo_id === cid && f.status !== 'desligado' && f.tipo_contrato !== 'diarista' && !Regras.ehAfastINSS(f) && !contratoAcabou(f)).length;
 
   // Agrupa por setor, com os sem setor no fim.
   const grupos = setores.map(st => ({ setor: st, cargos: cargos.filter(c => c.setor_id === st.id) }))

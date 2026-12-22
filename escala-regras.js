@@ -1560,6 +1560,8 @@ const Regras = (function () {
   // status vale do primeiro ao ultimo dia, que era o jeito antigo.
   function afastadoEm(p, iso) {
     if (!p) return null;
+    // fora do contrato temporario: ainda nao entrou ou ja saiu
+    if (foraDoContrato(p, iso)) return 'SC';
     const cod = periodoEm(p, iso);
     // Atestado (21/12/2026): periodo proprio, separado das ferias - a
     // Marcia tinha ferias marcadas para janeiro e pegou 15 dias de
@@ -1589,6 +1591,18 @@ const Regras = (function () {
       if (ef === null) ef = vs[0];              // antes de todas: o mais antigo
       return (c.valido_de || '') === ef;
     };
+  }
+
+  // --- contrato temporario (22/12/2026) --------------------------------
+  // Temporario cobre ferias e atestado por um tempo certo (Andreina,
+  // Iury, Adrislene). Na ficha: contrato_inicio e contrato_fim. Antes do
+  // inicio e depois do fim a pessoa nao e da casa: o dia vira SC (sem
+  // contrato), como ferias - nao trabalha, nao e folga e nao se cobra a
+  // semana. Contrato que nao toca a janela tira a pessoa da escala.
+  // Renovou: e so mudar a data final.
+  function foraDoContrato(p, iso) {
+    if (!p || p.tipo_contrato !== 'temporario') return false;
+    return !!((p.contrato_inicio && iso < p.contrato_inicio) || (p.contrato_fim && iso > p.contrato_fim));
   }
 
   function emAtestado(p, iso) {
@@ -1650,6 +1664,8 @@ const Regras = (function () {
 
   function foraDoPeriodoTodo(p, ini, fim) {
     if (!p) return false;
+    if (p.tipo_contrato === 'temporario'
+        && ((p.contrato_fim && p.contrato_fim < ini) || (p.contrato_inicio && p.contrato_inicio > fim))) return true;
     if (p.status !== 'ferias' && p.status !== 'afastado') return false;
     if (ehAfastINSS(p)) return !p.ferias_inicio || p.ferias_inicio <= ini;
     if (!p.ferias_inicio || !p.ferias_fim) return true;
@@ -1677,7 +1693,7 @@ const Regras = (function () {
     folgaFixaVale, podeFolgarDomingo,
     revezamentoDe, revezamentoPorPessoa, revezaTrabalha, EH_12X36, tipoEscalaDe,
     cargoEm, noCargoAnterior,
-    afastadoEm, emAtestado, coberturaVale, foraDoPeriodoTodo, ehAfastINSS, grupoFestaEm, folgaDoRodizio,
+    afastadoEm, emAtestado, foraDoContrato, coberturaVale, foraDoPeriodoTodo, ehAfastINSS, grupoFestaEm, folgaDoRodizio,
   };
 })();
 

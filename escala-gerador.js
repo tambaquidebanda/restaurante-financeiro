@@ -532,7 +532,8 @@ const Gerador = (function () {
       // periodo ja chegaram aqui como FE/AT dentro de ctx.fixos, entao o
       // solver nao tem o que decidir neles.
       if (R.foraDoPeriodoTodo(p, ctx.inicio, ctx.fim)) {
-        parados.push({ pessoa: p, motivo: p.status }); return;
+        parados.push({ pessoa: p, motivo: p.status === 'ferias' || p.status === 'afastado'
+          ? p.status : 'fora do contrato' }); return;
       }
       const ts = turnosDe(p);
       if (!ts.length) { parados.push({ pessoa: p, motivo: 'sem turno permitido' }); return; }

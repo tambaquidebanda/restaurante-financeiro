@@ -605,7 +605,7 @@ function folhasMes(uni) {
 // ===================================================================
 // o que conta como folga na conferencia: dia sem trabalho que nao e
 // ferias, afastamento, atestado nem falta
-const NAO_E_FOLGA = new Set(['FE', 'AF', 'AT', 'FT']);
+const NAO_E_FOLGA = new Set(['FE', 'AF', 'AT', 'FT', 'SC']);
 const CORES_SEMANA = 4;       // s1..s4 no CSS, e repete
 
 function folhasConferencia(uni) {
