@@ -271,6 +271,10 @@ function historicoDeCargo() {
 let DE_FORA = {};   // 'pessoaId|iso' -> codigo gravado na escala da outra unidade
 let VISITAS = [];   // [{ pessoa, cargo_id, data, turno }] quem vem de fora cobrir aqui
 let SAIDAS = [];    // [{ pessoa_id, cod, dias, sempre, coberto }] gente daqui que vai la
+// 'cargoId|iso' -> nome: na outra unidade alguem ja esta no posto pela
+// "porta" do substituto (turno de pessoa nomeada, como o L do caixa do
+// Delivery). Nesse dia a folga ja esta coberta la e ninguem daqui vai.
+let PORTA_LA = {};
 
 function unidadeDaPessoa(pid) { return (EQUIPE.find(p => p.id === pid) || {}).unidade_id; }
 
@@ -297,9 +301,19 @@ function setorFechadoEm(uni, setorId, iso) {
 }
 
 async function carregarDeFora() {
-  DE_FORA = {}; VISITAS = []; SAIDAS = [];
+  DE_FORA = {}; VISITAS = []; SAIDAS = []; PORTA_LA = {};
   const cruz = coberturasCruzadas();
   if (!cruz.length) return;
+  const versoesLa = {};                  // unidade -> [versao_id]
+  const versoesDe = async (uni) => {
+    if (!versoesLa[uni]) {
+      const { data: vs } = await sb.from('escala_versoes').select('id')
+        .eq('unidade_id', uni).neq('status', 'arquivada')
+        .lte('data_inicio', ultimoDia()).gte('data_fim', primeiroDia());
+      versoesLa[uni] = (vs || []).map(v => v.id);
+    }
+    return versoesLa[uni];
+  };
   const porUni = {};                     // unidade -> Set(pessoaId) a ler la
   const quer = (u, pid) => { (porUni[u] = porUni[u] || new Set()).add(pid); };
   cruz.forEach(c => {
@@ -307,10 +321,7 @@ async function carregarDeFora() {
     else if (c.coberto_id) quer(c.unidade_id, c.coberto_id);
   });
   for (const uni of Object.keys(porUni)) {
-    const { data: vs } = await sb.from('escala_versoes').select('id')
-      .eq('unidade_id', uni).neq('status', 'arquivada')
-      .lte('data_inicio', ultimoDia()).gte('data_fim', primeiroDia());
-    const ids = (vs || []).map(v => v.id);
+    const ids = await versoesDe(uni);
     if (!ids.length) continue;
     const ds = await sel('escala_dias', 'funcionario_id,data,codigo',
       q => q.in('versao_id', ids).in('funcionario_id', [...porUni[uni]])
@@ -318,7 +329,43 @@ async function carregarDeFora() {
             .order('funcionario_id').order('data'));
     (ds || []).forEach(d => { DE_FORA[d.funcionario_id + '|' + d.data] = d.codigo; });
   }
+
+  // Gente daqui que cobre "nas folgas" de alguem de la: o posto pode ja
+  // estar coberto la por alguem da propria unidade, entrando pela porta
+  // do substituto. Caso de 22/12/2026: o Victor (Supervisao do Centro)
+  // cobre a folga da Delymar (caixa do Delivery) quando a Supervisao
+  // deixa, no turno L; a Jessica, do Parque 10, so vai na folga que
+  // sobrou. Sem isto o Parque 10 mandava a Jessica nas duas.
+  for (const c of cruz) {
+    if (c.unidade_id === unidadeAtual || !c.nas_folgas || !c.coberto_id) continue;
+    const portas = portasDoCargo(c.cargo_id, c.unidade_id);
+    if (!portas.length) continue;
+    const ids = await versoesDe(c.unidade_id);
+    if (!ids.length) continue;
+    const ds = await sel('escala_dias', 'funcionario_id,data,codigo',
+      q => q.in('versao_id', ids).in('codigo', portas)
+            .gte('data', primeiroDia()).lte('data', ultimoDia()));
+    (ds || []).forEach(d => {
+      if (d.funcionario_id === c.coberto_id) return;
+      const p = EQUIPE.find(x => x.id === d.funcionario_id);
+      PORTA_LA[c.cargo_id + '|' + d.data] = p ? nomeExibido(p.nome) : 'alguem de la';
+    });
+  }
   montarDeFora(cruz);
+}
+
+// Turnos "de pessoa nomeada" (especial) que a cobertura minima do cargo
+// aceita: a porta por onde entra quem cobre o dono do posto.
+function portasDoCargo(cargoId, uni) {
+  const cods = new Set();
+  (COBERTURA || []).forEach(e => {
+    if (e.cargo_id !== cargoId) return;
+    (e.turnos || []).forEach(cod => {
+      const t = TURNOS.find(x => x.unidade_id === uni && x.codigo === cod);
+      if (t && t.especial && t.trabalha) cods.add(cod);
+    });
+  });
+  return [...cods];
 }
 
 function montarDeFora(cruz) {
@@ -355,7 +402,9 @@ function montarDeFora(cruz) {
       const cc = Regras.afastadoEm(coberto, iso) || DE_FORA[coberto.id + '|' + iso];
       if (!cc) return false;
       const tt = TURNOS.find(x => x.unidade_id === c.unidade_id && x.codigo === cc);
-      return !!tt && !tt.trabalha;
+      if (!tt || tt.trabalha) return false;
+      // folga que alguem de la ja cobre pela porta do posto: nao vai
+      return !PORTA_LA[c.cargo_id + '|' + iso];
     });
     if (lista.length) SAIDAS.push({ pessoa_id: c.funcionario_id, cod, dias: lista,
       sempre: (c.prioridade || 'sempre') !== 'quando_der',
