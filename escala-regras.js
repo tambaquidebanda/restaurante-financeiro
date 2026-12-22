@@ -1184,7 +1184,9 @@ const Regras = (function () {
     };
 
     datas.forEach(iso => {
-      const ds = diaSemana(iso);
+      // em feriado vale a cobertura do domingo (22/12/2026; igual ao gerador)
+      const fer = feriadoEm[iso];
+      const ds = fer && fer.tipo !== 'facultativo' ? 0 : diaSemana(iso);
       porDia[iso] = {};
       const espHoje = especialDe[iso];
       const doDia = coberturaDoDia(iso, ds);
@@ -1464,7 +1466,7 @@ const Regras = (function () {
       const lista = doDia.map(x => `${x.cargo}${x.rotulo ? ' (' + x.rotulo + ')' : ''} ${x.faltam}`).join(', ');
       avisar(13, 'aviso', null, iso,
         `${dataBR(iso)} (${f.nome || 'feriado'}): faltam ${falta} pessoa(s) - ${lista}.`
-        + ' A conta usa a cobertura do dia da semana, no turno do dia.'
+        + ' A conta usa a cobertura do domingo, no turno do dia.'
         + ' Em feriado a casa enche - tente remanejar folga antes de chamar diaria.');
     });
 

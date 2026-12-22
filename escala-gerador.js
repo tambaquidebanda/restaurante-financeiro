@@ -275,6 +275,11 @@ const Gerador = (function () {
       if (f.tipo !== 'facultativo') ehFeriado[f.data] = f;
     });
     const feriadosDentro = datas.filter(iso => ehFeriado[iso]);
+    // Em feriado a cobertura de cada cargo e a do DOMINGO, nao a do dia da
+    // semana (22/12/2026): a Recepcao pede 0 de segunda a quinta, mas no
+    // Tiradentes numa quarta a casa enche como domingo. Mesma conta no
+    // conferidor (escala-regras.js).
+    const dsCob = (iso) => ehFeriado[iso] ? 0 : R.diaSemana(iso);
 
     const fixo = (pid, iso) => {
       const k = pid + '|' + iso;
@@ -1840,7 +1845,7 @@ const Gerador = (function () {
 
     const valeNoEspecial = {};          // iso -> Set de indices de exigencia
     Object.keys(umTurnoSoEm).forEach(iso => {
-      const esp = umTurnoSoEm[iso], ds = R.diaSemana(iso), ok = new Set();
+      const esp = umTurnoSoEm[iso], ds = dsCob(iso), ok = new Set();
       const porCargo = {};
       exigencias.forEach((c, ci) => {
         if (c.dia_semana !== ds) return;
@@ -1954,7 +1959,7 @@ const Gerador = (function () {
 
       // ---- as coberturas lancadas a mao (item 10) ----
       datas.forEach((iso, d) => {
-        if (R.diaSemana(iso) !== c.dia_semana) return;
+        if (dsCob(iso) !== c.dia_semana) return;
         if (!exigeNoDia(ci, iso)) return;
         const cods = codsEm(iso);
         (cobreCargo[c.cargo_id + '|' + iso] || []).forEach(x => {
@@ -1989,7 +1994,7 @@ const Gerador = (function () {
         ? new Set(c.extra_pessoas) : null;
 
       datas.forEach((iso, d) => {
-        if (R.diaSemana(iso) !== c.dia_semana) return;
+        if (dsCob(iso) !== c.dia_semana) return;
         if (!exigeNoDia(ci, iso)) return;
         // "Vale ate": depois da data o substituto deixa de cobrir (a
         // Andreia sai da Supervisao em 08/01, quando o Victor volta)
@@ -2097,7 +2102,7 @@ const Gerador = (function () {
       const codsBase = trabalhaveis.filter(t => aceitaBase(t.codigo)).map(t => t.codigo);
 
       datas.forEach((iso, d) => {
-        if (R.diaSemana(iso) !== c.dia_semana) return;
+        if (dsCob(iso) !== c.dia_semana) return;
         // Setor fechado neste dia: nao se cobra nada dele, nem a
         // cobertura nomeada. Sem isto a cobertura do caixa do Delivery
         // travava em 25/12, num dia em que o setor nem abre.
