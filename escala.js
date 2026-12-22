@@ -916,7 +916,7 @@ async function abrirPessoa(id) {
           ${[['', 'Pelo turno de sempre'], ['natal', 'Natal (24 e 25/12)'], ['ano_novo', 'Ano Novo (31/12 e 01/01)']]
             .map(([v, r]) => `<option value="${v}" ${(f?.grupo_festa || '') === v ? 'selected' : ''}>${r}</option>`).join('')}
         </select>
-        <div class="sub">Pelo turno: quem e da noite trabalha no Natal, quem e da manha
+        <div class="sub">Pelo turno: quem e do jantar trabalha no Natal, quem e do almoco
           no Ano Novo. Escolha o outro grupo para quem cobre alguem: as duas pessoas
           nunca ficam no mesmo grupo.</div>
       </div>
@@ -1589,7 +1589,7 @@ function telaCargos() {
       e <strong>nao aponta falta</strong>. Sao ${sem.reduce((a, c) => a + (c.pessoas_previstas || 0), 0)}
       posto(s) que ficariam de fora da escala.
       ${ehAdmin ? 'Va na aba <strong>Cobertura</strong> e crie a exigencia.' : ''}</div>` : ''}
-    <div class="sub">A cobertura minima e sempre por cargo: "1 churrasqueiro de manha" e exigencia
+    <div class="sub">A cobertura minima e sempre por cargo: "1 churrasqueiro no almoco" e exigencia
       de cargo, uma cozinheira nao substitui. O setor so agrupa. O quadro previsto e o numero do
       acordo; a diferenca para o contratado e o que a escala cobre com diaria.</div>
     ${grupos.map(g => `
@@ -2244,7 +2244,7 @@ function abrirExigencia(cargoId, rotulo) {
   modal(rotulo ? `Exigencia: ${esc(rotulo)}` : 'Nova exigencia', `
     <div class="campos">
       <div class="campo largo"><label>Nome da exigencia</label>
-        <input id="x-rotulo" value="${esc(rotulo || '')}" placeholder="ex.: Noite, Diurno, Total do dia"></div>
+        <input id="x-rotulo" value="${esc(rotulo || '')}" placeholder="ex.: Jantar, Diurno, Total do dia"></div>
 
       <div class="campo largo">
         <label>Turnos que contam, todo dia</label>
@@ -2306,7 +2306,7 @@ function abrirExigencia(cargoId, rotulo) {
             <br>Se a exigencia aceita um turno <strong>de pessoa nomeada</strong> (C, D, L),
             e so por ele que se cobre. E para isso que esse tipo de turno existe: o turno
             comum da lista fica sendo do dono do posto, e a porta do substituto tranca
-            sozinha. Assim liberar o Intermediario para as auxiliares da noite, por causa
+            sozinha. Assim liberar o Intermediario para as auxiliares do jantar, por causa
             da sexta e do sabado, nao deixa nenhuma delas assumir a chefia da cozinha.</div>
         </details>
       </div>` : ''}
@@ -2365,7 +2365,7 @@ function abrirExigencia(cargoId, rotulo) {
             <br><strong>Tambem conta</strong> &mdash; o turno escolhido ali em cima passa a
             contar nesta exigencia, so nos dias marcados. Serve para o turno que atravessa
             dois servicos: o <strong>Intermediario</strong> (11:36 as 22:00) pega o fim do
-            almoco e o jantar, entao marcado na Manha e na Noite da aux. de cozinha, na sexta
+            almoco e o jantar, entao marcado no Almoco e no Jantar da aux. de cozinha, na sexta
             e no sabado, uma pessoa so conta nas duas &mdash; uma pessoa no lugar de duas
             diarias. So vale quem tiver esse turno liberado na ficha
             (<em>Turnos que ela pode receber</em>): e por ai que voce escolhe QUEM faz o
@@ -2635,7 +2635,7 @@ function abrirEspecial(id) {
           ${ts.map(t => `<option value="${esc(t.codigo)}" ${e?.turno_codigo === t.codigo ? 'selected' : ''}
             >${esc(t.codigo)} &middot; entra ${t.hora_inicio.slice(0, 5)}</option>`).join('')}
         </select></div>
-      <div class="campo largo"><small class="dica">Nao adianta quem e da noite chegar 15:00
+      <div class="campo largo"><small class="dica">Nao adianta quem e do jantar chegar 15:00
         num dia que fecha mais cedo. Escolhendo um horario aqui, <strong>todo mundo entra
         nele</strong> e sai na hora acima. <strong>O setor que rodizia a hora de entrada fica
         de fora dessa regra</strong> &mdash; o Salao nao tem turno de sempre para trocar,
@@ -2680,8 +2680,8 @@ function abrirEspecial(id) {
       <small class="dica">Deixe tudo desmarcado e o sistema escolhe quem trabalha, olhando
         so a cobertura. Marcando, so trabalha neste dia quem tem um desses como
         <strong>turno de sempre</strong> no cadastro &mdash; e assim a casa se divide pelo
-        horario de cada um: em 24 e 25 de dezembro o pessoal da noite, em 31 de dezembro e
-        1&ordm; de janeiro o da manha. Quem tem turno de sempre que voce nao marcou em
+        horario de cada um: em 24 e 25 de dezembro o pessoal do jantar, em 31 de dezembro e
+        1&ordm; de janeiro o do almoco. Quem tem turno de sempre que voce nao marcou em
         <em>nenhum</em> dia continua livre, como as turmas do Salao.</small>
     </div>
 

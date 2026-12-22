@@ -1415,7 +1415,7 @@ const Gerador = (function () {
     }
 
     // Horarios que a cobertura de um cargo cobra por nome, em ordem.
-    // No Salao: "Turma A" pede ["A"] e "Turma B" pede ["B"].
+    // No Salao: "Turma A" pede ["T1"] e "Turma B" pede ["T2"] (siglas desde 22/12/2026).
     const rodizioPorCargo = {};
     function horariosDoRodizio(cid) {
       if (cid in rodizioPorCargo) return rodizioPorCargo[cid];
