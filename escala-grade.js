@@ -1016,7 +1016,7 @@ function telaGrade() {
       <button class="${painel === 'problemas' ? 'on' : ''}" onclick="painel='problemas';pintar()">Problemas (${d.erros.length})</button>
       <button class="${painel === 'diarias' ? 'on' : ''}" onclick="painel='diarias';pintar()">Diarias (${d.diarias.reduce((a, x) => a + x.faltam, 0)})</button>
       ${typeof painelCompensa === 'function' && feriadosDaJanela().length
-        ? `<button class="${painel === 'compensa' ? 'on' : ''}" onclick="painel='compensa';pintar()">Folgas compensatorias (${contaFCPendentes()} a marcar)</button>` : ''}
+        ? `<button class="${painel === 'compensa' ? 'on' : ''}" onclick="painel='compensa';pintar()">Folgas compensatorias (${typeof rotuloCompensa === 'function' ? rotuloCompensa() : contaFCPendentes() + ' a marcar'})</button>` : ''}
     </div>
     ${painel === 'problemas' ? painelProblemas(d)
       : painel === 'compensa' && typeof painelCompensa === 'function' ? painelCompensa()
@@ -1070,7 +1070,10 @@ function painelProblemas(d) {
       <table><tbody>${lista.slice(0, 60).map(x => `<tr>
         <td style="width:200px"><strong>${esc(x.pessoa || '')}</strong></td>
         <td>${esc(x.texto)}</td>
-        <td style="width:1%;white-space:nowrap">${podeSugerir() && x.regra === 18 && x.pessoa_id
+        <td style="width:1%;white-space:nowrap">${podeSugerir() && x.regra === 18 && x.fc_conferir
+          ? `<button class="btn-mini" onclick="abrirConferenciaFeriado('${esc(x.fc_conferir)}')"
+               title="Marcar quem foi e quem faltou no feriado">conferir quem foi</button>`
+          : podeSugerir() && x.regra === 18 && x.pessoa_id
           ? `<button class="btn-mini" onclick="abrirEncaixeFC('${esc(x.pessoa_id)}')"
                title="Procurar o dia da folga compensatoria nesta escala, sem gravar nada">encaixar FC</button>`
           : podeSugerir() && x.nivel === 'erro' && x.pessoa_id
