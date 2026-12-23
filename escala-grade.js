@@ -1049,24 +1049,35 @@ function painelAcordos(d) {
 function painelProblemas(d) {
   if (!d.problemas.length) return '<div class="vazio">Nenhum problema. A escala respeita todas as regras.</div>'
     + painelAcordos(d);
+  // Erro e aviso da mesma regra em caixas separadas: juntos, a caixa
+  // ficava vermelha e o aviso (Victor, domingo a mais) parecia erro
+  // (23/12/2026). Chave "regra|nivel"; o erro vem antes do aviso.
   const porRegra = {};
-  d.problemas.forEach(p => { (porRegra[p.regra] = porRegra[p.regra] || []).push(p); });
+  d.problemas.forEach(p => {
+    const k = p.regra + '|' + (p.nivel === 'erro' ? 'erro' : 'aviso');
+    (porRegra[k] = porRegra[k] || []).push(p);
+  });
   const TITULO = {
     0: 'Dias em branco', 2: 'Regra 2 - 5x2: 5 dias e 2 folgas por semana',
     3: 'Regra 3 - 4x3: 4 dias e 3 folgas (2 seguidas + 1 separada)',
     4: 'Regra 4 - no maximo 6 dias seguidos', 5: 'Regra 5 - domingo de folga (fora do Salao: trabalha 3, folga 1)',
     6: 'Regra 6 - 11h de descanso entre jornadas', 7: 'Regra 7 - 35h em volta de folga unica',
+    8: 'Regra 8 - gente no dia (abaixo do ideal)',
     9: 'Regra 9 - de ferias ou afastado nao entra', 10: 'Regra 10 - turno permitido para a pessoa',
     17: 'Regra 17 - cobertura em outra unidade',
     18: 'Regra 18 - folga compensatoria de quem trabalhou no feriado',
   };
-  return Object.keys(porRegra).sort((a, b) => a - b).map(r => {
-    const lista = porRegra[r];
-    const erro = lista.some(x => x.nivel === 'erro');
+  return Object.keys(porRegra).sort((a, b) => {
+    const [ra, na] = a.split('|'), [rb, nb] = b.split('|');
+    return (ra - rb) || (na === nb ? 0 : na === 'erro' ? -1 : 1);
+  }).map(k => {
+    const lista = porRegra[k];
+    const r = k.split('|')[0];
+    const erro = k.split('|')[1] === 'erro';
     return `<div class="tbox" style="margin-top:10px">
       <div style="padding:10px 14px;border-bottom:1px solid var(--borda);font-weight:700;
                   color:${erro ? 'var(--erro)' : 'var(--av-txt)'}">
-        ${esc(TITULO[r] || 'Regra ' + r)} &middot; ${lista.length}</div>
+        ${esc(TITULO[r] || 'Regra ' + r)}${!erro && porRegra[r + '|erro'] ? ' - avisos' : ''} &middot; ${lista.length}</div>
       <table><tbody>${lista.slice(0, 60).map(x => `<tr>
         <td style="width:200px"><strong>${esc(x.pessoa || '')}</strong></td>
         <td>${esc(x.texto)}</td>
