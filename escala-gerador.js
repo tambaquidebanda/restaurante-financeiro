@@ -122,6 +122,14 @@ const Gerador = (function () {
     descanso35: 15,   // folga unica com menos de 35h em volta. O mais
                       // fraco dos quatro: se evitar isto desequilibrar
                       // A e B alem de 2, aceita a hora extra.
+    descansoHora: 100, // FORA do rodizio (a folguista com mais de um
+                      // horario): cada HORA que falta nas 11h ou nas 35h.
+                      // Por hora, nao por tipo: com os pesos do Salao (700
+                      // x 15) o gerador trocava 8h entre jornadas por 32h
+                      // em volta da folga - as mesmas 3h de hora extra -
+                      // e ainda abria 1 diaria (23/12/2026). 3h = 300:
+                      // bem acima de folga separada (12) ou sabado (20),
+                      // bem abaixo da diaria (1000).
     parelho: 60,      // cada dia de distancia entre quem mais trabalha e
                       // quem menos trabalha dentro do mesmo cargo. Vale
                       // mais que folga seguida (12) e que o 4o dia (30),
@@ -1131,7 +1139,12 @@ const Gerador = (function () {
           });
           if (folgaFixa > 1 || L.vazia()) continue;
           // folgas na janela = folgaFixa + (nVar - trabalhados) <= 1
-          por(L, '>= ' + (nVar - (1 - folgaFixa)), 'domingo#' + a.idx);
+          // Teto (no maximo 1 de folga) e piso (pelo menos 1) tem marcas
+          // diferentes desde 23/12/2026: na valvula, folgar um domingo a
+          // MAIS (excecao, aviso) cede antes de ficar SEM domingo (erro).
+          // Com a mesma marca o gerador deixou a Elinara sem domingo em
+          // vez de adiantar o da Kamilla.
+          por(L, '>= ' + (nVar - (1 - folgaFixa)), 'domingo-teto#' + a.idx);
           // e >= 1 quando a janela tem os 4 domingos e nada de ferias no meio
           if (W.length === 4 && !fora && podeDom) {
             por(L, '<= ' + (nVar - (1 - folgaFixa)), 'domingo#' + a.idx);
@@ -1381,12 +1394,13 @@ const Gerador = (function () {
     // =============================================================
     // preferencia: nao emendar menos de 11h de descanso
     // -------------------------------------------------------------
-    // So para quem esta em setor de RODIZIO da hora de entrada. Fora
-    // dele o horario da pessoa e fixo e o modelo nao tem o que
-    // escolher: cobrar dele o descanso seria so empurrar a pessoa para
-    // a folga, tirando gente do salao. No rodizio ele escolhe, entao
-    // entre dois horarios que fecham o dia igual ele fica com o que nao
-    // gera hora extra.
+    // Vale para quem esta em setor de RODIZIO da hora de entrada e,
+    // desde 23/12/2026, para quem tem mais de um horario possivel fora
+    // dele (a folguista). Quem tem um horario so nao entra: o modelo
+    // nao tem o que escolher, e cobrar dele o descanso seria so
+    // empurrar a pessoa para a folga. Onde ele escolhe, entre dois
+    // arranjos que cobrem o dia igual ele fica com o que nao gera hora
+    // extra.
     //
     // Continua sendo preferencia barata: a Sumula 110 e o art. 66 da
     // CLT mandam PAGAR o que faltou, nao proibem a escala. O aviso
@@ -1413,7 +1427,7 @@ const Gerador = (function () {
         a.turnos.forEach(t2 => {
           const ini = inicioNoDia(iso2, t2);
           if (ini === null) return;
-          if ((ini + salto * 1440) - fim < alvo) fora.push([t1.codigo, t2.codigo]);
+          if ((ini + salto * 1440) - fim < alvo) fora.push([t1.codigo, t2.codigo, alvo - ((ini + salto * 1440) - fim)]);
         });
       });
       return fora;
@@ -1434,27 +1448,71 @@ const Gerador = (function () {
       return vistos;
     }
 
+    // 11h entre jornadas e 35h em volta da folga unica, por pessoa.
+    // Usadas no rodizio do Salao e, fora dele, por quem tem mais de
+    // um horario possivel (logo abaixo).
+    // `porHora`: peso por hora que falta (fora do rodizio); sem ele vale
+    // o peso fixo do Salao.
+    const pesoDescanso = (porHora, falta, fixoPeso) =>
+      porHora ? Math.max(1, Math.round(porHora * falta / 60)) : fixoPeso;
+    function poeDescanso11(a, porHora) {
+      // comeca em -1 para pegar a emenda com o mes anterior: o dia
+      // de la ja esta decidido, mas o primeiro dia daqui ainda nao
+      for (let d = -1; d + 1 < datas.length; d++) {
+        const iso1 = d < 0 ? R.maisDias(datas[0], d) : datas[d];
+        const iso2 = datas[d + 1];
+        curtoEntre(a, iso1, iso2, 1).forEach(([c1, c2, falta]) => {
+          const v1 = trabT(a, d, c1), v2 = trabT(a, d + 1, c2);
+          // os dois ja decididos: nada a escolher, nao vale variavel
+          if (v1.tipo !== 'var' && v2.tipo !== 'var') return;
+          const nome = `d11_${a.idx}_${dn(d)}_${c1}_${c2}`;
+          bin.add(nome); obj.add(pesoDescanso(porHora, falta, PESO.descanso11), nome);
+          const L = Linha(); let c = 0;
+          c += poe(L, 1, v1);
+          c += poe(L, 1, v2);
+          L.add(-1, nome);
+          por(L, '<= ' + (1 - c), 'descanso11');
+        });
+      }
+    }
+    function poeDescanso35(a, porHora) {
+      // ---- 35h em volta da FOLGA UNICA (Sumula 110 do TST) ----
+      // Um dia de folga entre dois de trabalho tem de dar 35h: as 24h
+      // do repouso mais as 11h entre jornadas. Quem fecha a casa as
+      // 00:00, folga e volta as 10:00 fica com 34h - falta 1h, que
+      // vira hora extra.
+      //
+      // So importa onde o modelo ESCOLHE o horario. Voltar as 12:00 em
+      // vez de 10:00 fecha as 35h e nao tira ninguem do salao, entao
+      // nao ha razao para pagar a hora extra.
+      // idem: -2 pega a folga unica que comecou no mes anterior
+      for (let d = -2; d + 2 < datas.length; d++) {
+        const meio = trab(a, d + 1);
+        // o dia do meio ja decidido como TRABALHO: nao e folga unica
+        if (meio.tipo === 'const' && meio.valor === 1) continue;
+        const isoA = d < 0 ? R.maisDias(datas[0], d) : datas[d];
+        const isoB = datas[d + 2];
+        curtoEntre(a, isoA, isoB, 2).forEach(([c1, c2, falta]) => {
+          const v1 = trabT(a, d, c1), v2 = trabT(a, d + 2, c2);
+          if (v1.tipo !== 'var' && v2.tipo !== 'var') return;
+          const nome = `d35_${a.idx}_${dn(d)}_${c1}_${c2}`;
+          bin.add(nome); obj.add(pesoDescanso(porHora, falta, PESO.descanso35), nome);
+          // trabalhou em c1, folgou no meio e voltou em c2
+          //   v1 + v2 - meio - nome <= 1
+          const L = Linha(); let c = 0;
+          c += poe(L, 1, v1);
+          c += poe(L, 1, v2);
+          c += poe(L, -1, meio);
+          L.add(-1, nome);
+          por(L, '<= ' + (1 - c), 'descanso35');
+        });
+      }
+    }
+
     if (temRodizio) {
       ativos.forEach(a => {
         if (!rodiziaTurnoDe(a.p)) return;
-        // comeca em -1 para pegar a emenda com o mes anterior: o dia
-        // de la ja esta decidido, mas o primeiro dia daqui ainda nao
-        for (let d = -1; d + 1 < datas.length; d++) {
-          const iso1 = d < 0 ? R.maisDias(datas[0], d) : datas[d];
-          const iso2 = datas[d + 1];
-          curtoEntre(a, iso1, iso2, 1).forEach(([c1, c2]) => {
-            const v1 = trabT(a, d, c1), v2 = trabT(a, d + 1, c2);
-            // os dois ja decididos: nada a escolher, nao vale variavel
-            if (v1.tipo !== 'var' && v2.tipo !== 'var') return;
-            const nome = `d11_${a.idx}_${dn(d)}_${c1}_${c2}`;
-            bin.add(nome); obj.add(PESO.descanso11, nome);
-            const L = Linha(); let c = 0;
-            c += poe(L, 1, v1);
-            c += poe(L, 1, v2);
-            L.add(-1, nome);
-            por(L, '<= ' + (1 - c), 'descanso11');
-          });
-        }
+        poeDescanso11(a);
 
         // ---- equilibrio entre os horarios de entrada ----
         // Sem isto a conta fecha torta: na escala de dezembro a
@@ -1507,39 +1565,24 @@ const Gerador = (function () {
           }
         }
 
-        // ---- 35h em volta da FOLGA UNICA (Sumula 110 do TST) ----
-        // Um dia de folga entre dois de trabalho tem de dar 35h: as 24h
-        // do repouso mais as 11h entre jornadas. Quem fecha a casa as
-        // 00:00, folga e volta as 10:00 fica com 34h - falta 1h, que
-        // vira hora extra.
-        //
-        // So importa onde o modelo ESCOLHE o horario. Voltar as 12:00 em
-        // vez de 10:00 fecha as 35h e nao tira ninguem do salao, entao
-        // nao ha razao para pagar a hora extra.
-        // idem: -2 pega a folga unica que comecou no mes anterior
-        for (let d = -2; d + 2 < datas.length; d++) {
-          const meio = trab(a, d + 1);
-          // o dia do meio ja decidido como TRABALHO: nao e folga unica
-          if (meio.tipo === 'const' && meio.valor === 1) continue;
-          const isoA = d < 0 ? R.maisDias(datas[0], d) : datas[d];
-          const isoB = datas[d + 2];
-          curtoEntre(a, isoA, isoB, 2).forEach(([c1, c2]) => {
-            const v1 = trabT(a, d, c1), v2 = trabT(a, d + 2, c2);
-            if (v1.tipo !== 'var' && v2.tipo !== 'var') return;
-            const nome = `d35_${a.idx}_${dn(d)}_${c1}_${c2}`;
-            bin.add(nome); obj.add(PESO.descanso35, nome);
-            // trabalhou em c1, folgou no meio e voltou em c2
-            //   v1 + v2 - meio - nome <= 1
-            const L = Linha(); let c = 0;
-            c += poe(L, 1, v1);
-            c += poe(L, 1, v2);
-            c += poe(L, -1, meio);
-            L.add(-1, nome);
-            por(L, '<= ' + (1 - c), 'descanso35');
-          });
-        }
+        poeDescanso35(a);
       });
     }
+
+    // Fora do rodizio, quem pode receber MAIS DE UM horario tambem
+    // escolhe: a folguista que cobre o almoco de uma e o jantar da outra
+    // (Iana na cozinha, Elinara no caixa, Antonio na churrasqueira, Ronei
+    // na limpeza). Ate 23/12/2026 o descanso so contava no Salao, e o
+    // gerador emendava jantar (sai 00:00) com almoco (entra 08:00) sem
+    // ver: 17 avisos de 11h em jan/2027. Peso por hora que falta
+    // (descansoHora), abaixo da diaria: arruma a ordem das folgas e dos
+    // turnos quando da, sem trocar uma hora extra por outra.
+    ativos.forEach(a => {
+      if (temRodizio && rodiziaTurnoDe(a.p)) return;      // ja contou acima
+      if (new Set(a.turnos.map(t => t.codigo)).size < 2) return;
+      poeDescanso11(a, PESO.descansoHora);
+      poeDescanso35(a, PESO.descansoHora);
+    });
 
     // =============================================================
     // preferencia: espalhar os dias entre as pessoas do cargo
@@ -2542,6 +2585,10 @@ onmessage = function (ev) {
     // escala. So cedem se nao houver escala nenhuma com elas em pe.
     'rodizio': 40000,
     'domingo': 30000,
+    // no maximo 1 domingo de folga em 4: cede antes do "pelo menos 1"
+    // (domingo, acima). A regra continua trabalhar 3 e folgar 1; isto so
+    // decide QUEM cede quando nao existe escala sem ceder.
+    'domingo-teto': 25000,
     // garcom e cumim nao folgam dois sabados (ou dois domingos) seguidos:
     // "se possivel" - e a primeira a ceder
     'fim-de-semana': 10000,
@@ -2635,7 +2682,7 @@ onmessage = function (ev) {
                  'carrega-mesa', 'semana', 'folga-colada', 'folga-permitida', 'domingo-justo',
                  'cobertura-manual', 'z-so-na-folga', 'turno-fixo',
                  'seguidos', 'par', 'piso-semana', 'semana-parcial',
-                 'rodizio', 'domingo', 'folga-emendada', 'outra-unidade'];
+                 'rodizio', 'domingo', 'domingo-teto', 'folga-emendada', 'outra-unidade'];
 
   // Devolve { familia, idx[] } ou null se nem tirando uma familia inteira fecha.
   async function porQueNaoFecha(m, segundos) {

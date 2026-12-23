@@ -2277,6 +2277,7 @@ function explicaMarca(marca, modelo) {
     'folga-permitida': `${q} so pode folgar nos dias marcados em "Pode folgar em",`
             + ' e nesses dias ela esta travada na grade',
     'domingo': `${q} nao consegue folgar nenhum domingo do mes`,
+    'domingo-teto': `${q} teria de folgar mais de 1 domingo em 4 semanas`,
     'cobertura-manual': `a cobertura lancada em "Quem cobre quem" para ${q} nao cabe:`
             + ' o turno pedido nao e aceito pelo posto, ou o dia esta travado',
     'cobre-folga': `${q} nao tem como cobrir a folga de quem esta no "Quem cobre quem"`
@@ -2301,6 +2302,10 @@ const FAMILIA_TRAVA = {
     'quem trabalha em 24 e 25 folga em 31 e 01, e o que ja esta gravado na grade diz o contrario'],
   'folga-permitida': ['o campo "Pode folgar em"',
     'a folga so pode cair nos dias marcados no cadastro, e esses dias nao estao livres'],
+  'domingo': ['o domingo de folga',
+    'essas pessoas ficariam sem nenhum domingo de folga no ciclo de 4 semanas'],
+  'domingo-teto': ['o rodizio de domingos (trabalha 3, folga 1)',
+    'essas pessoas folgam um domingo antes da hora, como excecao'],
   'domingo-justo': ['a divisao dos domingos',
     'nao da para repartir os domingos de folga entre quem precisa'],
   'cobertura-manual': ['uma cobertura do "Quem cobre quem"',
