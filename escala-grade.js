@@ -1077,7 +1077,10 @@ function painelProblemas(d) {
     return `<div class="tbox" style="margin-top:10px">
       <div style="padding:10px 14px;border-bottom:1px solid var(--borda);font-weight:700;
                   color:${erro ? 'var(--erro)' : 'var(--av-txt)'}">
-        ${esc(TITULO[r] || 'Regra ' + r)}${!erro && porRegra[r + '|erro'] ? ' - avisos' : ''} &middot; ${lista.length}</div>
+        ${esc(TITULO[r] || 'Regra ' + r)}${!erro && porRegra[r + '|erro'] ? ' - avisos' : ''} &middot; ${lista.length}
+        ${!erro && (r === '6' || r === '7') && podeSugerir() && typeof abrirPolimento === 'function'
+          ? `<button class="btn-mini" style="float:right" onclick="abrirPolimento()"
+               title="Procurar trocas de horario no mesmo dia que tiram avisos de descanso, sem gravar nada">procurar trocas</button>` : ''}</div>
       <table><tbody>${lista.slice(0, 60).map(x => `<tr>
         <td style="width:200px"><strong>${esc(x.pessoa || '')}</strong></td>
         <td>${esc(x.texto)}</td>
@@ -2199,6 +2202,29 @@ async function rodarGerador() {
     if (!GERANDO || GERANDO.parando) return;
   }
 
+  // Ajuste fino (escala-polimento.js): trocas de horario no MESMO dia
+  // entre colegas do mesmo cargo que tiram avisos de 11h e de 35h sem
+  // criar nada novo. So mexe no que o gerador acabou de decidir. O
+  // resolvedor nao chega nessas trocas quando para no limite do tempo
+  // (o Salao) - em jan/2027 elas tiraram 5 avisos a mao (23/12/2026).
+  let polido = null;
+  if (typeof polirAvisos === 'function') {
+    const aviso = document.createElement('div');
+    aviso.className = 'sub'; aviso.style.marginTop = '8px';
+    alvo.appendChild(aviso);
+    try {
+      polido = await polirAvisos(Object.assign({}, GRADE, GERANDO.dias),
+        k => GERANDO.dias[k] !== undefined && GERANDO.dias[k] !== 'FC',
+        { segundos: 60, andamento: t => { aviso.textContent = 'Ajuste fino dos descansos: ' + t; } });
+      polido.trocas.forEach(t => {
+        GERANDO.dias[t.ka] = polido.dias[t.ka];
+        GERANDO.dias[t.kb] = polido.dias[t.kb];
+      });
+    } catch (e) { polido = null; }
+    aviso.remove();
+    if (!GERANDO || GERANDO.parando) return;
+  }
+
   // valida o resultado com o validador de verdade, antes de gravar
   const previa = Object.assign({}, GRADE, GERANDO.dias);
   const diag = Regras.validar({
@@ -2229,6 +2255,9 @@ async function rodarGerador() {
       <strong>${totDiarias} diaria(s)</strong> no periodo.
       ${fcGerador && fcGerador.feitos.length ? `<br>Encaixei <strong>${fcGerador.feitos.length}
         folga(s) compensatoria(s) (FC)</strong> de quem trabalhou no feriado.` : ''}
+      ${polido && polido.trocas.length ? `<br>Ajuste fino: <strong>${polido.trocas.length} troca(s)
+        de horario</strong> no mesmo dia entre colegas do mesmo cargo tiraram
+        ${polido.antes - polido.depois} aviso(s) de descanso. Ninguem ganhou nem perdeu folga.` : ''}
       ${GERANDO.travadas.length ? `<br><br><strong>Em dias que o gerador nao mexeu</strong>
         &mdash; ja decididos pela semana anterior, por ferias ou por marcacao a mao &mdash;
         estas regras ja chegaram estouradas. <strong>Nao e resultado desta geracao</strong>;
