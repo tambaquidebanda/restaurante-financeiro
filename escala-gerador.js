@@ -1969,11 +1969,19 @@ const Gerador = (function () {
           lista.forEach(cod => {
             if (cods.indexOf(cod) < 0) return;      // turno que a exigencia nao aceita
             const t = trabT(a, d, cod);
-            if (t.tipo !== 'var') return;
+            // Dia marcado a mao NESTE turno tambem cobre: antes ele saia
+            // daqui e o gerador achava a pessoa no cargo dela, enquanto a
+            // tela a punha no posto coberto (o Victor no Almoco de 05/01,
+            // marcado a mao, contava na Supervisao e nao na vaga da
+            // Delymar - 23/12/2026). Dia marcado em outro turno ou de
+            // folga: nao cobre, como antes.
+            if (t.tipo === 'const' && t.valor !== 1) return;
             const z = `q${ci}_${d}_${a.idx}_${cod}`;
             bin.add(z);
-            const Lz = Linha(); Lz.add(1, z); Lz.add(-1, t.nome);
-            por(Lz, '<= 0', 'q-trabalha');
+            if (t.tipo === 'var') {
+              const Lz = Linha(); Lz.add(1, z); Lz.add(-1, t.nome);
+              por(Lz, '<= 0', 'q-trabalha');
+            }
             (zDaExigencia[ci + '|' + d] = zDaExigencia[ci + '|' + d] || []).push(z);
             (porPessoaDia[a.idx + '|' + d] = porPessoaDia[a.idx + '|' + d] || []).push(z);
             (qObriga[a.idx + '|' + d] = qObriga[a.idx + '|' + d] || []).push(z);
@@ -2011,12 +2019,20 @@ const Gerador = (function () {
             if (saiuParaCobrir[p.id + '|' + iso]) return;   // ja esta cobrindo outro cargo
             codsSub.forEach(cod => {
               const t = trabT(a, d, cod);
-              if (t.tipo !== 'var') return;
+              // Dia marcado a mao neste turno tambem pode cobrir: a
+              // Andreia no Almoco de 07/01, marcada a mao para a folga da
+              // Anna Elise, nao contava para o gerador - a Supervisao
+              // ficava vazia, a cobertura nomeada nao fechava e o bloco
+              // todo caia na valvula de escape (23/12/2026). O modelo
+              // ainda decide se naquele dia ela esta aqui ou no cargo dela.
+              if (t.tipo === 'const' && t.valor !== 1) return;
               const z = `z${ci}_${d}_${a.idx}_${cod}`;
               bin.add(z);
               // z <= x : so cobre se estiver mesmo trabalhando nesse turno
-              const Lz = Linha(); Lz.add(1, z); Lz.add(-1, t.nome);
-              por(Lz, '<= 0', 'z-trabalha');
+              if (t.tipo === 'var') {
+                const Lz = Linha(); Lz.add(1, z); Lz.add(-1, t.nome);
+                por(Lz, '<= 0', 'z-trabalha');
+              }
               (zDaExigencia[ci + '|' + d] = zDaExigencia[ci + '|' + d] || []).push(z);
               // Acumula: ela responde por este posto SEM sair do dela -
               // nao desconta do cargo de origem e nao ocupa a vaga de
@@ -2041,7 +2057,10 @@ const Gerador = (function () {
       const a = ativos[idx];
       if (!a) return;
       const t = trab(a, d);
-      if (t.tipo !== 'var') return;             // dia fixo: nada a decidir
+      // dia de folga marcado a mao: nao ha o que cobrir. Dia de trabalho
+      // marcado a mao no turno da cobertura (so ai existe q, ver acima):
+      // vale a mesma conta, com "trabalha" = 1.
+      if (t.tipo === 'const' && t.valor !== 1) return;
       const L = Linha();
       qObriga[k].forEach(z => L.add(1, z));
       // "Nas folgas de quem e coberto", em OUTRO cargo: cobre o posto
@@ -2054,8 +2073,8 @@ const Gerador = (function () {
         por(L, '= ' + (1 - c0), 'cobre-folga#' + idx);
         return;
       }
-      L.add(-1, t.nome);
-      por(L, '= 0', 'cobertura-manual#' + idx);
+      const c1 = poe(L, -1, t);
+      por(L, '= ' + (-c1), 'cobertura-manual#' + idx);
     });
 
     // "Nas folgas de quem e coberto", no MESMO cargo: no dia em que a
