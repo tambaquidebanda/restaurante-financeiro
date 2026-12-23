@@ -1909,6 +1909,68 @@ function agruparSetores(setores, ctx) {
   });
 }
 
+// Setores NAO marcados que estao ligados aos marcados por alguem que
+// cobre os dois. Gerar um lado sozinho desfaz a cobertura do outro:
+// caso de 22/12/2026, a Recepcao de janeiro gerada sozinha tirou a
+// Andreia das folgas do Francisco e a Supervisao ganhou 2 diarias.
+// So conta ligacao que ainda vale a partir de `de` (a Andreia deixa de
+// cobrir a Supervisao em 07/01). Devolve [{id, nome, motivo}].
+function setoresLigadosFora(marcados, ctx, de) {
+  const setores = setoresDaUnidade();
+  const nomeSetor = {};
+  setores.forEach(s => { nomeSetor[s.id] = s.nome; });
+  const idDoSetor = {}, nomeCargo = {};
+  (ctx.cargos || []).forEach(c => { idDoSetor[c.id] = c.setor_id; nomeCargo[c.id] = c.nome; });
+  const nomePessoa = (id) => ((ctx.pessoas || []).find(p => p.id === id) || {}).nome || '';
+
+  // arestas: [setorA, setorB, quem]
+  const arestas = [];
+  (ctx.coberturas || []).forEach(cb => {
+    if (cb.historico) return;
+    if (cb.data_fim && de && cb.data_fim < de) return;
+    const p = (ctx.pessoas || []).find(x => x.id === cb.funcionario_id);
+    if (!p) return;
+    arestas.push([idDoSetor[p.cargo_id], idDoSetor[cb.cargo_id], p.nome]);
+  });
+  const vistos = {};
+  (ctx.cobertura || []).forEach(c => {
+    if (c.extra_ate && de && c.extra_ate < de) return;
+    (c.cargos_extra || []).forEach(origem => {
+      const quem = (c.extra_pessoas && c.extra_pessoas.length)
+        ? c.extra_pessoas.map(nomePessoa).filter(Boolean).join(', ')
+        : 'quem e da ' + (nomeCargo[origem] || 'outro cargo');
+      const k = c.cargo_id + '|' + origem + '|' + quem;
+      if (vistos[k]) return;
+      vistos[k] = 1;
+      arestas.push([idDoSetor[c.cargo_id], idDoSetor[origem], quem]);
+    });
+  });
+
+  // vai puxando ate nao sobrar ligacao (A liga B, B liga C)
+  const dentro = new Set(marcados);
+  const fora = [];
+  let mudou = true;
+  while (mudou) {
+    mudou = false;
+    arestas.forEach(([a, b, quem]) => {
+      if (!a || !b || a === b || !(a in nomeSetor) || !(b in nomeSetor)) return;
+      const [de1, para] = dentro.has(a) && !dentro.has(b) ? [a, b]
+        : dentro.has(b) && !dentro.has(a) ? [b, a] : [null, null];
+      if (!para) return;
+      dentro.add(para);
+      // todo mundo que liga os dois, nao so o primeiro achado
+      const todos = [...new Set(arestas
+        .filter(([x, y]) => (x === de1 && y === para) || (x === para && y === de1))
+        .map(e => e[2]).filter(Boolean))];
+      fora.push({ id: para, nome: nomeSetor[para],
+        motivo: `${nomeSetor[para]} esta ligada a ${nomeSetor[de1]}`
+          + (todos.length ? ` (${todos.join(' e ')} ${todos.length > 1 ? 'cobrem' : 'cobre'} as duas)` : '') });
+      mudou = true;
+    });
+  }
+  return fora;
+}
+
 async function rodarGerador() {
   const btn = document.getElementById('g-ok');
   const alvo = document.getElementById('g-andamento');
@@ -1919,10 +1981,29 @@ async function rodarGerador() {
   btn.disabled = true;
   btn.textContent = 'Gerando...';
 
-  const caixas = [...document.querySelectorAll('.g-setor')].filter(i => i.checked);
+  let caixas = [...document.querySelectorAll('.g-setor')].filter(i => i.checked);
   const marcados = new Set(caixas.map(i => i.value));
   if (!marcados.size) { toast('Marque ao menos um setor.', 'erro'); btn.disabled = false;
     btn.textContent = 'Gerar'; return; }
+
+  // setor ligado a outro por quem cobre os dois: vai junto, senao a
+  // cobertura do que ficou de fora se perde (ver setoresLigadosFora)
+  const ligados = setoresLigadosFora(marcados,
+    contextoGerador(manuais, marcados, de, poupa, null), de);
+  if (ligados.length) {
+    if (!confirm('Para nao desfazer quem cobre quem, preciso gerar junto:\n\n'
+        + ligados.map(l => '- ' + l.motivo).join('\n')
+        + '\n\nGerando so o que voce marcou, essa cobertura se perde e vira diaria.\n\n'
+        + 'Gerar ' + (ligados.length === 1 ? 'esse setor' : 'esses setores') + ' junto?')) {
+      btn.disabled = false; btn.textContent = 'Gerar'; return;
+    }
+    ligados.forEach(l => {
+      marcados.add(l.id);
+      const cx = [...document.querySelectorAll('.g-setor')].find(i => i.value === l.id);
+      if (cx) cx.checked = true;
+    });
+    caixas = [...document.querySelectorAll('.g-setor')].filter(i => i.checked);
+  }
 
   // setor aprovado marcado de novo: pergunta antes de refazer. A copia
   // da aprovacao continua guardada, mas o gestor tem de querer.
