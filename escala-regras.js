@@ -858,7 +858,7 @@ const Regras = (function () {
           }
         }
         doms.forEach(iso => seq.push(iso));
-        let jaDisse = false;
+        let jaDisse = false, jaAvisou = false;
         for (let i = 0; i < seq.length && !jaDisse; i++) {
           const W = seq.slice(i, i + 4);
           if (!W.some(iso => iso >= ctx.inicio)) continue;
@@ -872,8 +872,16 @@ const Regras = (function () {
           });
           const faixa = `domingos de ${dataBR(W[0]).slice(0, 5)} a ${dataBR(W[W.length - 1]).slice(0, 5)}`;
           if (folgas > 1) {
-            avisar(5, 'erro', p, W[0], `${faixa}: ${folgas} de folga. O combinado e trabalhar 3 e folgar 1.`);
-            jaDisse = true;
+            // Domingo de folga A MAIS nao fere a lei (ela pede 1 a cada 3
+            // semanas): e excecao ao rodizio, como a Kamilla adiantada
+            // para 17/01 depois do 27/12 (23/12/2026). Vira aviso, nao
+            // erro. A regra continua trabalhar 3 e folgar 1: o gerador
+            // segue com o teto de 1 por janela (domingo# no gerador) e so
+            // passa dele quando nao existe escala sem isso.
+            // um aviso so por pessoa, e ele nao cala o erro de "nenhum de
+            // folga" numa janela mais adiante
+            if (!jaAvisou) avisar(5, 'aviso', p, W[0], `${faixa}: ${folgas} de folga. Excecao ao combinado de trabalhar 3 e folgar 1.`);
+            jaAvisou = true;
           } else if (!folgas && W.length === 4 && !fora && !branco && podeFolgarDomingo(p)) {
             avisar(5, 'erro', p, W[0], `${faixa}: nenhum de folga. O combinado e trabalhar 3 e folgar 1.`);
             jaDisse = true;
