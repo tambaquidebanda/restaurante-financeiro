@@ -10,7 +10,7 @@ existem para que a proxima troca de maquina nao repita isso.
 | Arquivo | O que e |
 |---|---|
 | `backup_supabase.py` | o backup em si: le todas as tabelas pela API e salva um `.json.gz` por tabela |
-| `com.tambaquidebanda.backupsupabase.plist` | o agendamento do macOS (roda ao logar e a cada 7 dias) |
+| `com.tambaquidebanda.backupsupabase.plist` | o agendamento do macOS (roda ao logar e confere todo dia as 13:00; faz backup se o ultimo tiver 6 dias ou mais) |
 
 ## Instalar
 

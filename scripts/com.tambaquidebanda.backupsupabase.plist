@@ -16,10 +16,19 @@
     <!-- roda ao logar (recupera se o Mac estava desligado) ... -->
     <key>RunAtLoad</key>
     <true/>
-    <!-- ... e a cada 7 dias com o Mac ligado. O "auto" tem trava de 6 dias,
-         entao logar varias vezes na semana nao gera backup repetido. -->
-    <key>StartInterval</key>
-    <integer>604800</integer>
+    <!-- ... e confere todo dia as 13:00. Se o Mac estiver dormindo nessa
+         hora, roda assim que ele acordar. O "auto" tem trava de 6 dias:
+         so faz backup se o ultimo tiver 6 dias ou mais, entao na pratica
+         continua um por semana.
+         (Ate 26/12/2026 era StartInterval de 7 dias. Esse relogio nao conta
+         com o Mac dormindo e o backup ficou 19 dias sem rodar, calado.) -->
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>13</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
 
     <key>StandardOutPath</key>
     <string>/Users/wagnercarvalho/Library/Logs/backup-supabase.log</string>
