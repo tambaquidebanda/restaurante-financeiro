@@ -36,10 +36,6 @@ let APROVADOS = [];                       // setores que o gestor deu por fechad
 // rotulo: e decisao pontual daquele dia, nunca regra do dia da semana.
 let DISPENSAS = [];
 function dispensasDaEscala() { return DISPENSAS; }
-function dispensaDoDia(iso, cargoId, rotulo) {
-  return DISPENSAS.find(x => x.data === iso && x.cargo_id === cargoId
-    && String(x.rotulo || '') === String(rotulo || '')) || null;
-}
 let gradeCarregando = false;
 let gradeErro = null;
 let painel = 'problemas';                 // problemas | diarias
@@ -474,30 +470,6 @@ function diagnosticar(grade) {
 }
 
 // -------------------------------------------------------------------
-// andar de uma escala para a outra
-// -------------------------------------------------------------------
-// Procura primeiro a versao vizinha de verdade (a escala anterior pode
-// ter tamanho diferente desta). So se nao existir e que mostra a
-// janela vazia do tamanho padrao, com o botao de criar.
-async function irPeriodo(n) {
-  gradeCarregando = true; pintar();
-  try {
-    const q = sb.from('escala_versoes').select('*')
-      .eq('unidade_id', unidadeAtual).neq('status', 'arquivada');
-    const { data } = n < 0
-      ? await q.lt('data_fim', gradeIni).order('data_fim', { ascending: false }).limit(1)
-      : await q.gt('data_inicio', gradeFim).order('data_inicio', { ascending: true }).limit(1);
-    if (data && data[0]) { await carregarGrade(data[0].data_inicio); return; }
-    const sem = semanasPadrao();
-    const ini = n < 0 ? Regras.maisDias(gradeIni, -sem * 7) : Regras.maisDias(gradeFim, 1);
-    await carregarGrade({ ini, fim: Regras.maisDias(ini, sem * 7 - 1) });
-  } catch (e) {
-    gradeErro = e.message || String(e);
-    gradeCarregando = false; pintar();
-  }
-}
-
-// -------------------------------------------------------------------
 // a lista "qual escala" do cabecalho (no lugar das setas, 21/12/2026)
 // -------------------------------------------------------------------
 // Cada escala leva o nome do mes em que cai a maior parte dela: a de
@@ -558,12 +530,12 @@ function abrirCriarVersao() {
     </div>
     <p class="sub">Vai de ${dataBR(ini)} ate <strong id="nv-fim">${dataBR(Regras.maisDias(ini, semanasPadrao() * 7 - 1))}</strong>.
       A escala nao precisa caber num mes: ela pode comecar em dezembro e terminar em janeiro.
-      O padrao de semanas se muda em Cadastro &rsaquo; Configuracoes.</p>
+      O padrao de semanas se muda em Configuracoes.</p>
   `, `
     <span></span>
     <div style="display:flex;gap:10px">
       <button class="btn-sec" onclick="fecharModal()">Cancelar</button>
-      <button class="btn-pri" onclick="criarVersao()">Criar o rascunho</button>
+      <button class="btn-pri" onclick="criarVersao()">Criar a escala</button>
     </div>
   `);
 }
@@ -655,7 +627,7 @@ async function criarVersao() {
     .select().single();
   if (error) { toast('Nao criou: ' + error.message, 'erro'); return; }
   fecharModal();
-  toast('Rascunho criado.', 'ok');
+  toast('Escala criada.', 'ok');
   await carregarGrade(ini);
 }
 
@@ -800,6 +772,21 @@ function abrirDia(pid, iso) {
   `);
 }
 
+// O "Mais" da barra da grade fecha ao clicar fora dele.
+document.addEventListener('click', (e) => {
+  document.querySelectorAll('details.mais[open]').forEach(d => { if (!d.contains(e.target)) d.open = false; });
+});
+// Abre para a esquerda; se ali nao couber (tela estreita, o botao cai no
+// comeco da linha), abre para a direita.
+document.addEventListener('toggle', (e) => {
+  const d = e.target;
+  if (!d.matches || !d.matches('details.mais') || !d.open) return;
+  const m = d.querySelector('.mais-menu');
+  if (!m) return;
+  m.style.left = ''; m.style.right = '';
+  if (m.getBoundingClientRect().left < 8) { m.style.left = '0'; m.style.right = 'auto'; }
+}, true);
+
 // -------------------------------------------------------------------
 // a tela
 // -------------------------------------------------------------------
@@ -818,18 +805,22 @@ function telaGrade() {
           <button class="${vistaGrade === 'nomes' ? 'on' : ''}" onclick="trocarVista('nomes')">Quem trabalha</button>
           <button class="${vistaGrade === 'grade' ? 'on' : ''}" onclick="trocarVista('grade')">Cobertura</button>
         </span>
-        ${ehAdmin && gradeVersao ? `<button class="btn-mini" onclick="abrirEditarVersao()"
-            title="Mudar as datas desta escala">Periodo</button>` : ''}
-        ${ehAdmin && gradeVersao ? `<button class="btn-mini" onclick="abrirCopias()"
-            title="Copias de seguranca da grade">Copias</button>` : ''}
-        ${ehAdmin && gradeVersao ? `<button class="btn-mini" onclick="abrirAprovados()"
-            title="Dar um setor por fechado, para a proxima geracao nao refazer ele"
-            >Aprovados${(APROVADOS || []).length
-              ? ` (${APROVADOS.length})` : ''}</button>` : ''}
         ${gradeVersao ? `<button class="btn-sec" onclick="abrirMural()"
             title="Imprimir ou pendurar no mural">Mural</button>` : ''}
-        ${ehAdmin && gradeVersao ? `<button class="btn-sec" onclick="abrirImportar()"
-            title="Trazer a semana anterior para dentro desta escala">Importar semana</button>` : ''}
+        ${ehAdmin && gradeVersao ? `<details class="mais">
+            <summary class="btn-mini" title="Periodo, copias, setores aprovados e importar semana">Mais <span aria-hidden="true">&#9662;</span></summary>
+            <div class="mais-menu" onclick="this.parentNode.open = false">
+              <button onclick="abrirEditarVersao()"><strong>Periodo</strong>
+                <small>Mudar as datas desta escala</small></button>
+              <button onclick="abrirCopias()"><strong>Copias</strong>
+                <small>Voltar a grade como estava antes</small></button>
+              <button onclick="abrirAprovados()"><strong>Aprovados${(APROVADOS || []).length
+                  ? ` (${APROVADOS.length})` : ''}</strong>
+                <small>Setor fechado: o Gerar escala nao refaz</small></button>
+              <button onclick="abrirImportar()"><strong>Importar semana</strong>
+                <small>Trazer a semana anterior para esta escala</small></button>
+            </div>
+          </details>` : ''}
         ${ehAdmin && gradeVersao ? '<button class="btn-pri" onclick="abrirGerador()">Gerar escala</button>' : ''}
       </div>
     </div>`;
@@ -840,8 +831,8 @@ function telaGrade() {
   if (!gradeVersao) {
     return cabecalho + `<div class="vazio" style="text-align:left">
       <strong>Nao existe escala de ${dataBR(gradeIni)} a ${dataBR(gradeFim)} nesta unidade.</strong><br><br>
-      O rascunho comeca vazio e voce preenche dia a dia. Nada fica publicado
-      enquanto estiver como rascunho.<br><br>
+      A escala comeca vazia: use o Gerar escala ou preencha dia a dia.
+      Quem abre esta tela ve a escala assim que ela for criada.<br><br>
       ${ehAdmin ? '<button class="btn-pri" onclick="abrirCriarVersao()">Criar escala</button>'
                 : 'Peca ao administrador para criar.'}</div>`;
   }

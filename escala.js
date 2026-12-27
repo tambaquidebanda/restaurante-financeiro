@@ -34,19 +34,25 @@ const APELIDO_UNIDADE = {
   '6696a0dc-71f9-4a98-bdb4-42d9dd989cb1': 'Parque 10',
 };
 
-// Menu em dois niveis: em cima o assunto, em baixo a tela.
+// Menu em dois niveis: em cima o assunto, em baixo a tela. Assunto com
+// uma tela so (Escala, Configuracoes) aparece direto, sem grupo.
+// Os ids das abas nao mudam: o navegador guarda a ultima aberta por eles.
 const MENUS = [
   { id: 'escala', rotulo: 'Escala', icone: 'fa-calendar-days', abas: [
-      { id: 'grade', rotulo: 'Grade', icone: 'fa-table-cells' },
+      { id: 'grade', rotulo: 'Escala', icone: 'fa-calendar-days' },
   ]},
-  { id: 'cadastro', rotulo: 'Cadastro', icone: 'fa-folder-open', abas: [
+  { id: 'pessoas', rotulo: 'Pessoas', icone: 'fa-users', abas: [
       { id: 'equipe',    rotulo: 'Equipe',          icone: 'fa-users' },
+      { id: 'quemcobre', rotulo: 'Quem cobre quem', icone: 'fa-people-arrows' },
+  ]},
+  { id: 'funcionamento', rotulo: 'Funcionamento', icone: 'fa-store', abas: [
       { id: 'setores',   rotulo: 'Setores',         icone: 'fa-layer-group' },
       { id: 'cargos',    rotulo: 'Cargos',          icone: 'fa-id-badge' },
       { id: 'turnos',    rotulo: 'Turnos',          icone: 'fa-clock' },
-      { id: 'cobertura', rotulo: 'Cobertura',       icone: 'fa-user-check' },
-      { id: 'quemcobre', rotulo: 'Quem cobre quem', icone: 'fa-people-arrows' },
-      { id: 'feriados',  rotulo: 'Feriados',        icone: 'fa-umbrella-beach' },
+      { id: 'cobertura', rotulo: 'Gente por dia',   icone: 'fa-user-check' },
+      { id: 'feriados',  rotulo: 'Feriados e dias especiais', icone: 'fa-umbrella-beach' },
+  ]},
+  { id: 'config', rotulo: 'Configuracoes', icone: 'fa-gear', abas: [
       { id: 'config',    rotulo: 'Configuracoes',   icone: 'fa-gear' },
   ]},
 ];
@@ -259,6 +265,11 @@ function trocarUnidade() {
 // item ativo marcado. O grupo do assunto aberto nunca aparece fechado.
 function pintarAbas() {
   document.getElementById('menus').innerHTML = MENUS.map(g => {
+    if (g.abas.length === 1) {
+      const a = g.abas[0];
+      return `<button class="sb-item sb-solto ${a.id === abaAtual ? 'ativa' : ''}"
+        onclick="irPara('${a.id}')"><i class="fas ${a.icone}"></i><span>${a.rotulo}</span></button>`;
+    }
     const fechado = gruposFechados.has(g.id) && g.id !== menuAtual;
     return `<div class="sb-grupo ${fechado ? 'fechado' : ''}">
       <button class="sb-grupo-topo" onclick="alternarGrupo('${g.id}')">
@@ -283,14 +294,6 @@ function alternarGrupo(id) {
     menuAtual = (MENUS.find(g => g.id !== id) || {}).id || menuAtual;
   }
   pintarAbas();
-}
-
-function irParaMenu(id) {
-  menuAtual = id;
-  gruposFechados.delete(id);
-  abaAtual = MENUS.find(x => x.id === id).abas[0].id;
-  lembrarAba();
-  pintarAbas(); abrirAba();
 }
 
 function irPara(id) {
@@ -1588,7 +1591,7 @@ function telaCargos() {
       Sem nenhuma exigencia, o gerador nao tem alvo: nao escala ninguem para esse cargo
       e <strong>nao aponta falta</strong>. Sao ${sem.reduce((a, c) => a + (c.pessoas_previstas || 0), 0)}
       posto(s) que ficariam de fora da escala.
-      ${ehAdmin ? 'Va na aba <strong>Cobertura</strong> e crie a exigencia.' : ''}</div>` : ''}
+      ${ehAdmin ? 'Va em <strong>Funcionamento &rsaquo; Gente por dia</strong> e crie a exigencia.' : ''}</div>` : ''}
     <div class="sub">A cobertura minima e sempre por cargo: "1 churrasqueiro no almoco" e exigencia
       de cargo, uma cozinheira nao substitui. O setor so agrupa. O quadro previsto e o numero do
       acordo; a diferenca para o contratado e o que a escala cobre com diaria.</div>
@@ -2118,6 +2121,7 @@ function telaCobertura() {
   }).join('');
 
   return `
+    <div class="linha-tit"><h2 class="disp">Gente por dia</h2></div>
     <div class="sub">Cada linha e uma <strong>exigencia</strong>: quantas pessoas o cargo precisa
       naquele dia, e quais turnos contam para atender. Mais de um turno pode atender a mesma
       exigencia — e o caso do caixa, onde o diurno e coberto pela pessoa das 08:00 nos dias dela
@@ -2997,7 +3001,7 @@ function abrirQuemCobre(id) {
   const marcados = new Set(c?.dias_semana || []);
   const trab = turnosParaCobrir(c?.unidade_id || unidadeAtual);
 
-  modal(c ? 'Cobertura' : 'Nova cobertura', `
+  modal(c ? 'Quem cobre quem' : 'Nova: quem cobre quem', `
     <div class="campos">
       <div class="campo largo"><label>Quem cobre</label>
         <select id="qc-quem">${gente.map(p => `<option value="${p.id}"

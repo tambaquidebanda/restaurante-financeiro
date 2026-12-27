@@ -537,10 +537,6 @@ function codigoDeFolga() {
   return t ? t.codigo : 'F';
 }
 
-function tirarDoDia(pid, iso) {
-  porCodigo(pid, iso, codigoDeFolga());
-}
-
 function abrirIncluir(cargoId, iso) {
   const c = cargoDe(cargoId);
   const fora = equipeDaJanela()
