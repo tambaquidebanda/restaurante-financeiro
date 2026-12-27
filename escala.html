@@ -268,6 +268,19 @@
     .campo textarea { min-height: 70px; resize: vertical; }
     .campo.largo { grid-column: 1 / -1; }
     .campos .campos { grid-column: 1 / -1; }
+    /* ficha da pessoa em blocos que abrem e fecham */
+    .ficha-bloco { border: 1px solid var(--borda); border-radius: 12px; padding: 0 14px; background: var(--card); }
+    .ficha-bloco > summary { list-style: none; cursor: pointer; display: flex; align-items: center;
+      gap: 10px; min-height: 48px; font: 700 16px Archivo, 'Source Sans 3', sans-serif; color: var(--tinta); }
+    .ficha-bloco > summary::-webkit-details-marker { display: none; }
+    .ficha-bloco > summary::before { content: '\25B8'; font-size: 13px; color: var(--tinta2);
+      transition: transform .15s ease; }
+    .ficha-bloco[open] > summary::before { transform: rotate(90deg); }
+    .ficha-bloco[open] > summary { border-bottom: 1px solid var(--borda); margin-bottom: 12px; }
+    .ficha-bloco > summary .resumo { margin-left: auto; font: 400 13px 'Source Sans 3', sans-serif;
+      color: var(--tinta2); text-align: right; }
+    .ficha-bloco > .campos { padding-bottom: 14px; }
+    @media (prefers-reduced-motion: reduce) { .ficha-bloco > summary::before { transition: none; } }
     .folha td.c.cobrindo { background: #fff4e6; }
     .folha .h.cob { display: block; font-weight: 700; color: #a2560a;
                     font-size: 8.5px; letter-spacing: .01em; }

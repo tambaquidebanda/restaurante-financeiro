@@ -694,259 +694,303 @@ async function abrirPessoa(id) {
   // mudanca de cargo: marcada (ainda nao chegou) ou ja passada (historico)
   const mud = mudancaDeCargo(f);
   apagarHistCargo = false;
+  // Blocos da ficha. Situacao abre sozinha so para quem nao esta ativo ou
+  // tem atestado; Mais opcoes comeca fechado e diz no titulo o que esta
+  // preenchido la dentro, para nada ficar escondido sem aviso.
+  const rotSituacao = { ativo: 'Ativo', ferias: 'De ferias', afastado: 'Afastado', desligado: 'Desligado' };
+  const comAtestado = !!(f && (f.atestado_inicio || f.atestado_fim));
+  const situacaoAberta = !!(f && ((f.status && f.status !== 'ativo') || comAtestado));
+  const situacaoResumo = (rotSituacao[f?.status || 'ativo'] || f?.status || '')
+    + (comAtestado ? ' · com atestado' : '');
+  const rodizioMarcado = (() => {
+    let r = f?.folgas_rodizio;
+    if (typeof r === 'string') { try { r = JSON.parse(r); } catch (e) { r = null; } }
+    return !!(r && (r.semanas || []).some(s => s && s.length));
+  })();
+  const maisPreenchidos = [
+    f?.hora_limite && 'nao sai depois de ' + hhmm(f.hora_limite),
+    f?.carrega_mesa && 'carrega mesa',
+    f?.grupo_festa && 'grupo de fim de ano',
+    rodizioMarcado && 'folgas fixas',
+  ].filter(Boolean);
 
   modal(f ? esc(nomeExibido(f.nome_completo || f.nome)) : 'Nova pessoa', `
-    <div class="campos">
-      <div class="campo largo">
-        <label>Nome completo (folha)</label>
-        <input id="p-nome-completo" value="${esc(f?.nome_completo || '')}"
-               placeholder="como esta na carteira e na folha de colaboradores">
-      </div>
-      <div class="campo largo">
-        <label>Nome na escala</label>
-        <input id="p-nome" value="${esc(f?.nome || '')}" placeholder="nome curto">
-        <small class="dica">E este que aparece na grade, no mural e na impressao.
-          Deixe curto: nome completo nao cabe no quadradinho.</small>
-      </div>
-      <div class="campo largo">
-        <label>Funcao na folha</label>
-        <input id="p-funcao" value="${esc(f?.funcao || '')}"
-               placeholder="ex.: AUXILIAR DE COZINHA JUNIOR II">
-        <small class="dica">So registro do RH, com o nivel do plano de cargos.
-          Quem manda na escala e o cargo escolhido abaixo.</small>
-      </div>
-      <div class="campo">
-        <label>Unidade</label>
-        <select id="p-unidade" onchange="mudouUnidadeDaPessoa()">
-          ${UNIDADES.map(u => `<option value="${u.id}" ${uniDela === u.id ? 'selected' : ''}>${esc(nomeUnidade(u.id))}</option>`).join('')}
-        </select>
-      </div>
-      <div class="campo">
-        <label>Cargo</label>
-        <select id="p-cargo" onchange="mudouEscala()">${cargosParaPessoa(uniDela, mud.marcada ? mud.de : f?.cargo_id)}</select>
-      </div>
-      ${temCargoAnterior() ? `<div class="campo largo" id="box-cargo-novo">
-        <label>Mudanca de cargo marcada</label>
-        <div class="par-data">
-          <select id="p-cargo-novo" onchange="mudouEscala()">${cargosParaPessoa(uniDela, mud.marcada ? mud.para : null)
-            .replace('&mdash; sem cargo &mdash;', 'nenhuma mudanca marcada')}</select>
-          <span>a partir de</span>
-          <input type="date" id="p-cargo-desde" value="${mud.marcada ? mud.desde : ''}">
-          <button type="button" class="btn-lixo" onclick="limparMudancaCargo()"
-                  title="Desmarcar a mudanca">&times;</button>
+    <details class="ficha-bloco" data-bloco="dados" open>
+      <summary><span>Dados</span></summary>
+      <div class="campos">
+        <div class="campo largo">
+          <label>Nome completo (folha)</label>
+          <input id="p-nome-completo" value="${esc(f?.nome_completo || '')}"
+                 placeholder="como esta na carteira e na folha de colaboradores">
         </div>
-        <small class="dica">Marque antes de a mudanca acontecer. Ate a vespera ela fica no
-          Cargo de cima; dessa data em diante aparece, conta e sai impressa no cargo novo.
-          A escala de antes continua no cargo antigo (o registro que o RH consulta).
-          Escala e turnos mais abaixo ja sao os do cargo novo.</small>
-        ${mud.passada ? `<small class="dica" id="dica-hist-cargo">Mudou de cargo em ${dataBR(mud.desde)}:
-          ate ${dataBR(f.cargo_anterior_ate)} era ${esc(cargoDe(mud.de)?.nome || '?')} - a escala
-          desses dias continua nesse cargo.
-          <a href="#" onclick="apagarHistoricoCargo();return false">apagar</a></small>` : ''}
-      </div>` : ''}
-      <div class="campo largo" id="p-aviso-uni"
-           style="display:${uniDela === unidadeAtual ? 'none' : 'block'}">
-        <div class="vazio aviso" style="text-align:left">Esta pessoa fica em
-          <strong>outra unidade</strong>, nao na que voce tem aberta. Ao salvar ela sai
-          desta tela e passa a aparecer la. A escala ja feita nao se mexe: dia lancado
-          continua no banco.</div>
-      </div>
-      <div class="campo">
-        <label>Tipo de contrato</label>
-        <select id="p-contrato" onchange="mudouContrato()">
-          ${[['efetivo', 'Efetivo'], ['experiencia', 'Experiencia'], ['diarista', 'Diarista']]
-            .concat(temContrato() || f?.tipo_contrato === 'temporario' ? [['temporario', 'Temporario']] : [])
-            .map(([v, r]) => `<option value="${v}" ${(f?.tipo_contrato || 'efetivo') === v ? 'selected' : ''}>${r}</option>`).join('')}
-        </select>
-      </div>
-      <div class="campo">
-        <label>Situacao</label>
-        <select id="p-status" onchange="mudouStatus()">
-          ${[['ativo', 'Ativo'], ['ferias', 'De ferias'], ['afastado', 'Afastado'], ['desligado', 'Desligado']]
-            .map(([v, r]) => `<option value="${v}" ${(f?.status || 'ativo') === v ? 'selected' : ''}>${r}</option>`).join('')}
-        </select>
-      </div>
-      ${temContrato() ? `<div class="campo largo" id="box-contrato">
-        <label>Periodo do contrato temporario</label>
-        <div class="par-data">
-          <input type="date" id="p-contr-ini" value="${esc(f?.contrato_inicio || '')}">
-          <span>ate</span>
-          <input type="date" id="p-contr-fim" value="${esc(f?.contrato_fim || '')}">
+        <div class="campo largo">
+          <label>Nome na escala</label>
+          <input id="p-nome" value="${esc(f?.nome || '')}" placeholder="nome curto">
+          <small class="dica">E este que aparece na grade, no mural e na impressao.
+            Deixe curto: nome completo nao cabe no quadradinho.</small>
         </div>
-        <small class="dica">Antes do inicio e depois do fim ela aparece na escala como
-          <strong>SC (sem contrato)</strong> e o gerador nao escala; se o contrato nao pega
-          o periodo da escala, ela nem aparece. Renovou: mude a data final.
-          O inicio pode ficar em branco se ela ja esta trabalhando.</small>
-      </div>` : ''}
-      <div class="campo largo" id="box-afast">
-        <label>Periodo de afastamento</label>
-        <div class="par-data">
-          <input type="date" id="p-afast-ini" value="${esc(f?.ferias_inicio || '')}">
-          <span>ate</span>
-          <input type="date" id="p-afast-fim" value="${esc(f?.ferias_fim || '')}">
-          <button type="button" class="btn-lixo" onclick="limparAfastamento()"
-                  title="Apagar as datas">&times;</button>
+        <div class="campo largo">
+          <label>Funcao na folha</label>
+          <input id="p-funcao" value="${esc(f?.funcao || '')}"
+                 placeholder="ex.: AUXILIAR DE COZINHA JUNIOR II">
+          <small class="dica">So registro do RH, com o nivel do plano de cargos.
+            Quem manda na escala e o cargo escolhido abaixo.</small>
         </div>
-        <small class="dica" id="dica-afast"></small>
-        <label style="margin-top:8px">Motivo do afastamento</label>
-        <select id="p-afast-tipo">
-          <option value="" ${!f?.afastamento_tipo ? 'selected' : ''}>Comum (atestado) &mdash; aparece como AT</option>
-          <option value="inss" ${f?.afastamento_tipo === 'inss' ? 'selected' : ''}>Afastamento INSS, sem previsao de volta &mdash; aparece como AF</option>
-          <option value="outros" ${f?.afastamento_tipo === 'outros' ? 'selected' : ''}>Outros, sem previsao de volta &mdash; aparece como AF</option>
-        </select>
-        <small class="dica">No afastamento pelo INSS ou em Outros basta a data de inicio (ou nenhuma).
-          A pessoa aparece na escala como AF, nao conta na equipe e nao gera aviso.
-          Vale para a situacao <strong>Afastado</strong>.</small>
-      </div>
-      ${temAtestado() ? `<div class="campo largo" id="box-atestado">
-        <label>Atestado</label>
-        <div class="par-data">
-          <input type="date" id="p-atest-ini" value="${esc(f?.atestado_inicio || '')}">
-          <span>ate</span>
-          <input type="date" id="p-atest-fim" value="${esc(f?.atestado_fim || '')}">
-          <button type="button" class="btn-lixo" onclick="limparAtestado()"
-                  title="Apagar as datas">&times;</button>
+        <div class="campo">
+          <label>Unidade</label>
+          <select id="p-unidade" onchange="mudouUnidadeDaPessoa()">
+            ${UNIDADES.map(u => `<option value="${u.id}" ${uniDela === u.id ? 'selected' : ''}>${esc(nomeUnidade(u.id))}</option>`).join('')}
+          </select>
         </div>
-        <small class="dica">Nesses dias ela aparece como AT e o gerador nao escala. Nao precisa
-          mudar a situacao: vale mesmo para quem esta Ativo ou tem ferias marcadas.
-          Se cair dentro das ferias, nesses dias fica FE.</small>
-      </div>` : ''}
-      <div class="campo" id="box-escala">
-        <label>Escala</label>
-        <select id="p-escala" onchange="mudouEscala()"
-                ${cargoDe(f?.cargo_id)?.tipo_escala ? 'disabled' : ''}>
-          <option value="5x2" ${(f?.tipo_escala || '5x2') === '5x2' ? 'selected' : ''}>5x2 — 5 dias, 2 folgas</option>
-          <option value="4x3" ${f?.tipo_escala === '4x3' ? 'selected' : ''}>4x3 — 4 dias, 3 folgas</option>
-          <option value="ate4" ${f?.tipo_escala === 'ate4' ? 'selected' : ''}>Ate 4 dias — no maximo 4 dias, com folga extra</option>
-          <option value="12x36" ${f?.tipo_escala === '12x36' ? 'selected' : ''}>12x36 — trabalha um dia, folga o seguinte</option>
-        </select>
-        <small class="dica" id="dica-escala"></small>
-      </div>
-      <div class="campo" id="box-grupo">
-        <label>Grupo de dias (folga junto)</label>
-        <input id="p-grupo" list="lista-grupos" value="${esc(f?.grupo_dias || '')}"
-               placeholder="ex.: Almoco">
-        <datalist id="lista-grupos">
-          ${gruposUsados().map(g => `<option value="${esc(g)}">`).join('')}
-        </datalist>
-        <small class="dica">Quem tem o mesmo grupo o gerador tenta botar para
-          trabalhar e folgar nos mesmos dias. Diz o DIA, nao a hora de entrada:
-          a hora e o Turno de sempre, logo ao lado.</small>
-      </div>
-      <div class="campo" id="box-turno">
-        <label>Turno de sempre</label>
-        <select id="p-turno">
-          <option value="">—</option>
-          ${turnosTrab.map(t => `<option value="${t.codigo}" ${f?.turno_padrao === t.codigo ? 'selected' : ''}>${esc(t.codigo)} — ${esc(t.nome)} ${hhmm(t.hora_inicio)} as ${hhmm(t.hora_fim)}</option>`).join('')}
-        </select>
-        ${(() => {
-          const s = setorDe(cargoDe(f?.cargo_id)?.setor_id);
-          return s?.rodizio_turno
-            ? `<small class="dica">O setor <strong>${esc(s.nome)}</strong> esta em rodizio
-                 da hora de entrada: o gerador escolhe o horario dia a dia e nao usa este
-                 campo. Ele fica guardado e volta a valer se o rodizio for desligado.</small>`
-            : '';
-        })()}
-      </div>
-      <div class="campo">
-        <label>Telefone</label>
-        <input id="p-telefone" value="${esc(f?.telefone || '')}" placeholder="(92) 90000-0000">
-      </div>
-      <div class="campo">
-        <label>Data de admissao</label>
-        <input type="date" id="p-admissao" value="${esc(f?.data_admissao || '')}">
-      </div>
-      <div class="campo" id="box-fixo">
-        <label>Turno fixo</label>
-        <select id="p-fixo">
-          <option value="">— o gerador escolhe —</option>
-          ${turnosTrab.map(t => `<option value="${t.codigo}" ${f?.turno_fixo === t.codigo ? 'selected' : ''}>${esc(t.codigo)} — ${hhmm(t.hora_inicio)} as ${hhmm(t.hora_fim)}</option>`).join('')}
-        </select>
-      </div>
-      <div class="campo">
-        <label>Nao pode sair depois de</label>
-        <input type="time" id="p-limite" value="${hhmm(f?.hora_limite)}">
-      </div>
-      <div class="campo">
-        <label>Carga pesada</label>
-        <label class="check" style="margin-top:8px">
-          <input type="checkbox" id="p-carrega" ${f?.carrega_mesa ? 'checked' : ''}>
-          <span>Pode <strong>carregar mesa</strong></span>
-        </label>
-        <div class="sub">Marque quem realmente pode pegar peso. Na cobertura voce diz
-          quantas dessas cada turma precisa ter, e o gerador nunca monta um turno com
-          menos do que isso.</div>
-      </div>
-      <div class="campo largo">
-        <label>Turnos que ela pode receber</label>
-        <div style="display:flex;flex-wrap:wrap;gap:12px;padding-top:4px">
-          ${turnosTrab.map(t => `<label class="check" style="font-size:15px">
-            <input type="checkbox" class="p-turno-ok" value="${esc(t.codigo)}"
-                   ${(f?.turnos_permitidos || []).includes(t.codigo) ? 'checked' : ''}>
-            <span><span class="cod" style="background:${esc(t.cor || '#78857f')}">${esc(t.codigo)}</span>
-              ${esc(t.nome)}${t.especial ? ' <strong>(de pessoa nomeada)</strong>' : ''}</span>
-          </label>`).join('')}
+        <div class="campo">
+          <label>Cargo</label>
+          <select id="p-cargo" onchange="mudouEscala()">${cargosParaPessoa(uniDela, mud.marcada ? mud.de : f?.cargo_id)}</select>
         </div>
-        <div class="sub" style="margin-top:4px">Nenhum marcado = so o <strong>turno padrao</strong>
-          dela, ali em cima. Marque aqui quando ela puder fazer mais de um horario
-          (a aux. de cozinha que cobre a chefe no Intermediario, por exemplo) -
-          e entao marque tambem o horario normal dela, senao ele sai da lista.
-          Os turnos <strong>de pessoa nomeada</strong> (C, D, L) so saem para quem estiver marcado
-          aqui: marque a aux. de cozinha que cobre a chefe (C), a cozinheira folguista do
-          delivery (D) e os despachantes do delivery que cobrem a loja (L).</div>
-      </div>
-      <div class="campo largo">
-        <label>Pode folgar em</label>
-        <div style="display:flex;flex-wrap:wrap;gap:10px;padding-top:4px">
-          ${DIAS.map((d, i) => `<label class="check" style="font-size:15px">
-            <input type="checkbox" class="p-folga" value="${i}" ${(f?.dias_folga_permitidos || []).includes(i) ? 'checked' : ''}>
-            <span>${d}</span></label>`).join('')}
+        ${temCargoAnterior() ? `<div class="campo largo" id="box-cargo-novo">
+          <label>Mudanca de cargo marcada</label>
+          <div class="par-data">
+            <select id="p-cargo-novo" onchange="mudouEscala()">${cargosParaPessoa(uniDela, mud.marcada ? mud.para : null)
+              .replace('&mdash; sem cargo &mdash;', 'nenhuma mudanca marcada')}</select>
+            <span>a partir de</span>
+            <input type="date" id="p-cargo-desde" value="${mud.marcada ? mud.desde : ''}">
+            <button type="button" class="btn-lixo" onclick="limparMudancaCargo()"
+                    title="Desmarcar a mudanca">&times;</button>
+          </div>
+          <small class="dica">Marque antes de a mudanca acontecer. Ate a vespera ela fica no
+            Cargo de cima; dessa data em diante aparece, conta e sai impressa no cargo novo.
+            A escala de antes continua no cargo antigo (o registro que o RH consulta).
+            Escala e turnos mais abaixo ja sao os do cargo novo.</small>
+          ${mud.passada ? `<small class="dica" id="dica-hist-cargo">Mudou de cargo em ${dataBR(mud.desde)}:
+            ate ${dataBR(f.cargo_anterior_ate)} era ${esc(cargoDe(mud.de)?.nome || '?')} - a escala
+            desses dias continua nesse cargo.
+            <a href="#" onclick="apagarHistoricoCargo();return false">apagar</a></small>` : ''}
+        </div>` : ''}
+        <div class="campo largo" id="p-aviso-uni"
+             style="display:${uniDela === unidadeAtual ? 'none' : 'block'}">
+          <div class="vazio aviso" style="text-align:left">Esta pessoa fica em
+            <strong>outra unidade</strong>, nao na que voce tem aberta. Ao salvar ela sai
+            desta tela e passa a aparecer la. A escala ja feita nao se mexe: dia lancado
+            continua no banco.</div>
         </div>
-        <div class="sub" style="margin-top:4px">Nenhum marcado = pode folgar em qualquer dia.</div>
+        <div class="campo">
+          <label>Tipo de contrato</label>
+          <select id="p-contrato" onchange="mudouContrato()">
+            ${[['efetivo', 'Efetivo'], ['experiencia', 'Experiencia'], ['diarista', 'Diarista']]
+              .concat(temContrato() || f?.tipo_contrato === 'temporario' ? [['temporario', 'Temporario']] : [])
+              .map(([v, r]) => `<option value="${v}" ${(f?.tipo_contrato || 'efetivo') === v ? 'selected' : ''}>${r}</option>`).join('')}
+          </select>
+        </div>
+        ${temContrato() ? `<div class="campo largo" id="box-contrato">
+          <label>Periodo do contrato temporario</label>
+          <div class="par-data">
+            <input type="date" id="p-contr-ini" value="${esc(f?.contrato_inicio || '')}">
+            <span>ate</span>
+            <input type="date" id="p-contr-fim" value="${esc(f?.contrato_fim || '')}">
+          </div>
+          <small class="dica">Antes do inicio e depois do fim ela aparece na escala como
+            <strong>SC (sem contrato)</strong> e o gerador nao escala; se o contrato nao pega
+            o periodo da escala, ela nem aparece. Renovou: mude a data final.
+            O inicio pode ficar em branco se ela ja esta trabalhando.</small>
+        </div>` : ''}
+        <div class="campo">
+          <label>Data de admissao</label>
+          <input type="date" id="p-admissao" value="${esc(f?.data_admissao || '')}">
+        </div>
+        <div class="campo">
+          <label>Telefone</label>
+          <input id="p-telefone" value="${esc(f?.telefone || '')}" placeholder="(92) 90000-0000">
+        </div>
+        <div class="campo largo">
+          <label>Observacao</label>
+          <textarea id="p-obs">${esc(f?.observacao || '')}</textarea>
+          <div class="sub">Aparece so nesta tela. Nao escreva aqui motivo de saude nem assunto
+            pessoal de ninguem: para horario restrito, use o turno fixo acima, que guarda o horario
+            e nao guarda a razao.</div>
+        </div>
       </div>
-      <div class="campo">
-        <label>Folgas emendadas</label>
-        <select id="p-emendada">
-          ${[['preferencia', 'Preferencia (juntas se der)'], ['obrigatorio', 'Obrigatorio (sempre juntas)'], ['indiferente', 'Indiferente']]
-            .map(([v, r]) => `<option value="${v}" ${(f?.folga_emendada || 'preferencia') === v ? 'selected' : ''}>${r}</option>`).join('')}
-        </select>
-        <div class="sub">As 2 folgas da semana uma ao lado da outra.</div>
+    </details>
+    <details class="ficha-bloco" data-bloco="situacao" ${situacaoAberta ? 'open' : ''}>
+      <summary><span>Situacao</span><span class="resumo">${esc(situacaoResumo)}</span></summary>
+      <div class="campos">
+        <div class="campo">
+          <label>Situacao</label>
+          <select id="p-status" onchange="mudouStatus()">
+            ${[['ativo', 'Ativo'], ['ferias', 'De ferias'], ['afastado', 'Afastado'], ['desligado', 'Desligado']]
+              .map(([v, r]) => `<option value="${v}" ${(f?.status || 'ativo') === v ? 'selected' : ''}>${r}</option>`).join('')}
+          </select>
+        </div>
+        <div class="campo largo" id="box-afast">
+          <label>Periodo de afastamento</label>
+          <div class="par-data">
+            <input type="date" id="p-afast-ini" value="${esc(f?.ferias_inicio || '')}">
+            <span>ate</span>
+            <input type="date" id="p-afast-fim" value="${esc(f?.ferias_fim || '')}">
+            <button type="button" class="btn-lixo" onclick="limparAfastamento()"
+                    title="Apagar as datas">&times;</button>
+          </div>
+          <small class="dica" id="dica-afast"></small>
+          <label style="margin-top:8px">Motivo do afastamento</label>
+          <select id="p-afast-tipo">
+            <option value="" ${!f?.afastamento_tipo ? 'selected' : ''}>Comum (atestado) &mdash; aparece como AT</option>
+            <option value="inss" ${f?.afastamento_tipo === 'inss' ? 'selected' : ''}>Afastamento INSS, sem previsao de volta &mdash; aparece como AF</option>
+            <option value="outros" ${f?.afastamento_tipo === 'outros' ? 'selected' : ''}>Outros, sem previsao de volta &mdash; aparece como AF</option>
+          </select>
+          <small class="dica">No afastamento pelo INSS ou em Outros basta a data de inicio (ou nenhuma).
+            A pessoa aparece na escala como AF, nao conta na equipe e nao gera aviso.
+            Vale para a situacao <strong>Afastado</strong>.</small>
+        </div>
+        ${temAtestado() ? `<div class="campo largo" id="box-atestado">
+          <label>Atestado</label>
+          <div class="par-data">
+            <input type="date" id="p-atest-ini" value="${esc(f?.atestado_inicio || '')}">
+            <span>ate</span>
+            <input type="date" id="p-atest-fim" value="${esc(f?.atestado_fim || '')}">
+            <button type="button" class="btn-lixo" onclick="limparAtestado()"
+                    title="Apagar as datas">&times;</button>
+          </div>
+          <small class="dica">Nesses dias ela aparece como AT e o gerador nao escala. Nao precisa
+            mudar a situacao: vale mesmo para quem esta Ativo ou tem ferias marcadas.
+            Se cair dentro das ferias, nesses dias fica FE.</small>
+        </div>` : ''}
       </div>
-      <div class="campo">
-        <label>Grupo de fim de ano</label>
-        <select id="p-grupo-festa">
-          ${[['', 'Pelo turno de sempre'], ['natal', 'Natal (24 e 25/12)'], ['ano_novo', 'Ano Novo (31/12 e 01/01)']]
-            .map(([v, r]) => `<option value="${v}" ${(f?.grupo_festa || '') === v ? 'selected' : ''}>${r}</option>`).join('')}
-        </select>
-        <div class="sub">Pelo turno: quem e do jantar trabalha no Natal, quem e do almoco
-          no Ano Novo. Escolha o outro grupo para quem cobre alguem: as duas pessoas
-          nunca ficam no mesmo grupo.</div>
-      </div>
-      <div class="campo largo">
-        <label>Folgas fixas em rodizio</label>
-        ${(() => {
-          const r = (() => { let r = f?.folgas_rodizio; if (typeof r === 'string') { try { r = JSON.parse(r); } catch (e) { r = null; } } return r || {}; })();
-          const sem = r.semanas || [];
-          const linha = (k) => `<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding-top:4px">
-            <span style="min-width:72px">Semana ${k + 1}</span>
+    </details>
+    <details class="ficha-bloco" data-bloco="trabalho" open>
+      <summary><span>Como trabalha</span></summary>
+      <div class="campos">
+        <div class="campo" id="box-escala">
+          <label>Escala</label>
+          <select id="p-escala" onchange="mudouEscala()"
+                  ${cargoDe(f?.cargo_id)?.tipo_escala ? 'disabled' : ''}>
+            <option value="5x2" ${(f?.tipo_escala || '5x2') === '5x2' ? 'selected' : ''}>5x2 — 5 dias, 2 folgas</option>
+            <option value="4x3" ${f?.tipo_escala === '4x3' ? 'selected' : ''}>4x3 — 4 dias, 3 folgas</option>
+            <option value="ate4" ${f?.tipo_escala === 'ate4' ? 'selected' : ''}>Ate 4 dias — no maximo 4 dias, com folga extra</option>
+            <option value="12x36" ${f?.tipo_escala === '12x36' ? 'selected' : ''}>12x36 — trabalha um dia, folga o seguinte</option>
+          </select>
+          <small class="dica" id="dica-escala"></small>
+        </div>
+        <div class="campo" id="box-grupo">
+          <label>Grupo de dias (folga junto)</label>
+          <input id="p-grupo" list="lista-grupos" value="${esc(f?.grupo_dias || '')}"
+                 placeholder="ex.: Almoco">
+          <datalist id="lista-grupos">
+            ${gruposUsados().map(g => `<option value="${esc(g)}">`).join('')}
+          </datalist>
+          <small class="dica">Quem tem o mesmo grupo o gerador tenta botar para
+            trabalhar e folgar nos mesmos dias. Diz o DIA, nao a hora de entrada:
+            a hora e o Turno de sempre, logo ao lado.</small>
+        </div>
+        <div class="campo" id="box-turno">
+          <label>Turno de sempre</label>
+          <select id="p-turno">
+            <option value="">—</option>
+            ${turnosTrab.map(t => `<option value="${t.codigo}" ${f?.turno_padrao === t.codigo ? 'selected' : ''}>${esc(t.codigo)} — ${esc(t.nome)} ${hhmm(t.hora_inicio)} as ${hhmm(t.hora_fim)}</option>`).join('')}
+          </select>
+          <small class="dica">O horario dela. O gerador so usa outro se ela estiver em
+            rodizio, na 12x36 ou com mais turnos marcados em "Turnos que ela pode receber".
+            Posto a mao em outro horario, vira aviso.</small>
+          ${(() => {
+            const s = setorDe(cargoDe(f?.cargo_id)?.setor_id);
+            return s?.rodizio_turno
+              ? `<small class="dica">O setor <strong>${esc(s.nome)}</strong> esta em rodizio
+                   da hora de entrada: o gerador escolhe o horario dia a dia e nao usa este
+                   campo. Ele fica guardado e volta a valer se o rodizio for desligado.</small>`
+              : '';
+          })()}
+        </div>
+        <div class="campo" id="box-fixo">
+          <label>Turno fixo</label>
+          <select id="p-fixo">
+            <option value="">— o gerador escolhe —</option>
+            ${turnosTrab.map(t => `<option value="${t.codigo}" ${f?.turno_fixo === t.codigo ? 'selected' : ''}>${esc(t.codigo)} — ${hhmm(t.hora_inicio)} as ${hhmm(t.hora_fim)}</option>`).join('')}
+          </select>
+          <small class="dica">Trava: ela nunca recebe outro horario, nem no rodizio nem com
+            a lista de turnos. Posto a mao em outro horario, vira erro. Use para horario
+            restrito. Em branco, vale o Turno de sempre.</small>
+        </div>
+        <div class="campo largo">
+          <label>Turnos que ela pode receber</label>
+          <div style="display:flex;flex-wrap:wrap;gap:12px;padding-top:4px">
+            ${turnosTrab.map(t => `<label class="check" style="font-size:15px">
+              <input type="checkbox" class="p-turno-ok" value="${esc(t.codigo)}"
+                     ${(f?.turnos_permitidos || []).includes(t.codigo) ? 'checked' : ''}>
+              <span><span class="cod" style="background:${esc(t.cor || '#78857f')}">${esc(t.codigo)}</span>
+                ${esc(t.nome)}${t.especial ? ' <strong>(de pessoa nomeada)</strong>' : ''}</span>
+            </label>`).join('')}
+          </div>
+          <div class="sub" style="margin-top:4px">Nenhum marcado = so o <strong>Turno de sempre</strong>
+            dela. Marque aqui quando ela puder fazer mais de um horario
+            (a aux. de cozinha que cobre a chefe no Intermediario, por exemplo) -
+            e entao marque tambem o horario normal dela, senao ele sai da lista.
+            Os turnos <strong>de pessoa nomeada</strong> (C, D, L) so saem para quem estiver marcado
+            aqui: marque a aux. de cozinha que cobre a chefe (C), a cozinheira folguista do
+            delivery (D) e os despachantes do delivery que cobrem a loja (L).</div>
+        </div>
+        <div class="campo largo">
+          <label>Pode folgar em</label>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;padding-top:4px">
             ${DIAS.map((d, i) => `<label class="check" style="font-size:15px">
-              <input type="checkbox" class="p-rod${k}" value="${i}" ${(sem[k] || []).includes(i) ? 'checked' : ''}>
-              <span>${d}</span></label>`).join('')}</div>`;
-          return linha(0) + linha(1) + `<div style="display:flex;gap:8px;align-items:center;padding-top:6px">
-            <span>A semana 1 e a que comeca no domingo</span>
-            <input type="date" id="p-rod-ini" value="${esc(r.inicio || '')}" style="max-width:170px"></div>`;
-        })()}
-        <div class="sub" style="margin-top:4px">Para quem nao escolhe folga: o gerador poe a
-          folga sempre nestes dias, alternando semana 1 e semana 2 (o estoque). Deixe tudo
-          desmarcado para o normal.</div>
+              <input type="checkbox" class="p-folga" value="${i}" ${(f?.dias_folga_permitidos || []).includes(i) ? 'checked' : ''}>
+              <span>${d}</span></label>`).join('')}
+          </div>
+          <div class="sub" style="margin-top:4px">Nenhum marcado = pode folgar em qualquer dia.</div>
+        </div>
+        <div class="campo">
+          <label>Folgas emendadas</label>
+          <select id="p-emendada">
+            ${[['preferencia', 'Preferencia (juntas se der)'], ['obrigatorio', 'Obrigatorio (sempre juntas)'], ['indiferente', 'Indiferente']]
+              .map(([v, r]) => `<option value="${v}" ${(f?.folga_emendada || 'preferencia') === v ? 'selected' : ''}>${r}</option>`).join('')}
+          </select>
+          <div class="sub">As 2 folgas da semana uma ao lado da outra.</div>
+        </div>
       </div>
-      <div class="campo largo">
-        <label>Observacao</label>
-        <textarea id="p-obs">${esc(f?.observacao || '')}</textarea>
-        <div class="sub">Aparece so nesta tela. Nao escreva aqui motivo de saude nem assunto
-          pessoal de ninguem: para horario restrito, use o turno fixo acima, que guarda o horario
-          e nao guarda a razao.</div>
+    </details>
+    <details class="ficha-bloco" data-bloco="mais" >
+      <summary><span>Mais opcoes</span><span class="resumo">${maisPreenchidos.length ? 'preenchido: ' + esc(maisPreenchidos.join(', ')) : 'nada preenchido'}</span></summary>
+      <div class="campos">
+        <div class="campo">
+          <label>Nao pode sair depois de</label>
+          <input type="time" id="p-limite" value="${hhmm(f?.hora_limite)}">
+        </div>
+        <div class="campo">
+          <label>Carga pesada</label>
+          <label class="check" style="margin-top:8px">
+            <input type="checkbox" id="p-carrega" ${f?.carrega_mesa ? 'checked' : ''}>
+            <span>Pode <strong>carregar mesa</strong></span>
+          </label>
+          <div class="sub">Marque quem realmente pode pegar peso. No cadastro do setor
+            (Cadastro &rsaquo; Setores) voce diz quantas dessas cada horario precisa ter.</div>
+        </div>
+        <div class="campo">
+          <label>Grupo de fim de ano</label>
+          <select id="p-grupo-festa">
+            ${[['', 'Pelo turno de sempre'], ['natal', 'Natal (24 e 25/12)'], ['ano_novo', 'Ano Novo (31/12 e 01/01)']]
+              .map(([v, r]) => `<option value="${v}" ${(f?.grupo_festa || '') === v ? 'selected' : ''}>${r}</option>`).join('')}
+          </select>
+          <div class="sub">Pelo turno: quem e do jantar trabalha no Natal, quem e do almoco
+            no Ano Novo. Escolha o outro grupo para quem cobre alguem: as duas pessoas
+            nunca ficam no mesmo grupo.</div>
+        </div>
+        <div class="campo largo">
+          <label>Folgas fixas em rodizio</label>
+          ${(() => {
+            const r = (() => { let r = f?.folgas_rodizio; if (typeof r === 'string') { try { r = JSON.parse(r); } catch (e) { r = null; } } return r || {}; })();
+            const sem = r.semanas || [];
+            const linha = (k) => `<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding-top:4px">
+              <span style="min-width:72px">Semana ${k + 1}</span>
+              ${DIAS.map((d, i) => `<label class="check" style="font-size:15px">
+                <input type="checkbox" class="p-rod${k}" value="${i}" ${(sem[k] || []).includes(i) ? 'checked' : ''}>
+                <span>${d}</span></label>`).join('')}</div>`;
+            return linha(0) + linha(1) + `<div style="display:flex;gap:8px;align-items:center;padding-top:6px">
+              <span>A semana 1 e a que comeca no domingo</span>
+              <input type="date" id="p-rod-ini" value="${esc(r.inicio || '')}" style="max-width:170px"></div>`;
+          })()}
+          <div class="sub" style="margin-top:4px">Para quem nao escolhe folga: o gerador poe a
+            folga sempre nestes dias, alternando semana 1 e semana 2 (o estoque). Deixe tudo
+            desmarcado para o normal.</div>
+        </div>
       </div>
+    </details>
+    <div class="campos">
       <div class="campo largo">
         <label class="check">
           <input type="checkbox" id="p-conferido" ${f?.cadastro_conferido ? 'checked' : ''}>
@@ -1016,6 +1060,13 @@ function mudouStatus() {
       : 'Nesses dias ela aparece como FE e o gerador nao escala. Em branco, fica fora da escala inteira.';
   }
   if (!vale) limparAfastamento();
+  // o titulo do bloco Situacao acompanha a escolha
+  const rs = document.querySelector('.ficha-bloco[data-bloco="situacao"] .resumo');
+  const sel = document.getElementById('p-status');
+  if (rs && sel) {
+    const atest = document.getElementById('p-atest-ini')?.value || document.getElementById('p-atest-fim')?.value;
+    rs.textContent = (sel.options[sel.selectedIndex]?.text || '') + (atest ? ' · com atestado' : '');
+  }
 }
 
 // O banco guarda a mudanca assim: cargo_id = o cargo NOVO, e
