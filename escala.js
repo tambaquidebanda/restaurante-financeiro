@@ -34,25 +34,21 @@ const APELIDO_UNIDADE = {
   '6696a0dc-71f9-4a98-bdb4-42d9dd989cb1': 'Parque 10',
 };
 
-// Menu em dois niveis: em cima o assunto, em baixo a tela. Assunto com
-// uma tela so (Escala, Configuracoes) aparece direto, sem grupo.
+// Menu: a Escala direto, em cima; o resto num grupo so, Cadastro, que
+// fica fechado ate a pessoa clicar nele ou abrir uma tela de dentro.
 // Os ids das abas nao mudam: o navegador guarda a ultima aberta por eles.
 const MENUS = [
   { id: 'escala', rotulo: 'Escala', icone: 'fa-calendar-days', abas: [
       { id: 'grade', rotulo: 'Escala', icone: 'fa-calendar-days' },
   ]},
-  { id: 'pessoas', rotulo: 'Pessoas', icone: 'fa-users', abas: [
+  { id: 'cadastro', rotulo: 'Cadastro', icone: 'fa-folder-open', abas: [
       { id: 'equipe',    rotulo: 'Equipe',          icone: 'fa-users' },
       { id: 'quemcobre', rotulo: 'Quem cobre quem', icone: 'fa-people-arrows' },
-  ]},
-  { id: 'funcionamento', rotulo: 'Funcionamento', icone: 'fa-store', abas: [
       { id: 'setores',   rotulo: 'Setores',         icone: 'fa-layer-group' },
       { id: 'cargos',    rotulo: 'Cargos',          icone: 'fa-id-badge' },
       { id: 'turnos',    rotulo: 'Turnos',          icone: 'fa-clock' },
       { id: 'cobertura', rotulo: 'Gente por dia',   icone: 'fa-user-check' },
       { id: 'feriados',  rotulo: 'Feriados e dias especiais', icone: 'fa-umbrella-beach' },
-  ]},
-  { id: 'config', rotulo: 'Configuracoes', icone: 'fa-gear', abas: [
       { id: 'config',    rotulo: 'Configuracoes',   icone: 'fa-gear' },
   ]},
 ];
@@ -68,6 +64,8 @@ let abaAtual = (() => {
   return MENUS.some(g => g.abas.some(a => a.id === salva)) ? salva : 'grade';
 })();
 let menuAtual = (MENUS.find(g => g.abas.some(a => a.id === abaAtual)) || MENUS[0]).id;
+// comeca so com o grupo da tela aberta a mostra
+gruposFechados = new Set(MENUS.filter(g => g.id !== menuAtual).map(g => g.id));
 function lembrarAba() {
   try { localStorage.setItem('escala-aba', abaAtual); } catch (e) { /* navegador travado */ }
 }
@@ -300,7 +298,8 @@ function irPara(id) {
   abaAtual = id;
   lembrarAba();
   menuAtual = (MENUS.find(g => g.abas.some(a => a.id === id)) || {}).id || menuAtual;
-  gruposFechados.delete(menuAtual);
+  // saindo do Cadastro para a Escala, o Cadastro fecha de novo
+  gruposFechados = new Set(MENUS.filter(g => g.id !== menuAtual).map(g => g.id));
   alternarMenu(false);                      // no celular, fecha a gaveta
   pintarAbas(); abrirAba();
 }
@@ -1591,7 +1590,7 @@ function telaCargos() {
       Sem nenhuma exigencia, o gerador nao tem alvo: nao escala ninguem para esse cargo
       e <strong>nao aponta falta</strong>. Sao ${sem.reduce((a, c) => a + (c.pessoas_previstas || 0), 0)}
       posto(s) que ficariam de fora da escala.
-      ${ehAdmin ? 'Va em <strong>Funcionamento &rsaquo; Gente por dia</strong> e crie a exigencia.' : ''}</div>` : ''}
+      ${ehAdmin ? 'Va em <strong>Cadastro &rsaquo; Gente por dia</strong> e crie a exigencia.' : ''}</div>` : ''}
     <div class="sub">A cobertura minima e sempre por cargo: "1 churrasqueiro no almoco" e exigencia
       de cargo, uma cozinheira nao substitui. O setor so agrupa. O quadro previsto e o numero do
       acordo; a diferenca para o contratado e o que a escala cobre com diaria.</div>

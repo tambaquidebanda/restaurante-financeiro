@@ -530,7 +530,7 @@ function abrirCriarVersao() {
     </div>
     <p class="sub">Vai de ${dataBR(ini)} ate <strong id="nv-fim">${dataBR(Regras.maisDias(ini, semanasPadrao() * 7 - 1))}</strong>.
       A escala nao precisa caber num mes: ela pode comecar em dezembro e terminar em janeiro.
-      O padrao de semanas se muda em Configuracoes.</p>
+      O padrao de semanas se muda em Cadastro &rsaquo; Configuracoes.</p>
   `, `
     <span></span>
     <div style="display:flex;gap:10px">
