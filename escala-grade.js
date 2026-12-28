@@ -2235,12 +2235,16 @@ async function rodarGerador() {
   const erros = diag.problemas.filter(p => p.nivel === 'erro');
   const totDiarias = diag.diarias.reduce((a, x) => a + x.faltam, 0);
   const n = Object.keys(GERANDO.dias).length;
+  const nCorr = diasContraOCadastro().length;
 
   alvo.innerHTML += `
     <div class="vazio ${erros.length ? 'aviso' : ''}" style="text-align:left;margin-top:10px">
       <strong>${n} quadradinho(s) montado(s).</strong><br>
       ${!n ? `Os setores que voce marcou ja estao preenchidos de ponta a ponta.
         Para refazer, volte e troque <em>Manter como esta</em> por <em>Refazer</em>.<br>` : ''}
+      ${nCorr ? `Vou acertar <strong>${nCorr} quadradinho(s)</strong> que ainda tinham turno
+        ou folga em dia de ferias, afastamento, fim de contrato ou depois do ultimo dia
+        do aviso previo. So grava o que a tela ja mostra; ninguem mais muda.<br>` : ''}
       Conferi com o validador: <strong>${erros.length} erro(s)</strong>,
       ${diag.problemas.length - erros.length} aviso(s) e
       <strong>${totDiarias} diaria(s)</strong> no periodo.
@@ -2259,8 +2263,8 @@ async function rodarGerador() {
         ${erros.length > 6 ? `<br>&bull; e mais ${erros.length - 6}.` : ''}` : ''}
     </div>`;
 
-  btn.textContent = n ? 'Aplicar na grade' : 'Nada para aplicar';
-  btn.disabled = !n;
+  btn.textContent = n || nCorr ? 'Aplicar na grade' : 'Nada para aplicar';
+  btn.disabled = !(n || nCorr);
   btn.setAttribute('onclick', 'gravarGerado()');
 }
 
@@ -2436,6 +2440,39 @@ function motivoSemSolucao(status, modelo) {
        + ' Veja tambem as coberturas lancadas em "Quem cobre quem".';
 }
 
+// Quadradinhos gravados que contradizem o cadastro (ferias, afastamento,
+// fim do contrato, aviso previo que ja passou do ultimo dia), nos setores
+// marcados. Separado do gravarGerado (28/12/2026): a previa conta estes
+// dias tambem. Antes, com "Manter como esta" e nada novo para montar, o
+// botao ficava em "Nada para aplicar" e a correcao nunca rodava - o
+// Diego seguia com turnos depois do ultimo dia do aviso previo.
+function diasContraOCadastro() {
+  if (!GERANDO) return [];
+  const out = [];
+  const marcados = GERANDO.marcados;
+  const cargosU = cargosDaUnidade();
+  const setorDe = (p) => {
+    const c = cargosU.find(g => g.id === p.cargo_id);
+    return c ? c.setor_id : null;
+  };
+  const datas = Regras.listaDeDatas(inicioDaEscala(), ultimoDia());
+  (equipeDaJanela() || []).forEach(p => {
+    if (marcados && !marcados.has(setorDe(p))) return;
+    datas.forEach(iso => {
+      const cod = Regras.afastadoEm(p, iso);
+      if (!cod) return;
+      const k = p.id + '|' + iso;
+      // so corrige quadradinho que EXISTE e diz outra coisa. Quem esta
+      // de ferias o periodo todo nunca teve linha nenhuma, e continua
+      // sem: a tela ja mostra FE por conta do cadastro.
+      if (GRADE[k] === undefined || GRADE[k] === cod) return;
+      if (GERANDO.dias[k] !== undefined) return;
+      out.push({ k, pid: p.id, iso, cod });
+    });
+  });
+  return out;
+}
+
 async function gravarGerado() {
   if (!GERANDO || !gradeVersao) return;
   if (!(await garantirSessao())) return;
@@ -2470,33 +2507,13 @@ async function gravarGerado() {
   // ja mostra. E so nos setores marcados, para quem ficou de fora
   // continuar intocado.
   const corrigidos = [];
-  (function () {
-    const marcados = GERANDO.marcados;
-    const cargosU = cargosDaUnidade();
-    const setorDe = (p) => {
-      const c = cargosU.find(g => g.id === p.cargo_id);
-      return c ? c.setor_id : null;
-    };
-    const datas = Regras.listaDeDatas(inicioDaEscala(), ultimoDia());
-    (equipeDaJanela() || []).forEach(p => {
-      if (marcados && !marcados.has(setorDe(p))) return;
-      datas.forEach(iso => {
-        const cod = Regras.afastadoEm(p, iso);
-        if (!cod) return;
-        const k = p.id + '|' + iso;
-        // so corrige quadradinho que EXISTE e diz outra coisa. Quem esta
-        // de ferias o periodo todo nunca teve linha nenhuma, e continua
-        // sem: a tela ja mostra FE por conta do cadastro.
-        if (GRADE[k] === undefined || GRADE[k] === cod) return;
-        if (GERANDO.dias[k] !== undefined) return;
-        linhas.push({
-          versao_id: gradeVersao.id, funcionario_id: p.id, data: iso,
-          codigo: cod, origem: 'gerador', atualizado_em: agora,
-        });
-        corrigidos.push(k);
-      });
+  diasContraOCadastro().forEach(({ k, pid, iso, cod }) => {
+    linhas.push({
+      versao_id: gradeVersao.id, funcionario_id: pid, data: iso,
+      codigo: cod, origem: 'gerador', atualizado_em: agora,
     });
-  })();
+    corrigidos.push(k);
+  });
   // o que o gerador reescreveu deixa de ser marcacao do usuario
   Object.keys(GERANDO.dias).forEach(k => MANUAIS.delete(k));
   corrigidos.forEach(k => MANUAIS.delete(k));
