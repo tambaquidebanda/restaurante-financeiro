@@ -11839,7 +11839,17 @@ async function _removerRascunhoAprovado(db, rascunhoId, oQueFoiFeito) {
   carregarIntegracoes();
 }
 
+// Clique duplo no Aprovar: as duas rodadas conferiam "ja tem lancamento?" antes de
+// qualquer uma gravar e criavam DOIS lancamentos do mesmo pedido. Mesma trava dos botoes
+// de transferencia (_transfEmAndamento), por rascunho (28/12/2026).
 async function aprovarIntegracao(rascunhoId, contaId) {
+  if (_transfEmAndamento.has(rascunhoId)) return;   // clique duplo: 2o ignorado
+  _transfEmAndamento.add(rascunhoId);
+  try { return await _aprovarIntegracaoExec(rascunhoId, contaId); }
+  finally { _transfEmAndamento.delete(rascunhoId); }
+}
+
+async function _aprovarIntegracaoExec(rascunhoId, contaId) {
   if (!(await garantirSessao())) return;
   const db = obterSupabase();
 
@@ -12152,6 +12162,13 @@ async function aprovarComoTransferencia(rascunhoId, contaId, valor, vencimento) 
 }
 
 async function aprovarComoDinheiro(rascunhoId, contaId, valor, vencimento, caixaBancoId) {
+  if (_transfEmAndamento.has(rascunhoId)) return;   // clique duplo: 2o ignorado
+  _transfEmAndamento.add(rascunhoId);
+  try { return await _aprovarComoDinheiroExec(rascunhoId, contaId, valor, vencimento, caixaBancoId); }
+  finally { _transfEmAndamento.delete(rascunhoId); }
+}
+
+async function _aprovarComoDinheiroExec(rascunhoId, contaId, valor, vencimento, caixaBancoId) {
   if (!confirm('Registrar pagamento em dinheiro (Caixa) para este pedido?')) return;
   if (!(await garantirSessao())) return;
   const db = obterSupabase();
