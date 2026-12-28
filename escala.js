@@ -384,6 +384,8 @@ function naEscala(f) {
   if (f.status === 'desligado' || f.tipo_contrato === 'diarista') return false;
   // temporario cujo contrato nao toca este periodo (acabou ou nem comecou)
   if (f.tipo_contrato === 'temporario' && Regras.foraDoPeriodoTodo(f, primeiroDia(), ultimoDia())) return false;
+  // aviso previo cujo ultimo dia ficou antes deste periodo: ja saiu
+  if (f.status === 'aviso' && Regras.foraDoPeriodoTodo(f, primeiroDia(), ultimoDia())) return false;
   if (f.status !== 'afastado') return true;
   // Afastado pelo INSS (11/12/2026): some da grade e do papel como
   // qualquer afastado do periodo todo - nao se conta com ele, e quando
@@ -402,10 +404,23 @@ function avisoAfastados() {
       + (f.contrato_fim && f.contrato_fim < primeiroDia() ? 'acabou em ' + dataBR(f.contrato_fim)
         : 'comeca em ' + dataBR(f.contrato_inicio)) + ')').join(', ')}</strong>.
     Renovou? Mude a data final do contrato na aba Equipe.</div>` : '';
+  // aviso previo: quem sai dentro deste periodo e quem ja saiu antes dele
+  const aviso = equipeDaUnidade().filter(f => f.status === 'aviso' && f.data_desligamento
+    && f.tipo_contrato !== 'diarista' && f.data_desligamento <= ultimoDia());
+  const saiDentro = aviso.filter(f => naEscala(f));
+  const jaSaiu = aviso.filter(f => !naEscala(f));
+  const txtAviso = (saiDentro.length ? `<div class="sub">Em aviso previo:
+    <strong>${saiDentro.map(f => esc(nomeExibido(f.nome)) + ' (ultimo dia '
+      + dataBR(f.data_desligamento) + ')').join(', ')}</strong>.
+    Depois do ultimo dia aparece SC e o gerador nao escala.</div>` : '')
+    + (jaSaiu.length ? `<div class="sub">Desligad${jaSaiu.length === 1 ? 'a' : 'as'} antes deste periodo
+    (${jaSaiu.length === 1 ? 'nao aparece' : 'nao aparecem'} na escala):
+    <strong>${jaSaiu.map(f => esc(nomeExibido(f.nome)) + ' (ultimo dia '
+      + dataBR(f.data_desligamento) + ')').join(', ')}</strong>.</div>` : '');
   const fora = equipeDaUnidade().filter(f => f.status === 'afastado'
     && f.tipo_contrato !== 'diarista' && !naEscala(f));
-  if (!fora.length) return txtTemp;
-  return txtTemp + `<div class="sub">${fora.length === 1 ? 'Esta pessoa esta' : 'Estas pessoas estao'}
+  if (!fora.length) return txtTemp + txtAviso;
+  return txtTemp + txtAviso + `<div class="sub">${fora.length === 1 ? 'Esta pessoa esta' : 'Estas pessoas estao'}
     afastada${fora.length === 1 ? '' : 's'} do comeco ao fim deste periodo e por isso
     ${fora.length === 1 ? 'nao aparece' : 'nao aparecem'} na escala:
     <strong>${fora.map(f => esc(nomeExibido(f.nome))).join(', ')}</strong>.
@@ -450,7 +465,7 @@ function telaEquipe() {
   // O filtro olha a situacao de HOJE: ferias marcadas para janeiro ainda
   // sao "ativo", e afastado nao entra em "Ativos e de ferias" (21/12/2026).
   let lista = todos;
-  if (filtro.status === 'ativos') lista = lista.filter(f => ['ativo', 'ferias'].includes(situacaoHoje(f).sit));
+  if (filtro.status === 'ativos') lista = lista.filter(f => ['ativo', 'ferias', 'aviso'].includes(situacaoHoje(f).sit));
   else if (filtro.status === 'conferir') lista = lista.filter(f => f.status !== 'desligado' && !f.cadastro_conferido);
   else if (filtro.status !== 'todos') lista = lista.filter(f => situacaoHoje(f).sit === filtro.status);
   if (filtro.setor) {
@@ -539,7 +554,8 @@ function telaEquipe() {
       </select>
       <select onchange="filtro.status=this.value; pintar();">
         ${[['ativos', 'Ativos e de ferias'], ['conferir', 'So os a conferir'], ['ativo', 'So ativos'],
-           ['ferias', 'So de ferias'], ['afastado', 'So afastados'], ['desligado', 'So desligados'], ['todos', 'Todos']]
+           ['ferias', 'So de ferias'], ['afastado', 'So afastados'], ['aviso', 'So em aviso previo'],
+           ['desligado', 'So desligados'], ['todos', 'Todos']]
           .map(([v, r]) => `<option value="${v}" ${filtro.status === v ? 'selected' : ''}>${r}</option>`).join('')}
       </select>
       <span class="sub">${lista.length} de ${todos.length}</span>
@@ -585,6 +601,14 @@ function situacaoHoje(f) {
 
 function situacaoDoCadastro(f) {
   const st0 = situacaoDaFicha(f);
+  // aviso previo: ate o ultimo dia trabalhado ela esta em aviso; depois,
+  // desligada - sem ninguem precisar voltar na ficha para trocar
+  if (st0.sit === 'aviso') {
+    const hoje = new Date().toLocaleDateString('en-CA');
+    const d = f.data_desligamento;
+    if (d && hoje > d) return { sit: 'desligado', nota: `ultimo dia ${dataBR(d)}` };
+    return { sit: 'aviso', nota: d ? `ultimo dia ${dataBR(d)}` : 'sem o ultimo dia' };
+  }
   // contrato temporario: depois do fim a pessoa ja nao e da casa
   if (f.tipo_contrato !== 'temporario' || st0.sit === 'desligado') return st0;
   const hoje = new Date().toLocaleDateString('en-CA');
@@ -623,6 +647,7 @@ function linhaPessoa(f, opc = {}) {
     ativo: '<span class="tag t-ok">ativo</span>',
     ferias: '<span class="tag t-av">ferias</span>',
     afastado: '<span class="tag t-av">afastado</span>',
+    aviso: '<span class="tag t-av">aviso previo</span>',
     desligado: '<span class="tag t-off">desligado</span>',
   }[sh.sit] || '') + (sh.nota ? ` <span class="sub">${esc(sh.nota)}</span>` : '');
   const dia = f.tipo_contrato === 'diarista' ? ' <span class="tag t-dia">diarista</span>' : '';
@@ -697,10 +722,12 @@ async function abrirPessoa(id) {
   // Blocos da ficha. Situacao abre sozinha so para quem nao esta ativo ou
   // tem atestado; Mais opcoes comeca fechado e diz no titulo o que esta
   // preenchido la dentro, para nada ficar escondido sem aviso.
-  const rotSituacao = { ativo: 'Ativo', ferias: 'De ferias', afastado: 'Afastado', desligado: 'Desligado' };
+  const rotSituacao = { ativo: 'Ativo', ferias: 'De ferias', afastado: 'Afastado',
+    aviso: 'Aviso previo', desligado: 'Desligado' };
   const comAtestado = !!(f && (f.atestado_inicio || f.atestado_fim));
   const situacaoAberta = !!(f && ((f.status && f.status !== 'ativo') || comAtestado));
   const situacaoResumo = (rotSituacao[f?.status || 'ativo'] || f?.status || '')
+    + (f?.status === 'aviso' && f?.data_desligamento ? ' · ultimo dia ' + dataBR(f.data_desligamento) : '')
     + (comAtestado ? ' · com atestado' : '');
   const rodizioMarcado = (() => {
     let r = f?.folgas_rodizio;
@@ -815,9 +842,17 @@ async function abrirPessoa(id) {
         <div class="campo">
           <label>Situacao</label>
           <select id="p-status" onchange="mudouStatus()">
-            ${[['ativo', 'Ativo'], ['ferias', 'De ferias'], ['afastado', 'Afastado'], ['desligado', 'Desligado']]
+            ${[['ativo', 'Ativo'], ['ferias', 'De ferias'], ['afastado', 'Afastado'],
+               ['aviso', 'Aviso previo / desligamento'], ['desligado', 'Desligado']]
               .map(([v, r]) => `<option value="${v}" ${(f?.status || 'ativo') === v ? 'selected' : ''}>${r}</option>`).join('')}
           </select>
+        </div>
+        <div class="campo" id="box-desl">
+          <label>Ultimo dia trabalhado</label>
+          <input type="date" id="p-desl" value="${esc(f?.data_desligamento || '')}" onchange="mudouStatus()">
+          <small class="dica" id="dica-desl">Ate esse dia ela segue na escala normal. Do dia
+            seguinte em diante aparece SC, o gerador nao escala e ela sai da conta da equipe:
+            fica desligada sozinha, sem precisar voltar aqui.</small>
         </div>
         <div class="campo largo" id="box-afast">
           <label>Periodo de afastamento</label>
@@ -1060,12 +1095,22 @@ function mudouStatus() {
       : 'Nesses dias ela aparece como FE e o gerador nao escala. Em branco, fica fora da escala inteira.';
   }
   if (!vale) limparAfastamento();
+  // aviso previo: o ultimo dia trabalhado. Em Desligado o campo fica so
+  // para registro; nas outras situacoes some e e apagado ao salvar.
+  const bd = document.getElementById('box-desl');
+  if (bd) {
+    bd.style.display = st === 'aviso' || st === 'desligado' ? '' : 'none';
+    const dd = document.getElementById('dica-desl');
+    if (dd) dd.style.display = st === 'aviso' ? '' : 'none';
+  }
   // o titulo do bloco Situacao acompanha a escolha
   const rs = document.querySelector('.ficha-bloco[data-bloco="situacao"] .resumo');
   const sel = document.getElementById('p-status');
   if (rs && sel) {
     const atest = document.getElementById('p-atest-ini')?.value || document.getElementById('p-atest-fim')?.value;
-    rs.textContent = (sel.options[sel.selectedIndex]?.text || '') + (atest ? ' · com atestado' : '');
+    const desl = sel.value === 'aviso' && document.getElementById('p-desl')?.value;
+    rs.textContent = (sel.value === 'aviso' ? 'Aviso previo' : (sel.options[sel.selectedIndex]?.text || ''))
+      + (desl ? ' · ultimo dia ' + dataBR(desl) : '') + (atest ? ' · com atestado' : '');
   }
 }
 
@@ -1119,10 +1164,13 @@ function temAtestado() {
 function temContrato() {
   return (EQUIPE || []).some(x => x && Object.prototype.hasOwnProperty.call(x, 'contrato_fim'));
 }
-// temporario cujo contrato ja acabou: nao conta mais na equipe
+// temporario cujo contrato ja acabou, ou aviso previo que ja passou do
+// ultimo dia: nao conta mais na equipe
 function contratoAcabou(f) {
+  const hoje = new Date().toLocaleDateString('en-CA');
+  if (f && f.status === 'aviso' && f.data_desligamento && f.data_desligamento < hoje) return true;
   return !!(f && f.tipo_contrato === 'temporario' && f.contrato_fim
-    && f.contrato_fim < new Date().toLocaleDateString('en-CA'));
+    && f.contrato_fim < hoje);
 }
 
 function limparAfastamento() {
@@ -1180,6 +1228,10 @@ async function salvarPessoa(id) {
   if (aIni && aFim && aFim < aIni) {
     toast('A data final do afastamento e anterior a inicial.', 'erro'); return;
   }
+  const desl = v('p-desl');
+  if (v('p-status') === 'aviso' && !desl) {
+    toast('Aviso previo: informe o ultimo dia trabalhado.', 'erro'); return;
+  }
   if (aIni && !['ferias', 'afastado'].includes(v('p-status'))) {
     toast('Marque a situacao como De ferias ou Afastado para usar o periodo.', 'erro'); return;
   }
@@ -1211,6 +1263,7 @@ async function salvarPessoa(id) {
     cargo_id: cNovo || v('p-cargo') || null,
     tipo_contrato: contrato,
     status: v('p-status'),
+    data_desligamento: ['aviso', 'desligado'].includes(v('p-status')) ? (desl || null) : null,
     tipo_escala: diar ? '5x2' : v('p-escala'),
     grupo_dias: v('p-grupo') || null,
     turno_padrao: v('p-turno') || null,

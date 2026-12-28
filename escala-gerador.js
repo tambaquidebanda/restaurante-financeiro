@@ -546,7 +546,7 @@ const Gerador = (function () {
       // solver nao tem o que decidir neles.
       if (R.foraDoPeriodoTodo(p, ctx.inicio, ctx.fim)) {
         parados.push({ pessoa: p, motivo: p.status === 'ferias' || p.status === 'afastado'
-          ? p.status : 'fora do contrato' }); return;
+          ? p.status : p.status === 'aviso' ? 'desligada' : 'fora do contrato' }); return;
       }
       const ts = turnosDe(p);
       if (!ts.length) { parados.push({ pessoa: p, motivo: 'sem turno permitido' }); return; }

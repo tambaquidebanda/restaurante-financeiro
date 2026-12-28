@@ -575,7 +575,7 @@ const Regras = (function () {
         if (ausente) {
           const velho = turnoPor[codigoCru(p.id, iso)];
           const comoEsta = { FE: 'de ferias', AT: 'afastada (atestado)', AF: 'afastada',
-                             SC: 'sem contrato (fora do periodo do temporario)' }[ausente] || 'fora';
+                             SC: 'sem contrato (fora do periodo do temporario ou ja desligada)' }[ausente] || 'fora';
           // afastamento sem data de volta (INSS, Outros): o AF ja manda em
           // tudo e ninguem vai gerar a escala de novo so por isso - o
           // aviso repetia em cada dia ate o fim do periodo (Leticia, 17/12)
@@ -1613,7 +1613,15 @@ const Regras = (function () {
   // contrato), como ferias - nao trabalha, nao e folga e nao se cobra a
   // semana. Contrato que nao toca a janela tira a pessoa da escala.
   // Renovou: e so mudar a data final.
+  // Aviso previo (28/12/2026): mesma ideia do lado do fim. A ficha guarda
+  // a situacao "aviso" e o ultimo dia trabalhado (data_desligamento); do
+  // dia seguinte em diante ela ja nao e da casa e o dia vira SC tambem.
+  // Ninguem precisa voltar na ficha para trocar para Desligado.
+  function desligadaEm(p, iso) {
+    return !!(p && p.status === 'aviso' && p.data_desligamento && iso > p.data_desligamento);
+  }
   function foraDoContrato(p, iso) {
+    if (desligadaEm(p, iso)) return true;
     if (!p || p.tipo_contrato !== 'temporario') return false;
     return !!((p.contrato_inicio && iso < p.contrato_inicio) || (p.contrato_fim && iso > p.contrato_fim));
   }
@@ -1677,6 +1685,8 @@ const Regras = (function () {
 
   function foraDoPeriodoTodo(p, ini, fim) {
     if (!p) return false;
+    // aviso previo: o ultimo dia trabalhado ficou antes desta janela
+    if (p.status === 'aviso' && p.data_desligamento && p.data_desligamento < ini) return true;
     if (p.tipo_contrato === 'temporario'
         && ((p.contrato_fim && p.contrato_fim < ini) || (p.contrato_inicio && p.contrato_inicio > fim))) return true;
     if (p.status !== 'ferias' && p.status !== 'afastado') return false;
@@ -1706,7 +1716,7 @@ const Regras = (function () {
     folgaFixaVale, podeFolgarDomingo,
     revezamentoDe, revezamentoPorPessoa, revezaTrabalha, EH_12X36, tipoEscalaDe,
     cargoEm, noCargoAnterior,
-    afastadoEm, emAtestado, foraDoContrato, coberturaVale, foraDoPeriodoTodo, ehAfastINSS, grupoFestaEm, folgaDoRodizio,
+    afastadoEm, emAtestado, foraDoContrato, desligadaEm, coberturaVale, foraDoPeriodoTodo, ehAfastINSS, grupoFestaEm, folgaDoRodizio,
   };
 })();
 
