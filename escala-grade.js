@@ -112,7 +112,7 @@ async function carregarGrade(alvo) {
       // janela pedida na mao: procura versao que comece nela
       const { data, error } = await sb.from('escala_versoes').select('*')
         .eq('unidade_id', unidadeAtual).eq('data_inicio', alvo.ini)
-        .neq('status', 'arquivada').limit(1);
+        .limit(1);
       if (error) throw error;
       v = (data && data[0]) || null;
       gradeIni = alvo.ini; gradeFim = alvo.fim;
@@ -121,13 +121,13 @@ async function carregarGrade(alvo) {
       // houver, a ultima que existe
       const dia = (typeof alvo === 'string' && alvo) || hojeISO();
       const { data, error } = await sb.from('escala_versoes').select('*')
-        .eq('unidade_id', unidadeAtual).neq('status', 'arquivada')
+        .eq('unidade_id', unidadeAtual)
         .lte('data_inicio', dia).gte('data_fim', dia).limit(1);
       if (error) throw error;
       v = (data && data[0]) || null;
       if (!v) {
         const { data: ult } = await sb.from('escala_versoes').select('*')
-          .eq('unidade_id', unidadeAtual).neq('status', 'arquivada')
+          .eq('unidade_id', unidadeAtual)
           .order('data_inicio', { ascending: false }).limit(1);
         v = (ult && ult[0]) || null;
       }
@@ -138,8 +138,8 @@ async function carregarGrade(alvo) {
 
     // as escalas da unidade, para a lista "qual escala" do cabecalho
     const { data: lv } = await sb.from('escala_versoes')
-      .select('id,data_inicio,data_fim,status')
-      .eq('unidade_id', unidadeAtual).neq('status', 'arquivada')
+      .select('id,data_inicio,data_fim')
+      .eq('unidade_id', unidadeAtual)
       .order('data_inicio', { ascending: true });
     listaVersoes = lv || [];
 
@@ -184,7 +184,7 @@ async function carregarGrade(alvo) {
     const doMes = primeiroDia().slice(0, 8) + '01';
     const antes = seteDias < doMes ? seteDias : doMes;
     const { data: vsA } = await sb.from('escala_versoes').select('id')
-      .eq('unidade_id', unidadeAtual).neq('status', 'arquivada')
+      .eq('unidade_id', unidadeAtual)
       .lt('data_fim', primeiroDia())
       .order('data_fim', { ascending: false }).limit(1);
     if (vsA && vsA[0]) {
@@ -306,7 +306,7 @@ async function carregarDeFora() {
   const versoesDe = async (uni) => {
     if (!versoesLa[uni]) {
       const { data: vs } = await sb.from('escala_versoes').select('id')
-        .eq('unidade_id', uni).neq('status', 'arquivada')
+        .eq('unidade_id', uni)
         .lte('data_inicio', ultimoDia()).gte('data_fim', primeiroDia());
       versoesLa[uni] = (vs || []).map(v => v.id);
     }
@@ -514,7 +514,7 @@ async function escolherEscala(valor) {
 }
 
 // -------------------------------------------------------------------
-// criar o rascunho
+// criar a escala
 // -------------------------------------------------------------------
 function abrirCriarVersao() {
   if (!ehAdmin) return;
@@ -577,7 +577,7 @@ async function salvarPeriodoVersao() {
   const fim = Regras.maisDias(ini, sem * 7 - 1);
 
   const { data: bate } = await sb.from('escala_versoes').select('data_inicio,data_fim')
-    .eq('unidade_id', unidadeAtual).neq('status', 'arquivada').neq('id', gradeVersao.id)
+    .eq('unidade_id', unidadeAtual).neq('id', gradeVersao.id)
     .lte('data_inicio', fim).gte('data_fim', ini).limit(1);
   if (bate && bate[0]) {
     toast(`Bate com a escala de ${dataBR(bate[0].data_inicio)} a ${dataBR(bate[0].data_fim)}.`, 'erro');
@@ -612,7 +612,7 @@ async function criarVersao() {
 
   // nao deixa duas escalas da mesma unidade se sobreporem
   const { data: bate } = await sb.from('escala_versoes').select('data_inicio,data_fim')
-    .eq('unidade_id', unidadeAtual).neq('status', 'arquivada')
+    .eq('unidade_id', unidadeAtual)
     .lte('data_inicio', fim).gte('data_fim', ini).limit(1);
   if (bate && bate[0]) {
     toast(`Ja existe escala de ${dataBR(bate[0].data_inicio)} a ${dataBR(bate[0].data_fim)} nesta unidade.`, 'erro');
@@ -623,7 +623,7 @@ async function criarVersao() {
   const { data, error } = await sb.from('escala_versoes')
     .insert({ unidade_id: unidadeAtual, ano: Number(a), mes: Number(m),
               data_inicio: ini, data_fim: fim,
-              status: 'rascunho', criado_por: user?.id })
+              criado_por: user?.id })
     .select().single();
   if (error) { toast('Nao criou: ' + error.message, 'erro'); return; }
   fecharModal();
