@@ -334,7 +334,7 @@ async function aplicarEncaixeFC() {
     ENCAIXE_FC = null;
     fecharModal();
     toast(`${linhas.length} folga(s) compensatoria(s) marcada(s). A copia de antes ficou em Copias.`, 'ok');
-    carregarGrade();
+    recarregarGrade();
   } finally {
     e.aplicando = false;
     if (b && ENCAIXE_FC === e) { b.disabled = false; b.textContent = `Aplicar ${e.r.feitos.length} FC`; }
@@ -428,14 +428,14 @@ async function gravarConferenciaFeriado(iso) {
       ? 'Falta rodar o SQL da conferencia do feriado (campo conferido_em).'
       : 'Nao marcou o feriado como conferido: ' + r.error.message, 'erro');
     solta();
-    if (faltou.length) carregarGrade();
+    if (faltou.length) recarregarGrade();
     return;
   }
   FERIADOS = FERIADOS.map(x => x.id === f.id ? r.data : x);
   fecharModal();
   toast(faltou.length ? `${faltou.length} falta(s) gravada(s). ${f.nome || 'Feriado'} conferido.`
     : `${f.nome || 'Feriado'} conferido: todo mundo foi.`, 'ok');
-  carregarGrade();
+  recarregarGrade();
 }
 
 // --- o painel da grade ----------------------------------------------

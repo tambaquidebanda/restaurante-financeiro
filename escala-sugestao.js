@@ -468,7 +468,7 @@ async function aplicarSugestao(i) {
     SUGESTAO = null;
     fecharModal();
     toast(`${linhas.length} dia(s) mudado(s). A copia de antes ficou em Copias.`, 'ok');
-    carregarGrade();
+    recarregarGrade();
   } finally {
     if (SUGESTAO === e) { e.aplicando = false; pintarSugestao(); }
   }

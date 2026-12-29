@@ -276,7 +276,7 @@ async function aplicarPolimento() {
     POLIMENTO = null;
     fecharModal();
     toast(`${linhas.length / 2} troca(s) aplicada(s). A copia de antes ficou em Copias.`, 'ok');
-    carregarGrade();
+    recarregarGrade();
   } finally {
     if (POLIMENTO === e) {
       e.aplicando = false;

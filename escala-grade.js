@@ -104,6 +104,14 @@ function rotuloPeriodoCurto() {
 // -------------------------------------------------------------------
 // alvo: 'hoje' (padrao), uma data dentro da janela, ou {ini, fim} para
 // abrir uma janela que ainda nao tem versao criada
+// Depois de gravar (gerar, encaixar FC, sugestao, aprovar, voltar copia...)
+// recarrega a escala que esta ABERTA. carregarGrade() sem nada abre a
+// escala de hoje: quem trabalhava em janeiro voltava para dezembro a cada
+// gravacao (29/12/2026, encaixando as FC uma a uma).
+function recarregarGrade() {
+  return carregarGrade(gradeVersao ? { ini: gradeIni, fim: gradeFim } : undefined);
+}
+
 async function carregarGrade(alvo) {
   gradeCarregando = true; gradeErro = null; pintar();
   try {
@@ -1320,7 +1328,7 @@ async function gravarImportacao() {
 
   fecharModal();
   toast(`${bons.length} pessoa(s) importadas.`, 'ok');
-  carregarGrade();
+  recarregarGrade();
 }
 
 // ===================================================================
@@ -1480,7 +1488,7 @@ async function aprovarMarcados() {
   }
   fecharModal();
   toast(`${ids.length} setores aprovados: ${nomes.join(', ')}. A copia de hoje fica guardada.`, 'ok');
-  carregarGrade();
+  recarregarGrade();
 }
 
 function abrirAprovarSetor(setorId) {
@@ -1560,7 +1568,7 @@ async function aprovarSetor(setorId) {
   }
   fecharModal();
   toast(`${st.nome || 'Setor'} aprovado. A copia de hoje fica guardada.`, 'ok');
-  carregarGrade();
+  recarregarGrade();
 }
 
 async function liberarSetor(setorId) {
@@ -1571,7 +1579,7 @@ async function liberarSetor(setorId) {
   if (error) { toast('Nao consegui liberar: ' + error.message, 'erro'); return; }
   fecharModal();
   toast('Setor liberado. Ele volta a vir marcado no gerador.', 'ok');
-  carregarGrade();
+  recarregarGrade();
 }
 
 function quandoCopia(iso) {
@@ -1667,7 +1675,7 @@ async function voltarCopia(id, quando) {
 
   fecharModal();
   toast(`Escala de volta como estava em ${quando}.`, 'ok');
-  carregarGrade();
+  recarregarGrade();
 }
 
 // ===================================================================
@@ -2533,5 +2541,5 @@ async function gravarGerado() {
   GERANDO = null;
   fecharModal();
   toast(`${n} quadradinho(s) gravado(s).`, 'ok');
-  carregarGrade();
+  recarregarGrade();
 }
