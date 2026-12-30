@@ -38,6 +38,15 @@ const Gerador = (function () {
     diaria: 1000,     // faltou alguem para a cobertura minima
     diaria2: 10000,   // o SEGUNDO buraco do mesmo cargo no mesmo dia:
                       // melhor um setor com um furo do que um setor vazio
+    empilha: 200,     // furo empilhado no MESMO turno do MESMO dia: o 2o
+                      // custa 200, o 3o em diante 400. Quando falta gente
+                      // todo dia, a diaria vira conta fixa (o total nao
+                      // muda) e o gerador juntava as folgas da equipe:
+                      // 19 e 20/01/2027 o jantar da cozinha ficou sem
+                      // ninguem da casa (4 diarias num dia, zero no
+                      // outro). Isto espalha o furo entre os dias. Abaixo
+                      // do descanso de 11h (700) e da diaria (1000):
+                      // nao abre diaria nem tira descanso para espalhar.
     // (o teto de gente no dia deixou de ser peso em 09/12/2026 -
     //  virou restricao, veja 'teto' mais abaixo e na lista do CEDE)
     separada: 12,     // 5x2 com as duas folgas separadas
@@ -2283,6 +2292,18 @@ const Gerador = (function () {
           rotulo: c.rotulo, turnos: c.turnos, minimo: mnDia,
         });
         por(L, '>= ' + (mnDia - c0), 'cobertura');
+
+        // ---- furo empilhado no mesmo turno custa mais ----
+        // em1 >= s - 1 e em2 >= s - 2: o 1o furo nao paga nada aqui, o
+        // 2o paga um degrau e do 3o em diante dois. Custo crescente
+        // faz o gerador preferir 1 diaria em cada dia a 4 num dia so.
+        for (let k = 1; k <= Math.min(2, mnDia - 1); k++) {
+          const em = `em${k}_${ci}_${d}`;
+          cont.add(em); obj.add(PESO.empilha, em);
+          const Le = Linha();
+          Le.add(1, s); Le.add(-1, em);
+          por(Le, '<= ' + k, 'empilha');
+        }
 
         // ---- ideal: o alvo, acima do minimo ----
         // O minimo e o piso: abaixo dele abre diaria. O ideal e onde a

@@ -185,7 +185,13 @@ function custoFC(diag) {
     if (pb.regra === FC_REGRA) return;
     if (pb.nivel === 'erro') erros++; else avisos++;
   });
-  return { erros, avisos, diarias: diag.diarias.reduce((a, x) => a + x.faltam, 0) };
+  // empilha: furo a mais no mesmo turno do mesmo dia (2o furo conta 1,
+  // 3o em diante 2), como o PESO.empilha do gerador. Sem isto a FC da
+  // Elaine caiu em 20/01/2027, num jantar que ja tinha 3 diarias, e a
+  // cozinha ficou sem ninguem da casa: o total de diarias era o mesmo
+  // em qualquer dia, entao para o encaixe tanto fazia.
+  const empilha = diag.diarias.reduce((a, x) => a + Math.max(0, x.faltam - 1) + Math.max(0, x.faltam - 2), 0);
+  return { erros, avisos, empilha, diarias: diag.diarias.reduce((a, x) => a + x.faltam, 0) };
 }
 
 async function procurarEncaixe(dividas, base, opts) {
@@ -228,7 +234,7 @@ async function procurarEncaixe(dividas, base, opts) {
       const c = custoFC(diagnosticar(g));
       g[k] = era;
       if (c.erros > atual.erros) continue;            // nunca cria erro
-      const nota = c.diarias * 1000 + c.avisos * 10 + (fcNoDia[iso] || 0);
+      const nota = c.diarias * 1000 + c.empilha * 200 + c.avisos * 10 + (fcNoDia[iso] || 0);
       if (!melhor || nota < melhor.nota) melhor = { iso, k, era, c, nota };
       if (i % 4 === 3) await pausaFC();
     }
