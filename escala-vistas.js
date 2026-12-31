@@ -592,9 +592,12 @@ async function soltarNoDia(ev, iso) {
   if (trabalhaNoDia(a.pid, iso)) {
     toast('Ela ja trabalha nesse dia.', 'erro'); return;
   }
+  // as duas pontas conferidas juntas: uma sozinha pode quebrar regra
+  // que a outra conserta (o dia novo sem a folga que vai para o velho)
+  if (!confirmarMudanca({ [a.pid + '|' + iso]: cod, [a.pid + '|' + a.de]: codigoDeFolga() })) return;
   // primeiro o destino, depois a origem: se o destino falhar, nada se perde
-  await porCodigo(a.pid, iso, cod);
-  await porCodigo(a.pid, a.de, codigoDeFolga());
+  await porCodigo(a.pid, iso, cod, { semAviso: true });
+  await porCodigo(a.pid, a.de, codigoDeFolga(), { semAviso: true });
   pintar();
 }
 

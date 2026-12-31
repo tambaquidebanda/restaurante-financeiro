@@ -661,9 +661,36 @@ function turnosDaPessoa(p) {
 }
 
 // -------------------------------------------------------------------
+// antes de gravar uma mudanca feita a mao: o que ela QUEBRA
+// -------------------------------------------------------------------
+// Confere a escala como ela ficaria e compara com a de agora. So o erro
+// NOVO pergunta (aviso de hora extra nao, para nao perguntar a toda hora).
+// Caso real (30/12/2026): tres dias da Delymar trocados a mao deixaram
+// 6 dias de trabalho numa semana e 7 seguidos, e ninguem viu na hora.
+// `mud` = { 'pid|iso': codigo } (null = deixar em branco).
+// Devolve true se pode gravar.
+function confirmarMudanca(mud) {
+  const depois = Object.assign({}, GRADE);
+  Object.keys(mud).forEach(k => { if (mud[k]) depois[k] = mud[k]; else delete depois[k]; });
+  const chave = p => [p.regra, p.pessoa || '', p.data || '', p.texto].join('|');
+  const agora = new Set(((gradeDiag || diagnosticar(GRADE)).problemas || []).map(chave));
+  const erros = (diagnosticar(depois).problemas || [])
+    .filter(p => p.nivel === 'erro' && !agora.has(chave(p)));
+  if (!erros.length) return true;
+  const lista = erros.slice(0, 8)
+    .map(p => '- ' + (p.pessoa ? nomeExibido(p.pessoa) + ': ' : '') + p.texto);
+  if (erros.length > 8) lista.push(`- e mais ${erros.length - 8}`);
+  return confirm((erros.length === 1 ? 'Esta mudanca quebra uma regra da escala:'
+      : `Esta mudanca quebra ${erros.length} regras da escala:`)
+    + '\n\n' + lista.join('\n')
+    + '\n\nGravar mesmo assim?\n(OK grava; Cancelar deixa como estava.)');
+}
+
+// -------------------------------------------------------------------
 // escrever numa celula
 // -------------------------------------------------------------------
-async function porCodigo(pid, iso, cod) {
+// opc.semAviso: quem chamou ja conferiu a mudanca inteira (arrastar).
+async function porCodigo(pid, iso, cod, opc) {
   if (!ehAdmin) return;
   if (!gradeVersao) { toast('Crie a escala deste periodo primeiro.', 'erro'); return; }
   const k = pid + '|' + iso;
@@ -674,6 +701,7 @@ async function porCodigo(pid, iso, cod) {
   if (tinhaCadeado && !confirm(cod
       ? 'Este dia esta com cadeado. Mudar mesmo assim?\n\nO cadeado continua no dia, com o codigo novo.'
       : 'Este dia esta com cadeado. Deixar em branco tira o cadeado junto.\n\nContinuar?')) return;
+  if (!(opc && opc.semAviso) && !confirmarMudanca({ [k]: cod || null })) return;
 
   const eraManual = MANUAIS.has(k);
   if (cod) { GRADE[k] = cod; MANUAIS.add(k); }
