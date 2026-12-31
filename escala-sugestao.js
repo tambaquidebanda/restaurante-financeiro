@@ -463,8 +463,9 @@ async function aplicarSugestao(i) {
       origem: 'manual', atualizado_em: agora,
     }));
     const { error } = await sb.from('escala_dias')
-      .upsert(linhas, { onConflict: 'versao_id,funcionario_id,data' });
+      .upsert(comQuem(linhas), { onConflict: 'versao_id,funcionario_id,data' });
     if (error) { toast('Nao gravou: ' + error.message, 'erro'); return; }
+    registrar('Sugestao aplicada', descreverMudancas(op.mudancas));
     SUGESTAO = null;
     fecharModal();
     toast(`${linhas.length} dia(s) mudado(s). A copia de antes ficou em Copias.`, 'ok');

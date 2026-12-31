@@ -31,6 +31,8 @@ let TRAVADOS = new Set();                 // 'pessoaId|AAAA-MM-DD'
 // false enquanto a coluna escala_dias.travado nao existir no banco
 // (SQL_ESCALA_CADEADO.sql ainda nao rodado): a tela funciona sem cadeado.
 let TEM_CADEADO = true;
+// quem gravou cada dia por ultimo: 'pessoaId|AAAA-MM-DD' -> { quem, quando, origem }
+let QUEM_DIA = {};
 let APROVADOS = [];                       // setores que o gestor deu por fechados
 // Diarias dispensadas a mao nesta escala. Uma linha por data + cargo +
 // rotulo: e decisao pontual daquele dia, nunca regra do dia da semana.
@@ -152,7 +154,7 @@ async function carregarGrade(alvo) {
     listaVersoes = lv || [];
 
     GRADE = {}; IMPORTADOS = {}; MANUAIS = new Set(); TRAVADOS = new Set();
-    DISPENSAS = []; APROVADOS = [];
+    DISPENSAS = []; APROVADOS = []; QUEM_DIA = {};
     if (gradeVersao) {
       // setores que o gestor conferiu e deu por fechados
       APROVADOS = await sel('escala_setores_aprovados', '*',
@@ -165,6 +167,14 @@ async function carregarGrade(alvo) {
         q => q.eq('versao_id', gradeVersao.id).order('funcionario_id').order('data'));
       let ds;
       try {
+        // quem mudou (SQL_ESCALA_QUEM_MUDOU.sql): sem a coluna, segue sem
+        ds = await lerDias('funcionario_id,data,codigo,origem,travado,alterado_por,atualizado_em');
+        TEM_CADEADO = true; TEM_QUEM = true;
+      } catch (e0) {
+        if (!/alterado_por|travado/i.test(e0.message || '')) throw e0;
+        TEM_QUEM = false;
+      }
+      if (!ds) try {
         ds = await lerDias('funcionario_id,data,codigo,origem,travado');
         TEM_CADEADO = true;
       } catch (e) {
@@ -179,6 +189,9 @@ async function carregarGrade(alvo) {
         GRADE[k] = d.codigo;
         if (d.origem === 'manual') MANUAIS.add(k);
         if (d.travado) TRAVADOS.add(k);
+        if (d.alterado_por || d.atualizado_em) {
+          QUEM_DIA[k] = { quem: d.alterado_por || null, quando: d.atualizado_em || null, origem: d.origem };
+        }
       });
     }
 
@@ -597,6 +610,8 @@ async function salvarPeriodoVersao() {
     .update({ data_inicio: ini, data_fim: fim, ano: Number(a), mes: Number(m) })
     .eq('id', gradeVersao.id);
   if (error) { toast('Nao salvou: ' + error.message, 'erro'); return; }
+  registrar('Periodo da escala alterado', `${dataBR(gradeVersao.data_inicio)} a ${dataBR(gradeVersao.data_fim)}`
+    + ` -> ${dataBR(ini)} a ${dataBR(fim)}`);
   fecharModal();
   toast('Periodo salvo.', 'ok');
   await carregarGrade(ini);
@@ -634,6 +649,7 @@ async function criarVersao() {
               criado_por: user?.id })
     .select().single();
   if (error) { toast('Nao criou: ' + error.message, 'erro'); return; }
+  registrar('Escala criada', `${dataBR(ini)} a ${dataBR(fim)}`, { versao: data.id });
   fecharModal();
   toast('Escala criada.', 'ok');
   await carregarGrade(ini);
@@ -711,9 +727,9 @@ async function porCodigo(pid, iso, cod, opc) {
   if (!(await garantirSessao())) return;
   let error;
   if (cod) {
-    ({ error } = await sb.from('escala_dias').upsert(
+    ({ error } = await sb.from('escala_dias').upsert(comQuem(
       { versao_id: gradeVersao.id, funcionario_id: pid, data: iso, codigo: cod,
-        origem: 'manual', atualizado_em: new Date().toISOString() },
+        origem: 'manual', atualizado_em: new Date().toISOString() }),
       { onConflict: 'versao_id,funcionario_id,data' }));
   } else {
     ({ error } = await sb.from('escala_dias').delete()
@@ -725,7 +741,37 @@ async function porCodigo(pid, iso, cod, opc) {
     if (tinhaCadeado) TRAVADOS.add(k);
     revalidar(); pintar();
     toast('Nao salvou: ' + error.message, 'erro');
+    return;
   }
+  QUEM_DIA[k] = { quem: quemSou(), quando: new Date().toISOString(), origem: 'manual' };
+  registrar('Dia alterado na grade', `${nomeDaPessoa(pid)} - ${dataBR(iso)}: `
+    + `${antes ? nomeCurto(antes) : '(vazio)'} -> ${cod ? nomeCurto(cod) : '(vazio)'}`);
+}
+
+// Para o historico: o nome da pessoa e "A (Almoco)".
+function nomeDaPessoa(pid) {
+  const p = (EQUIPE || []).find(x => x.id === pid);
+  return p ? nomeExibido(p.nome) : pid;
+}
+function nomeCurto(cod) {
+  const t = turnoDe(cod);
+  return t && t.nome && t.nome !== cod ? `${cod} (${t.nome})` : cod;
+}
+
+// Lista de trocas (sugestao, ajuste fino) em uma linha, para o historico.
+function descreverMudancas(ms) {
+  return (ms || []).map(x => `${nomeDaPessoa(x.pid)} ${dataBR(x.iso).slice(0, 5)}: `
+    + `${x.de || '(vazio)'} -> ${x.para || '(vazio)'}`).join('; ');
+}
+
+// "mudado a mao por Fulana em 30/12 13:41", para o dia da grade.
+function textoQuemMudou(k) {
+  const q = QUEM_DIA[k];
+  if (!q || (!q.quem && !q.quando)) return '';
+  const quem = (q.quem ? ' por ' + q.quem : '') + (q.quando ? ' em ' + quandoCopia(q.quando) : '');
+  if (q.origem === 'manual') return 'Marcado a mao' + quem;
+  if (q.origem === 'importado') return 'Importado' + quem;
+  return 'Feito pelo Gerar escala' + (quem ? ', aplicado' + quem : '');
 }
 
 // Poe ou tira o cadeado do dia. So o cadeado muda: o codigo fica.
@@ -750,7 +796,9 @@ async function alternarCadeado(pid, iso) {
     if (poe) TRAVADOS.delete(k); else TRAVADOS.add(k);   // desfaz
     pintar();
     toast('Nao salvou o cadeado: ' + error.message, 'erro');
+    return;
   }
+  registrar(poe ? 'Cadeado posto' : 'Cadeado tirado', `${nomeDaPessoa(pid)} - ${dataBR(iso)} (${GRADE[k]})`);
 }
 
 function clicarCelula(pid, iso) {
@@ -792,7 +840,9 @@ function abrirDia(pid, iso) {
 
   const probs = (gradeDiag?.porPessoa[pid] || []).filter(x => x.data === iso);
 
+  const quemFoi = textoQuemMudou(pid + '|' + iso);
   modal(`${esc(nomeExibido(p.nome))} &middot; ${DIAS[Regras.diaSemana(iso)]} ${dataBR(iso)}`, `
+    ${quemFoi && atual ? `<div class="sub" style="margin-bottom:8px">${esc(atual)}: ${esc(quemFoi)}</div>` : ''}
     ${probs.length ? `<div class="vazio aviso" style="text-align:left">
       ${probs.map(x => `<div>${esc(x.texto)}</div>`).join('')}</div>` : ''}
     <div class="campo largo"><label>Trabalho</label>
@@ -850,6 +900,8 @@ function telaGrade() {
                 <small>Mudar as datas desta escala</small></button>
               <button onclick="abrirCopias()"><strong>Copias</strong>
                 <small>Voltar a grade como estava antes</small></button>
+              <button onclick="abrirHistorico()"><strong>Historico</strong>
+                <small>Quem mudou o que, e quando</small></button>
               <button onclick="abrirAprovados()"><strong>Aprovados${(APROVADOS || []).length
                   ? ` (${APROVADOS.length})` : ''}</strong>
                 <small>Setor fechado: o Gerar escala nao refaz</small></button>
@@ -928,7 +980,9 @@ function telaGrade() {
                                  : (fixo ? 'semana anterior, nao se edita aqui' : '')}${
                     cadeado ? (cobre ? ' - ' : '') + 'com cadeado: o gerador e as sugestoes nao mudam este dia' : ''}"
                   ${ehAdmin && !travado ? `onclick="clicarCelula('${p.id}','${iso}')"` : ''}>
-        ${cod ? `<span class="cod" title="${esc(nomeTurno(cod, true))}"
+        ${cod ? `<span class="cod" title="${esc(nomeTurno(cod, true))}${
+                        !afast && !fixo && textoQuemMudou(p.id + '|' + iso)
+                          ? ' - ' + esc(textoQuemMudou(p.id + '|' + iso)) : ''}"
                       style="background:${esc(cor)}">${esc(cod)}</span>`
               : '<span class="vazia">&middot;</span>'}${
           cadeado ? '<span class="cadeado" aria-label="com cadeado">&#128274;</span>' : ''}</td>`;
@@ -1351,8 +1405,9 @@ async function gravarImportacao() {
   if (!(await guardarCopia('antes de importar semana anterior'))) return;
 
   const { error } = await sb.from('escala_dias')
-    .upsert(linhas, { onConflict: 'versao_id,funcionario_id,data' });
+    .upsert(comQuem(linhas), { onConflict: 'versao_id,funcionario_id,data' });
   if (error) { toast('Nao importou: ' + error.message, 'erro'); return; }
+  registrar('Semana anterior importada', `semana de ${dataBR(dom)}: ${bons.length} pessoa(s), ${linhas.length} dia(s)`);
 
   fecharModal();
   toast(`${bons.length} pessoa(s) importadas.`, 'ok');
@@ -1376,10 +1431,14 @@ const COPIAS_GUARDADAS = 12;     // por versao
 async function guardarCopia(motivo, protegida) {
   if (!gradeVersao) return true;
   try {
-    const ds = await sel('escala_dias', 'funcionario_id,data,codigo,origem',
+    const ds = await sel('escala_dias', 'funcionario_id,data,codigo,origem'
+        + (TEM_QUEM ? ',alterado_por,atualizado_em' : ''),
       q => q.eq('versao_id', gradeVersao.id).order('funcionario_id').order('data'));
-    // lista enxuta, para a linha nao ficar gigante
-    const dias = (ds || []).map(d => [d.funcionario_id, d.data, d.codigo, d.origem || 'gerador']);
+    // lista enxuta, para a linha nao ficar gigante. Quem mudou e quando
+    // vao junto, para o voltar devolver o dia com o nome de quem o fez.
+    const dias = (ds || []).map(d => TEM_QUEM
+      ? [d.funcionario_id, d.data, d.codigo, d.origem || 'gerador', d.alterado_por || null, d.atualizado_em || null]
+      : [d.funcionario_id, d.data, d.codigo, d.origem || 'gerador']);
     const { data: nova, error } = await sb.from('escala_copias')
       .insert({ versao_id: gradeVersao.id, motivo: motivo, quantos: dias.length,
                 dias: dias, protegida: !!protegida })
@@ -1502,7 +1561,7 @@ async function aprovarMarcados() {
     ids.map(id => ({
       versao_id: gradeVersao.id, setor_id: id,
       aprovado_em: agora,
-      aprovado_por: (typeof user !== 'undefined' && user && user.email) || null,
+      aprovado_por: quemSou(),
       copia_id: (typeof copia === 'string') ? copia : null,
       observacao: obs && obs.trim() ? obs.trim() : null,
     })), { onConflict: 'versao_id,setor_id' });
@@ -1514,6 +1573,7 @@ async function aprovarMarcados() {
     contarAprovarMarcados();
     return;
   }
+  registrar('Setor aprovado', nomes.join(', ') + (obs && obs.trim() ? ' - ' + obs.trim() : ''));
   fecharModal();
   toast(`${ids.length} setores aprovados: ${nomes.join(', ')}. A copia de hoje fica guardada.`, 'ok');
   recarregarGrade();
@@ -1582,7 +1642,7 @@ async function aprovarSetor(setorId) {
   const { error } = await sb.from('escala_setores_aprovados').upsert({
     versao_id: gradeVersao.id, setor_id: setorId,
     aprovado_em: new Date().toISOString(),
-    aprovado_por: (typeof user !== 'undefined' && user && user.email) || null,
+    aprovado_por: quemSou(),
     copia_id: (typeof copia === 'string') ? copia : null,
     observacao: obs && obs.trim() ? obs.trim() : null,
   }, { onConflict: 'versao_id,setor_id' });
@@ -1594,6 +1654,7 @@ async function aprovarSetor(setorId) {
     if (ok) { ok.disabled = false; ok.textContent = 'Aprovar'; }
     return;
   }
+  registrar('Setor aprovado', (st.nome || 'setor') + (obs && obs.trim() ? ' - ' + obs.trim() : ''));
   fecharModal();
   toast(`${st.nome || 'Setor'} aprovado. A copia de hoje fica guardada.`, 'ok');
   recarregarGrade();
@@ -1605,6 +1666,7 @@ async function liberarSetor(setorId) {
   const { error } = await sb.from('escala_setores_aprovados').delete()
     .eq('versao_id', gradeVersao.id).eq('setor_id', setorId);
   if (error) { toast('Nao consegui liberar: ' + error.message, 'erro'); return; }
+  registrar('Setor liberado', ((SETORES || []).find(x => x.id === setorId) || {}).nome || 'setor');
   fecharModal();
   toast('Setor liberado. Ele volta a vir marcado no gerador.', 'ok');
   recarregarGrade();
@@ -1657,6 +1719,70 @@ async function abrirCopias() {
     </tbody></table></div>`}`;
 }
 
+// ===================================================================
+// HISTORICO: quem mudou o que, e quando (escala_historico)
+// ===================================================================
+let HISTORICO = [];
+
+async function abrirHistorico() {
+  if (!ehAdmin) return;
+  modal('Historico', '<div class="vazio">Carregando...</div>',
+        '<button class="btn-sec" onclick="fecharModal()">Fechar</button>');
+  const { data, error } = await sb.from('escala_historico')
+    .select('criado_em,usuario,acao,detalhe,versao_id')
+    .eq('unidade_id', unidadeAtual).order('criado_em', { ascending: false }).limit(1000);
+  if (error) {
+    document.getElementById('modal-conteudo').innerHTML =
+      `<div class="vazio aviso"><strong>Nao consegui ler o historico:</strong> ${esc(error.message)}
+       <br><br>Se a mensagem fala de tabela que nao existe, falta rodar o
+       <strong>SQL_ESCALA_QUEM_MUDOU.sql</strong> no Supabase.</div>`;
+    return;
+  }
+  HISTORICO = data || [];
+  document.getElementById('modal-conteudo').innerHTML = `
+    <p class="sub">Tudo o que foi gravado na escala e no cadastro desta unidade, do mais novo
+      para o mais antigo. O registro comecou em 30/12/2026: o que foi feito antes nao aparece.</p>
+    <div class="campos">
+      <div class="campo"><label>Mostrar</label>
+        <select id="hist-qual" onchange="pintarHistorico()">
+          <option value="esta">Esta escala e o cadastro</option>
+          <option value="escala">So esta escala</option>
+          <option value="cadastro">So o cadastro</option>
+          <option value="tudo">Tudo, de todas as escalas</option>
+        </select></div>
+      <div class="campo"><label>Procurar (pessoa, quem fez, data...)</label>
+        <input id="hist-busca" oninput="pintarHistorico()" placeholder="ex.: Delymar, 10/01, Victor"></div>
+    </div>
+    <div id="hist-lista"></div>`;
+  pintarHistorico();
+}
+
+function pintarHistorico() {
+  const alvo = document.getElementById('hist-lista');
+  if (!alvo) return;
+  const qual = (document.getElementById('hist-qual') || {}).value || 'esta';
+  const sem = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const busca = sem((document.getElementById('hist-busca') || {}).value || '').trim();
+  const v = gradeVersao ? gradeVersao.id : null;
+  const lista = HISTORICO.filter(h =>
+    (qual === 'tudo' || (qual === 'cadastro' ? !h.versao_id
+      : qual === 'escala' ? h.versao_id === v : (!h.versao_id || h.versao_id === v)))
+    && (!busca || sem([quandoCopia(h.criado_em), h.usuario, h.acao, h.detalhe].join(' ')).includes(busca)));
+  alvo.innerHTML = !lista.length
+    ? '<div class="vazio">Nada registrado com esse filtro.</div>'
+    : `<div class="tbox" style="max-height:60vh"><table><thead><tr>
+        <th>Quando</th><th>Quem</th><th>O que</th><th>Detalhe</th>
+      </tr></thead><tbody>
+      ${lista.slice(0, 400).map(h => `<tr>
+        <td style="white-space:nowrap">${esc(quandoCopia(h.criado_em))}</td>
+        <td><strong>${esc(h.usuario || '-')}</strong></td>
+        <td>${esc(h.acao)}</td>
+        <td class="sub" style="max-width:520px">${esc(h.detalhe || '')}</td>
+      </tr>`).join('')}
+      </tbody></table></div>
+      ${lista.length > 400 ? `<p class="sub">Mostrando 400 de ${lista.length}. Use o Procurar para achar o resto.</p>` : ''}`;
+}
+
 async function voltarCopia(id, quando) {
   if (!ehAdmin || !gradeVersao) return;
   if (!confirm(`Voltar a escala de ${rotuloPeriodo()} para como estava em ${quando}?\n\n`
@@ -1674,10 +1800,11 @@ async function voltarCopia(id, quando) {
   if (error) { toast('Nao consegui ler a copia: ' + error.message, 'erro'); solta(); return; }
 
   const agora = new Date().toISOString();
-  const linhas = (data.dias || []).map(d => ({
+  // o dia volta com o nome e a hora de quem o fez, quando a copia tem
+  const linhas = (data.dias || []).map(d => Object.assign({
     versao_id: gradeVersao.id, funcionario_id: d[0], data: d[1],
-    codigo: d[2], origem: d[3] || 'gerador', atualizado_em: agora,
-  }));
+    codigo: d[2], origem: d[3] || 'gerador', atualizado_em: d[5] || agora,
+  }, TEM_QUEM ? { alterado_por: d.length > 4 ? d[4] : quemSou() } : {}));
 
   // 1) poe de volta o que a copia tinha
   for (let i = 0; i < linhas.length; i += 400) {
@@ -1701,6 +1828,7 @@ async function voltarCopia(id, quando) {
     if (r.error) { toast('Voltou, mas sobrou dia novo: ' + r.error.message, 'erro'); break; }
   }
 
+  registrar('Voltou para uma copia', `como estava em ${quando}`);
   fecharModal();
   toast(`Escala de volta como estava em ${quando}.`, 'ok');
   recarregarGrade();
@@ -2062,7 +2190,7 @@ async function rodarGerador() {
     .filter(i => i.checked).map(i => i.value));
   const ctx = contextoGerador(manuais, marcados, de, poupa, travados);
   const setores = agruparSetores(setoresDaUnidade().filter(st => marcados.has(st.id)), ctx);
-  GERANDO = { setores: [], dias: {}, travadas: [], parando: false, ctx, marcados };
+  GERANDO = { setores: [], dias: {}, travadas: [], parando: false, ctx, marcados, de, manuais };
 
   const pintarAndamento = () => {
     if (!GERANDO || !alvo) return;
@@ -2554,16 +2682,27 @@ async function gravarGerado() {
   Object.keys(GERANDO.dias).forEach(k => MANUAIS.delete(k));
   corrigidos.forEach(k => MANUAIS.delete(k));
 
+  // para o historico: quantos dias de fato mudaram
+  const mudaram = linhas.filter(l => GRADE[l.funcionario_id + '|' + l.data] !== l.codigo).length;
+  const nomesSetores = (SETORES || []).filter(x => GERANDO.marcados && GERANDO.marcados.has(x.id))
+    .map(x => x.nome);
+
   // em lotes, para nao estourar o limite da requisicao
-  for (let i = 0; i < linhas.length; i += 400) {
+  const comNome = comQuem(linhas);
+  for (let i = 0; i < comNome.length; i += 400) {
     const { error } = await sb.from('escala_dias')
-      .upsert(linhas.slice(i, i + 400), { onConflict: 'versao_id,funcionario_id,data' });
+      .upsert(comNome.slice(i, i + 400), { onConflict: 'versao_id,funcionario_id,data' });
     if (error) {
       toast('Nao gravou: ' + error.message, 'erro');
       btn.disabled = false; btn.textContent = 'Aplicar na grade';
       return;
     }
   }
+
+  registrar('Escala gerada e aplicada', `${nomesSetores.join(', ') || 'setores'}`
+    + (GERANDO.de ? ` a partir de ${dataBR(GERANDO.de)}` : '')
+    + (GERANDO.manuais === 'refazer' ? ', refazendo o que ja estava preenchido' : ', mantendo o que ja estava preenchido')
+    + ` - ${mudaram} dia(s) mudaram`);
 
   const n = linhas.length;
   GERANDO = null;

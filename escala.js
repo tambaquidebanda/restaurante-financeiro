@@ -22,6 +22,7 @@
 // programa inteiro ja pergunta por ele antes de deixar mexer.
 let sb, user, ehAdmin = false, ehDono = false;
 let PERFIS = [];
+let MEU_NOME = '';                        // quem esta logado, para o historico
 const SEM_FIM = '2099-12-31';             // cobertura "sem data para acabar"                          // logins, so para o dono escolher editores
 
 const DIAS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sab'];
@@ -96,6 +97,100 @@ function dataBR(iso) {
   return `${d}/${m}/${a}`;
 }
 function hhmm(t) { return t ? String(t).slice(0, 5) : ''; }
+
+// ── quem mudou ──────────────────────────────────────────────────
+// Cada acao que grava na escala ou no cadastro deixa uma linha em
+// escala_historico: quem, quando e o que. E cada dia da escala guarda
+// quem o gravou por ultimo (escala_dias.alterado_por). O historico
+// nunca trava o trabalho: se a tabela ainda nao existe ou a gravacao
+// falha, a acao segue e so o registro fica faltando.
+let TEM_HISTORICO = true;
+let TEM_QUEM = false;                     // escala_dias.alterado_por: a grade confirma ao ler
+function quemSou() { return MEU_NOME || (user && user.email) || null; }
+
+async function registrar(acao, detalhe, opc) {
+  if (!TEM_HISTORICO || !sb || !user) return;
+  const o = opc || {};
+  const versao = o.versao !== undefined ? o.versao
+    : ((typeof gradeVersao !== 'undefined' && gradeVersao) ? gradeVersao.id : null);
+  try {
+    const { error } = await sb.from('escala_historico').insert({
+      unidade_id: o.unidade || unidadeAtual, versao_id: versao,
+      usuario_id: user.id, usuario: quemSou(),
+      acao: acao, detalhe: detalhe ? String(detalhe).slice(0, 4000) : null,
+    });
+    if (error) throw error;
+  } catch (e) {
+    if (/escala_historico/i.test(e.message || '')) TEM_HISTORICO = false;
+    console.warn('historico nao gravou:', e.message || e);
+  }
+}
+
+// Poe o nome de quem esta gravando nas linhas de escala_dias.
+function comQuem(linhas) {
+  if (!TEM_QUEM) return linhas;
+  const q = quemSou();
+  const um = l => Object.assign({}, l, { alterado_por: q });
+  return Array.isArray(linhas) ? linhas.map(um) : um(linhas);
+}
+
+// O nome de um id do cadastro (cargo, setor, turno, pessoa, unidade).
+function nomeDoId(v) {
+  const p = (EQUIPE || []).find(i => i.id === v);
+  if (p) return nomeExibido(p.nome);
+  const x = [CARGOS, SETORES, TURNOS, UNIDADES]
+    .map(l => (l || []).find(i => i.id === v)).find(Boolean);
+  return x ? (x.nome || x.codigo || v) : v;
+}
+
+const ROTULO_CAMPO = {
+  nome: 'nome', nome_completo: 'nome completo', funcao: 'funcao', cargo_id: 'cargo',
+  tipo_contrato: 'contrato', status: 'situacao', data_desligamento: 'ultimo dia',
+  tipo_escala: 'escala', grupo_dias: 'grupo de dias', turno_padrao: 'turno de sempre',
+  telefone: 'telefone', data_admissao: 'admissao', ferias_inicio: 'inicio ferias/afastamento',
+  ferias_fim: 'fim ferias/afastamento', turno_fixo: 'turno fixo', hora_limite: 'hora limite',
+  carrega_mesa: 'carrega mesa', turnos_permitidos: 'turnos que pode fazer',
+  dias_folga_permitidos: 'dias de folga', observacao: 'observacao',
+  afastamento_tipo: 'tipo de afastamento', folga_emendada: 'folga emendada',
+  grupo_festa: 'grupo de fim de ano', folgas_rodizio: 'rodizio de folgas',
+  cadastro_conferido: 'cadastro conferido', contrato_inicio: 'inicio do contrato',
+  contrato_fim: 'fim do contrato', atestado_inicio: 'inicio do atestado',
+  atestado_fim: 'fim do atestado', cargo_anterior_id: 'cargo anterior',
+  cargo_anterior_ate: 'cargo anterior ate', setor_id: 'setor', minimo: 'minimo',
+  turnos: 'turnos', extra_pessoas: 'quem cobre', extra_ate: 'vale ate',
+  valido_de: 'a partir de', hora_inicio: 'entrada', hora_fim: 'saida',
+  data_inicio: 'de', data_fim: 'ate', turno: 'turno', turno_codigo: 'turno',
+};
+
+// Historico de uma linha do cadastro salva: criada, ou o que mudou nela.
+function registrarCadastro(oque, antes, depois, extra, titulo) {
+  const m = antes ? oQueMudou(antes, depois) : '';
+  const partes = [m, extra].filter(Boolean).join('; ');
+  if (antes && !partes) return;                        // salvou sem mudar nada
+  const t = titulo || ((depois.codigo ? depois.codigo + ' ' : '') + (depois.nome || ''));
+  registrar(oque + (antes ? ' alterado' : ' criado'), t + (partes ? ': ' + partes : ''), { versao: null });
+}
+
+// "campo: antes -> depois" do que mudou entre duas versoes de uma linha.
+function oQueMudou(antes, depois) {
+  if (!antes || !depois) return '';
+  const fora = new Set(['id', 'criado_em', 'atualizado_em', 'criado_por']);
+  const fmt = (k, v) => {
+    if (v === null || v === undefined || v === '') return '(vazio)';
+    if (Array.isArray(v)) return v.length ? v.map(x => fmt(k, x)).join(', ') : '(vazio)';
+    if (typeof v === 'boolean') return v ? 'sim' : 'nao';
+    if (typeof v === 'object') return JSON.stringify(v);
+    const t = String(v);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return dataBR(t);
+    if (/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(t)) return String(nomeDoId(t));
+    if (k === 'dias_folga_permitidos' && /^\d$/.test(t)) return DIAS[Number(t)];
+    return t;
+  };
+  return Object.keys(depois)
+    .filter(k => !fora.has(k) && fmt(k, antes[k]) !== fmt(k, depois[k]))
+    .map(k => `${ROTULO_CAMPO[k] || k.replace(/_/g, ' ')}: ${fmt(k, antes[k])} -> ${fmt(k, depois[k])}`)
+    .join('; ');
+}
 
 function cargoDe(id) { return CARGOS.find(s => s.id === id); }
 // A escala de trabalho e do cargo; a da ficha so vale se o cargo nao
@@ -202,8 +297,9 @@ async function carregar() {
   const corpo = document.getElementById('corpo');
   corpo.innerHTML = '<div class="vazio">Carregando...</div>';
   try {
-    const { data: perfil } = await sb.from('perfis').select('is_admin').eq('id', user.id).maybeSingle();
+    const { data: perfil } = await sb.from('perfis').select('is_admin,nome').eq('id', user.id).maybeSingle();
     ehDono = perfil?.is_admin === true;
+    MEU_NOME = (perfil && perfil.nome) || user.email || '';
 
     [UNIDADES, SETORES, CARGOS, TURNOS, COBERTURA, FERIADOS, EQUIPE, CONFIG_ESCALA,
      QUEM_COBRE, ESPECIAIS] = await Promise.all([
@@ -1321,6 +1417,11 @@ async function salvarPessoa(id) {
       : 'Nao salvou: ' + r.error.message, 'erro');
     return;
   }
+  const mudouP = id ? oQueMudou(EQUIPE.find(x => x.id === id), r.data) : '';
+  if (!id || mudouP) {
+    registrar(id ? 'Ficha alterada' : 'Pessoa cadastrada', nome + (mudouP ? ': ' + mudouP : ''),
+      { versao: null, unidade: r.data.unidade_id });
+  }
   if (id) EQUIPE = EQUIPE.map(f => f.id === id ? r.data : f);
   else EQUIPE.push(r.data);
   EQUIPE.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
@@ -1339,6 +1440,7 @@ async function excluirPessoa(id) {
   if (!(await garantirSessao())) return;
   const { error } = await sb.from('rh_funcionarios').delete().eq('id', id);
   if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
+  registrar('Pessoa excluida', f.nome, { versao: null, unidade: f.unidade_id });
   EQUIPE = EQUIPE.filter(x => x.id !== id);
   fecharModal();
   pintar();
@@ -1609,6 +1711,7 @@ async function salvarSetor(id) {
     return;
   }
   const novoId = r.data.id;
+  const setorAntes = id ? SETORES.find(x => x.id === id) : null;
   if (id) SETORES = SETORES.map(x => x.id === id ? r.data : x);
   else SETORES.push(r.data);
   SETORES.sort((a, b) => (a.ordem || 0) - (b.ordem || 0));
@@ -1623,6 +1726,10 @@ async function salvarSetor(id) {
     if (error) { toast('Setor salvo, mas os cargos nao: ' + error.message, 'erro'); return; }
     CARGOS = CARGOS.map(c => ids.includes(c.id) ? { ...c, setor_id: valor } : c);
   }
+  registrarCadastro('Setor', setorAntes, r.data, [
+    entra.length ? 'entrou o cargo ' + entra.map(nomeDoId).join(', ') : '',
+    sai.length ? 'saiu o cargo ' + sai.map(nomeDoId).join(', ') : '',
+  ].filter(Boolean).join('; '));
   fecharModal(); pintar(); toast('Salvo.', 'ok');
 }
 
@@ -1642,6 +1749,7 @@ async function excluirSetor(id) {
   }
   const { error } = await sb.from('escala_setores').delete().eq('id', id);
   if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
+  registrar('Setor excluido', st.nome, { versao: null });
   SETORES = SETORES.filter(x => x.id !== id);
   fecharModal(); pintar(); toast('Excluido.', 'ok');
 }
@@ -1805,6 +1913,7 @@ async function excluirCargo(id) {
   if (!(await garantirSessao())) return;
   const { error } = await sb.from('escala_cargos').delete().eq('id', id);
   if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
+  registrar('Cargo excluido', c.nome, { versao: null });
   CARGOS = CARGOS.filter(x => x.id !== id);
   COBERTURA = COBERTURA.filter(c => c.cargo_id !== id);
   fecharModal(); pintar(); toast('Excluido.', 'ok');
@@ -1837,6 +1946,7 @@ async function salvarCargo(id) {
     ? await sb.from('escala_cargos').update(dados).eq('id', id).select().single()
     : await sb.from('escala_cargos').insert(dados).select().single();
   if (r.error) { toast('Nao salvou: ' + r.error.message, 'erro'); return; }
+  registrarCadastro('Cargo', id ? cargoDe(id) : null, r.data);
   if (id) CARGOS = CARGOS.map(s => s.id === id ? r.data : s);
   else CARGOS.push(r.data);
   CARGOS.sort((a, b) => (a.ordem || 0) - (b.ordem || 0));
@@ -1987,6 +2097,7 @@ async function excluirTurno(id) {
   if (!(await garantirSessao())) return;
   const { error } = await sb.from('escala_turnos').delete().eq('id', id);
   if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
+  registrar('Turno excluido', t.codigo + ' ' + (t.nome || ''), { versao: null });
   TURNOS = TURNOS.filter(x => x.id !== id);
   fecharModal(); pintar(); toast('Excluido.', 'ok');
 }
@@ -2038,6 +2149,7 @@ async function salvarTurno(id) {
     ? await sb.from('escala_turnos').update(dados).eq('id', id).select().single()
     : await sb.from('escala_turnos').insert(dados).select().single();
   if (r.error) { toast('Nao salvou: ' + r.error.message, 'erro'); return; }
+  registrarCadastro('Turno', t || null, r.data);
   if (t) TURNOS = TURNOS.map(x => x.id === id ? r.data : x);
   else TURNOS.push(r.data);
   TURNOS.sort((a, b) => (a.ordem || 0) - (b.ordem || 0));
@@ -2123,6 +2235,7 @@ async function salvarNovaVigencia(cid) {
   if (!copia.length) { toast('Este cargo nao tem cobertura para copiar.', 'erro'); return; }
   const { data, error } = await sb.from('escala_cobertura').insert(copia).select();
   if (error) { toast('Nao salvou: ' + error.message, 'erro'); return; }
+  registrar('Gente por dia: nova data', `${nomeDoId(cid)}: a partir de ${dataBR(d)}`, { versao: null });
   COBERTURA = COBERTURA.concat(data);
   vigCob[cid] = d;
   fecharModal(); pintar(); toast('Criado. Agora edite os numeros desta data.', 'ok');
@@ -2136,6 +2249,7 @@ async function excluirVigencia(cid) {
   if (!(await garantirSessao())) return;
   const { error } = await sb.from('escala_cobertura').delete().eq('cargo_id', cid).eq('valido_de', v);
   if (error) { toast('Nao apagou: ' + error.message, 'erro'); return; }
+  registrar('Gente por dia: data apagada', `${nomeDoId(cid)}: ${nomeJogo(v)}`, { versao: null });
   COBERTURA = COBERTURA.filter(c => !(c.cargo_id === cid && doJogo(c, v)));
   delete vigCob[cid];
   pintar(); toast('Apagado.', 'ok');
@@ -2544,6 +2658,9 @@ async function salvarExigencia(cargoId, rotuloAntigo) {
     })(),
   }));
 
+  // como estava, para o historico dizer o que mudou
+  const velhas = COBERTURA.filter(c => c.cargo_id === cargoId
+    && c.rotulo === (rotuloAntigo || rotulo) && doJogo(c, jv));
   if (rotuloAntigo && rotuloAntigo !== rotulo) {
     let q = sb.from('escala_cobertura').delete().eq('cargo_id', cargoId).eq('rotulo', rotuloAntigo);
     if (jv !== null) q = q.eq('valido_de', jv);
@@ -2555,7 +2672,29 @@ async function salvarExigencia(cargoId, rotuloAntigo) {
     .upsert(linhas, { onConflict: jv !== null ? 'cargo_id,dia_semana,rotulo,valido_de' : 'cargo_id,dia_semana,rotulo' }).select();
   if (error) { toast('Nao salvou: ' + error.message, 'erro'); return; }
   COBERTURA = COBERTURA.filter(c => !(c.cargo_id === cargoId && c.rotulo === rotulo && doJogo(c, jv))).concat(data);
+  registrarExigencia(cargoId, rotulo, jv, velhas, data || []);
   fecharModal(); pintar(); toast('Salvo.', 'ok');
+}
+
+// O historico de uma exigencia: sao 7 linhas (uma por dia da semana), e
+// a mesma mudanca nos 7 dias aparece uma vez so.
+function registrarExigencia(cargoId, rotulo, jv, velhas, novas) {
+  const titulo = `${nomeDoId(cargoId)} / ${rotulo}${jv !== null && jv !== undefined ? ' (' + nomeJogo(jv) + ')' : ''}`;
+  if (!velhas.length) { registrar('Gente por dia: exigencia criada', titulo, { versao: null }); return; }
+  const porDia = {};
+  velhas.forEach(c => { porDia[c.dia_semana] = c; });
+  const grupos = {}, ordem = [];
+  novas.slice().sort((a, b) => a.dia_semana - b.dia_semana).forEach(n => {
+    const m = oQueMudou(porDia[n.dia_semana] || {}, n);
+    (m ? m.split('; ') : []).forEach(parte => {
+      if (/^(dia semana|cargo|a partir de):/.test(parte)) return;
+      if (!grupos[parte]) { grupos[parte] = []; ordem.push(parte); }
+      grupos[parte].push(DIAS[n.dia_semana]);
+    });
+  });
+  if (!ordem.length) return;
+  registrar('Gente por dia alterado', titulo + ': ' + ordem.map(k =>
+    (grupos[k].length === 7 ? '' : grupos[k].join(', ') + ' - ') + k).join('; '), { versao: null });
 }
 
 async function excluirExigencia(cargoId, rotulo) {
@@ -2566,6 +2705,7 @@ async function excluirExigencia(cargoId, rotulo) {
   if (jv !== null) q = q.eq('valido_de', jv);
   const { error } = await q;
   if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
+  registrar('Gente por dia: exigencia excluida', `${nomeDoId(cargoId)} / ${rotulo}`, { versao: null });
   COBERTURA = COBERTURA.filter(c => !(c.cargo_id === cargoId && c.rotulo === rotulo && doJogo(c, jv)));
   fecharModal(); pintar(); toast('Excluida.', 'ok');
 }
@@ -2576,6 +2716,10 @@ async function salvarCobertura(id, valor, el) {
   const { error } = await sb.from('escala_cobertura').update({ minimo: n }).eq('id', id);
   if (error) { toast('Nao salvou: ' + error.message, 'erro'); return; }
   const c = COBERTURA.find(x => x.id === id);
+  if (c && c.minimo !== n) {
+    registrar('Gente por dia alterado', `${nomeDoId(c.cargo_id)} / ${c.rotulo}: ${DIAS[c.dia_semana]} - minimo: ${c.minimo} -> ${n}`,
+      { versao: null });
+  }
   if (c) c.minimo = n;
   if (el) { el.style.borderColor = 'var(--ok)'; setTimeout(() => { el.style.borderColor = 'var(--borda2)'; }, 900); }
 }
@@ -2920,6 +3064,8 @@ async function salvarEspecial(id) {
       : 'Nao salvou: ' + r.error.message, 'erro');
     return;
   }
+  registrarCadastro('Dia especial', id ? ESPECIAIS.find(x => x.id === id) : null, r.data, '',
+    dataBR(r.data.data) + ' ' + (r.data.descricao || ''));
   ESPECIAIS = id ? ESPECIAIS.map(x => x.id === id ? r.data : x) : ESPECIAIS.concat(r.data);
   ESPECIAIS.sort((a, b) => a.data.localeCompare(b.data));
   fecharModal(); pintar(); toast('Salvo.', 'ok');
@@ -2945,6 +3091,8 @@ async function salvarDiaFechado(id, data) {
       : 'Nao salvou: ' + r.error.message, 'erro');
     return;
   }
+  registrarCadastro('Dia especial', id ? ESPECIAIS.find(x => x.id === id) : null, r.data, '',
+    dataBR(r.data.data) + ' ' + (r.data.descricao || ''));
   ESPECIAIS = id ? ESPECIAIS.map(x => x.id === id ? r.data : x) : ESPECIAIS.concat(r.data);
   ESPECIAIS.sort((a, b) => a.data.localeCompare(b.data));
   fecharModal(); pintar(); toast('Salvo: unidade fechada em ' + dataBR(data) + '.', 'ok');
@@ -2956,6 +3104,7 @@ async function excluirEspecial(id) {
   if (!(await garantirSessao())) return;
   const { error } = await sb.from('escala_dias_especiais').delete().eq('id', id);
   if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
+  registrar('Dia especial excluido', dataBR(e.data) + ' ' + (e.descricao || ''), { versao: null });
   ESPECIAIS = ESPECIAIS.filter(x => x.id !== id);
   fecharModal(); pintar(); toast('Excluido.', 'ok');
 }
@@ -2996,6 +3145,8 @@ async function salvarFeriado(id) {
     toast(/duplicate key/i.test(r.error.message) ? 'Ja existe feriado nessa data.' : 'Nao salvou: ' + r.error.message, 'erro');
     return;
   }
+  registrarCadastro('Feriado', id ? FERIADOS.find(x => x.id === id) : null, r.data, '',
+    dataBR(r.data.data) + ' ' + r.data.nome);
   FERIADOS = id ? FERIADOS.map(x => x.id === id ? r.data : x) : FERIADOS.concat(r.data);
   FERIADOS.sort((a, b) => a.data.localeCompare(b.data));
   fecharModal(); pintar(); toast('Salvo.', 'ok');
@@ -3007,6 +3158,7 @@ async function excluirFeriado(id) {
   if (!(await garantirSessao())) return;
   const { error } = await sb.from('escala_feriados').delete().eq('id', id);
   if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
+  registrar('Feriado excluido', dataBR(f.data) + ' ' + f.nome, { versao: null });
   FERIADOS = FERIADOS.filter(x => x.id !== id);
   fecharModal(); pintar(); toast('Excluido.', 'ok');
 }
@@ -3295,6 +3447,8 @@ async function salvarQuemCobre(id) {
     ? await sb.from('escala_coberturas').update(dados).eq('id', id).select().single()
     : await sb.from('escala_coberturas').insert(dados).select().single();
   if (r.error) { toast('Nao salvou: ' + r.error.message, 'erro'); return; }
+  registrarCadastro('Quem cobre quem', id ? QUEM_COBRE.find(x => x.id === id) : null, r.data, '',
+    String(nomeDoId(r.data.funcionario_id)));
   QUEM_COBRE = id ? QUEM_COBRE.map(x => x.id === id ? r.data : x) : QUEM_COBRE.concat(r.data);
   fecharModal();
   if (deFora) await garantirCodigoOutraUnidade(p.unidade_id, destino, turnoCob);
@@ -3312,6 +3466,8 @@ async function excluirQuemCobre(id) {
   if (!(await garantirSessao())) return;
   const { error } = await sb.from('escala_coberturas').delete().eq('id', id);
   if (error) { toast('Nao excluiu: ' + error.message, 'erro'); return; }
+  registrar('Quem cobre quem excluido', (p ? p.nome : '?') + ': de ' + dataBR(c.data_inicio)
+    + (c.data_fim === SEM_FIM ? '' : ' a ' + dataBR(c.data_fim)), { versao: null });
   QUEM_COBRE = QUEM_COBRE.filter(x => x.id !== id);
   fecharModal();
   if (typeof carregarDeFora === 'function' && gradeIni) await carregarDeFora();
@@ -3387,6 +3543,14 @@ async function salvarEditores() {
             { onConflict: 'unidade_id' })
     .select().single();
   if (error) { toast('Nao salvou: ' + error.message, 'erro'); return; }
+  const nomeP = id => ((PERFIS || []).find(x => x.id === id) || {}).nome || id;
+  const eram = (c && c.editores) || [];
+  const entrou = ids.filter(x => eram.indexOf(x) < 0).map(nomeP);
+  const saiu = eram.filter(x => ids.indexOf(x) < 0).map(nomeP);
+  if (entrou.length || saiu.length) {
+    registrar('Quem edita alterado', [entrou.length ? 'pode editar: ' + entrou.join(', ') : '',
+      saiu.length ? 'deixou de editar: ' + saiu.join(', ') : ''].filter(Boolean).join('; '), { versao: null });
+  }
   CONFIG_ESCALA = (CONFIG_ESCALA || []).filter(x => x.unidade_id !== unidadeAtual).concat(data);
   atualizarPermissao();
   pintar(); toast(`Salvo: ${ids.length} pessoa(s) podem editar.`, 'ok');
@@ -3400,6 +3564,8 @@ async function salvarConfig() {
             { onConflict: 'unidade_id' })
     .select().single();
   if (error) { toast('Nao salvou: ' + error.message, 'erro'); return; }
+  const eraSem = Number((configDaUnidade() || {}).semanas_padrao) || 4;
+  if (eraSem !== sem) registrar('Configuracoes alteradas', `semanas de cada escala: ${eraSem} -> ${sem}`, { versao: null });
   CONFIG_ESCALA = (CONFIG_ESCALA || []).filter(x => x.unidade_id !== unidadeAtual).concat(data);
   atualizarPermissao();
   pintar(); toast('Salvo.', 'ok');

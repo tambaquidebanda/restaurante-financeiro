@@ -335,8 +335,10 @@ async function aplicarEncaixeFC() {
       origem: 'manual', atualizado_em: agora,
     }));
     const { error } = await sb.from('escala_dias')
-      .upsert(linhas, { onConflict: 'versao_id,funcionario_id,data' });
+      .upsert(comQuem(linhas), { onConflict: 'versao_id,funcionario_id,data' });
     if (error) { toast('Nao gravou: ' + error.message, 'erro'); return; }
+    registrar('Folgas compensatorias encaixadas', e.r.feitos
+      .map(x => `${nomeExibido(x.d.p.nome)} ${dataBR(x.iso).slice(0, 5)}`).join(', '));
     ENCAIXE_FC = null;
     fecharModal();
     toast(`${linhas.length} folga(s) compensatoria(s) marcada(s). A copia de antes ficou em Copias.`, 'ok');
@@ -421,9 +423,9 @@ async function gravarConferenciaFeriado(iso) {
   // a falta primeiro: se o feriado ficasse conferido sem ela, o encaixe
   // daria FC para quem nao foi
   if (faltou.length) {
-    const { error } = await sb.from('escala_dias').upsert(faltou.map(pid => ({
+    const { error } = await sb.from('escala_dias').upsert(comQuem(faltou.map(pid => ({
       versao_id: v.id, funcionario_id: pid, data: iso, codigo: 'FT', origem: 'manual', atualizado_em: agora,
-    })), { onConflict: 'versao_id,funcionario_id,data' });
+    }))), { onConflict: 'versao_id,funcionario_id,data' });
     if (error) { toast('Nao gravou as faltas: ' + error.message, 'erro'); solta(); return; }
   }
   const r = await sb.from('escala_feriados')
@@ -438,6 +440,9 @@ async function gravarConferenciaFeriado(iso) {
     return;
   }
   FERIADOS = FERIADOS.map(x => x.id === f.id ? r.data : x);
+  registrar('Feriado conferido', `${dataBR(iso)} ${f.nome || ''}: `
+    + (faltou.length ? 'faltaram ' + faltou.map(pid => nomeDaPessoa(pid)).join(', ') : 'todos foram'),
+    { versao: v.id });
   fecharModal();
   toast(faltou.length ? `${faltou.length} falta(s) gravada(s). ${f.nome || 'Feriado'} conferido.`
     : `${f.nome || 'Feriado'} conferido: todo mundo foi.`, 'ok');

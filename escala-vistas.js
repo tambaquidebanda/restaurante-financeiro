@@ -219,7 +219,8 @@ function blocoSemana(d, dom, comSetas) {
                    ${foraDoMes(iso) ? 'fora' : ''}"
                   ${estilo}
                   ${ehAdmin && !travado ? `onclick="clicarCelula('${p.id}','${iso}')"` : ''}
-                  title="${foraDoMes(iso) ? 'outro mes' : ehFixo(iso) ? 'escala anterior, nao se edita' : ''}"
+                  title="${foraDoMes(iso) ? 'outro mes' : ehFixo(iso) ? 'escala anterior, nao se edita'
+                    : esc(textoQuemMudou(p.id + '|' + iso))}"
                   >${dentro}</td>`;
     }).join('');
     const cg = corDoCargo(p.cargo_id);
@@ -429,7 +430,8 @@ function vistaNomes(d) {
         const cor = corDoTurno(t, cod);
         const nomes = (grupos[cod] || []).map(({ p, tag, visita }) => `<span class="vn-nome"
             style="background:${esc(tomClaro(cor, 0.8))};color:${esc(tomEscuro(cor))}"
-            ${visita ? `title="${esc(tag.replace(/^de /, 'vem de '))}: a escala dela e feita la"` : ''}
+            ${visita ? `title="${esc(tag.replace(/^de /, 'vem de '))}: a escala dela e feita la"`
+              : textoQuemMudou(p.id + '|' + iso) ? `title="${esc(textoQuemMudou(p.id + '|' + iso))}"` : ''}
             ${ehAdmin && !travado && !visita ? `draggable="true"
               ondragstart="arrastarPessoa(event,'${p.id}','${iso}')"
               onclick="abrirDia('${p.id}','${iso}')"` : ''}
@@ -684,6 +686,8 @@ async function salvarDispensa(cargoId, iso) {
   const { data, error } = await sb.from('escala_diarias_dispensadas')
     .upsert(linhas, { onConflict: 'versao_id,data,cargo_id,rotulo' }).select();
   if (error) { toast('Nao deu para gravar: ' + error.message, 'erro'); return; }
+  registrar('Diaria dispensada', `${nomeDoId(cargoId)} - ${dataBR(iso)}: `
+    + linhas.map(l => l.rotulo).join(', ') + (motivo ? ' - ' + motivo : ''));
   DISPENSAS = DISPENSAS.filter(x => !linhas.some(l =>
     l.data === x.data && l.cargo_id === x.cargo_id && String(l.rotulo) === String(x.rotulo)));
   DISPENSAS = DISPENSAS.concat(data || []);
@@ -696,6 +700,8 @@ async function salvarDispensa(cargoId, iso) {
 async function desfazerDispensa(id) {
   const { error } = await sb.from('escala_diarias_dispensadas').delete().eq('id', id);
   if (error) { toast('Nao deu para desfazer: ' + error.message, 'erro'); return; }
+  const dv = DISPENSAS.find(x => x.id === id);
+  if (dv) registrar('Diaria voltou a ser cobrada', `${nomeDoId(dv.cargo_id)} - ${dataBR(dv.data)}: ${dv.rotulo}`);
   DISPENSAS = DISPENSAS.filter(x => x.id !== id);
   revalidar();
   pintar();

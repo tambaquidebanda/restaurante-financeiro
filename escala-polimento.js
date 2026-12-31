@@ -271,8 +271,9 @@ async function aplicarPolimento() {
       origem: 'manual', atualizado_em: agora,      // o gestor mandou aplicar
     }));
     const { error } = await sb.from('escala_dias')
-      .upsert(linhas, { onConflict: 'versao_id,funcionario_id,data' });
+      .upsert(comQuem(linhas), { onConflict: 'versao_id,funcionario_id,data' });
     if (error) { toast('Nao gravou: ' + error.message, 'erro'); return; }
+    registrar('Ajuste fino dos descansos aplicado', descreverMudancas(e.mudancas));
     POLIMENTO = null;
     fecharModal();
     toast(`${linhas.length / 2} troca(s) aplicada(s). A copia de antes ficou em Copias.`, 'ok');
